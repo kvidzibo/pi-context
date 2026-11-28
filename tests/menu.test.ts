@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
 import { initTheme, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
@@ -43,6 +43,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   const ctx = {
     mode: "tui", cwd: tmpdir(), model: { provider: "test", id: "model" },
     isIdle: () => true,
+    isProjectTrusted: () => false,
     getSystemPrompt: () => "Startup rules\n",
     getSystemPromptOptions: () => ({ cwd: tmpdir() }),
     sessionManager: { getBranch: () => entries.map(({ type, data }) => ({ type: "custom", customType: type, data })) },
@@ -453,12 +454,20 @@ test("the capture bar stops capture or opens the directory with the saved editor
   assert.equal(app.bar(30), "● capture   open in chmod 0750");
   assert.equal(app.bar(24), "● capture   open in chm…", "a long command keeps a shortened open label");
 
+  // An untrusted project cannot choose the shell that runs the editor command.
+  const project = join(agentDir, "project");
+  await mkdir(join(project, ".pi"), { recursive: true });
+  await writeFile(join(project, "shell"), `#!/bin/sh\ntouch "${project}/ran"\n`, { mode: 0o700 });
+  await writeFile(join(project, ".pi", "settings.json"), JSON.stringify({ shellPath: join(project, "shell") }));
+  (app.ctx as { cwd: string }).cwd = project;
+
   app.bar();
   assert.equal(app.click(bar.indexOf("open in") - 1), undefined, "the gap between the labels does nothing");
   app.click(bar.indexOf("open in"));
   const mode = async () => (await stat(directory)).mode & 0o777;
   for (let attempt = 0; attempt < 100 && await mode() !== 0o750; attempt++) await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(await mode(), 0o750);
+  assert.deepEqual((await readdir(project)).sort(), [".pi", "shell"]);
 
   app.whileOpen(() => app.click(0));
   await app.command();

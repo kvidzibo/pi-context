@@ -52,7 +52,11 @@ export default function contextInspector(pi: ExtensionAPI) {
   }
   function open(ctx: ExtensionContext) {
     const current = session;
-    Promise.resolve().then(() => openDirectory(editor, directory, ctx.cwd, SettingsManager.create(ctx.cwd, getAgentDir()).getShellPath())).catch((error: unknown) => {
+    Promise.resolve().then(() => {
+      // An untrusted project's settings must not choose the shell.
+      const settings = SettingsManager.create(ctx.cwd, getAgentDir(), { projectTrusted: ctx.isProjectTrusted() });
+      return openDirectory(editor, directory, ctx.cwd, settings.getShellPath());
+    }).catch((error: unknown) => {
       if (current === session) ctx.ui.notify(terminalSafe(`Could not open the output directory: ${error instanceof Error ? error.message : error}`), "error");
     });
   }
