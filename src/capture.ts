@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -10,6 +11,20 @@ export type SaveFormat = "JSON" | "YAML" | "Normalized YAML";
 export function terminalSafe(text: string): string {
   return text.replace(/[\x00-\x1f\x7f-\x9f]/g, (character) =>
     `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+/**
+ * Runs the user's editor command with the directory as its one argument, detached from Pi.
+ * Resolves when the command exits; rejects when it cannot start or exits non-zero.
+ */
+export function openDirectory(command: string, directory: string): Promise<void> {
+  return new Promise((done, fail) => {
+    // The path is passed as "$1", never interpolated into the shell command.
+    const child = spawn("sh", ["-c", `${command} "$1"`, "sh", directory], { detached: true, stdio: "ignore" });
+    child.once("error", fail);
+    child.once("exit", (code, signal) => code === 0 ? done() : fail(new Error(`${command} ${signal ? `was stopped by ${signal}` : `exited with code ${code}`}`)));
+    child.unref();
+  });
 }
 
 export async function saveRequest(payload: unknown, directory: string, format: SaveFormat, prefix = "request"): Promise<string> {

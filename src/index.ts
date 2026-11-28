@@ -2,14 +2,25 @@ import { mkdir, realpath } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { DynamicBorder, getSettingsListTheme, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { DynamicBorder, getAgentDir, getSettingsListTheme, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, SettingsList, Text } from "@earendil-works/pi-tui";
-import { saveRequest, terminalSafe, type SaveFormat } from "./capture.ts";
+import { captureBar } from "./bar.ts";
+import { openDirectory, saveRequest, terminalSafe, type SaveFormat } from "./capture.ts";
 import { startupControls } from "./controls.ts";
+import { DEFAULT_EDITOR, isEditor, loadPreferences, savePreferences } from "./preferences.ts";
+
+const BAR = "pi-context-capture";
 
 export default function contextInspector(pi: ExtensionAPI) {
-  const controls = startupControls(pi);
+  const settingsPath = join(getAgentDir(), "context-settings.json");
+  const controls = startupControls(pi, settingsPath);
   let capturing = false;
+  let editor = DEFAULT_EDITOR;
+  // Files saved since capture was last turned on, shown in the bar.
+  let saved = 0;
+  let redrawBar: (() => void) | undefined;
+  // Incremented per session, so a late editor failure is not reported to a replaced session.
+  let session = 0;
   let directory = suggestedDirectory();
   let format: SaveFormat = "Normalized YAML";
   let savedPaths: string[] = [];
@@ -17,12 +28,29 @@ export default function contextInspector(pi: ExtensionAPI) {
   let pending: { payload: unknown; directory: string; format: SaveFormat } | undefined;
 
   function suggestedDirectory() { return join(tmpdir(), `pi-context-${randomUUID()}`); }
-  function reset() {
-    capturing = false;
+  function reset(_event: unknown, ctx: ExtensionContext) {
+    session++;
     directory = suggestedDirectory();
     format = "Normalized YAML";
     savedPaths = [];
+    setCapturing(false, ctx);
+  }
+  function setCapturing(on: boolean, ctx: ExtensionContext) {
+    capturing = on;
     pending = undefined;
+    saved = 0;
+    redrawBar = undefined;
+    if (ctx.mode !== "tui") return;
+    ctx.ui.setWidget(BAR, on ? (tui, theme) => {
+      redrawBar = () => tui.requestRender();
+      return captureBar(theme, () => ({ saved, directory, editor }), () => setCapturing(false, ctx), () => open(ctx));
+    } : undefined, { placement: "belowEditor" });
+  }
+  function open(ctx: ExtensionContext) {
+    const current = session;
+    openDirectory(editor, directory).catch((error: unknown) => {
+      if (current === session) ctx.ui.notify(terminalSafe(`Could not open the output directory: ${error instanceof Error ? error.message : error}`), "error");
+    });
   }
   async function prepareDirectory(path: string, cwd: string) {
     const input = path.trim();
@@ -36,6 +64,8 @@ export default function contextInspector(pi: ExtensionAPI) {
     const paths = savedPaths;
     try {
       paths.push(await saveRequest(payload, target, output, prefix));
+      saved++;
+      redrawBar?.();
     } catch (error) {
       ctx.ui.notify(terminalSafe(`Could not save ${output} context request: ${error instanceof Error ? error.message : error}`), "error");
     }
@@ -54,7 +84,11 @@ export default function contextInspector(pi: ExtensionAPI) {
   pi.registerEntryRenderer<{ paths: string[] }>("context-saved", (entry, _options, theme) =>
     new Text(theme.fg("dim", (entry.data?.paths ?? []).map((path) =>
       `Context ${/(^|-)transcript-/.test(basename(path)) ? "transcript" : "request"} saved: ${terminalSafe(path)}`).join("\n")), 1, 0));
-  pi.on("session_start", reset);
+  pi.on("session_start", async (event, ctx) => {
+    reset(event, ctx);
+    // The startup controls already report an unreadable settings file.
+    editor = (await loadPreferences(settingsPath).catch(() => undefined))?.editor ?? DEFAULT_EDITOR;
+  });
   pi.on("session_shutdown", reset);
   pi.on("turn_end", reportSaved);
   pi.on("agent_end", reportSaved);
@@ -99,8 +133,12 @@ export default function contextInspector(pi: ExtensionAPI) {
               description: "Normalized YAML is a transformed reading view, not the exact request." },
             { id: "directory", label: "Output directory", currentValue: terminalSafe(directory), values: [terminalSafe(directory)],
               description: terminalSafe(directory) },
+            { id: "open", label: "Open output directory", currentValue: terminalSafe(editor), values: [terminalSafe(editor)],
+              description: terminalSafe(`Runs: ${editor} ${directory}`) },
+            { id: "editor", label: "Editor command", currentValue: terminalSafe(editor), values: [terminalSafe(editor)],
+              description: "Shell command that opens the output directory. Saved for all sessions." },
             ...controls.items(),
-          ], 7, getSettingsListTheme(), (id, value) => {
+          ], 9, getSettingsListTheme(), (id, value) => {
             if (id === "output") format = value as SaveFormat;
             else done(id);
           }, () => done(undefined));
@@ -120,11 +158,22 @@ export default function contextInspector(pi: ExtensionAPI) {
           if (await controls.handle(action, ctx)) return;
           if (action === "capture") {
             if (!capturing) directory = await prepareDirectory(directory, ctx.cwd);
-            capturing = !capturing;
-            pending = undefined;
+            setCapturing(!capturing, ctx);
+          } else if (action === "open") {
+            directory = await prepareDirectory(directory, ctx.cwd);
+            open(ctx);
+          } else if (action === "editor") {
+            const command = (await ctx.ui.editor("Editor command (the output directory is added as its last argument)", editor))?.trim();
+            if (command !== undefined) {
+              if (!isEditor(command)) throw new Error("Enter one command line.");
+              editor = command;
+              redrawBar?.();
+              await savePreferences(settingsPath, [], editor);
+            }
           } else if (action === "directory") {
             const folder = await ctx.ui.editor("Output directory (unredacted requests)", directory);
             if (folder !== undefined) directory = await prepareDirectory(folder, ctx.cwd);
+            redrawBar?.();
           }
         } catch (error) {
           ctx.ui.notify(terminalSafe(error instanceof Error ? error.message : String(error)), "error");

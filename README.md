@@ -29,6 +29,8 @@ Run `/pi-context` to open Pi's native settings list:
 | Capture | Toggle saving on/off; defaults off |
 | Output | Cycle Normalized YAML (default) → YAML → JSON |
 | Output directory | Edit the prefilled, unique temporary path |
+| Open output directory | Run the editor command on the output directory |
+| Editor command | Edit the command that opens the directory; defaults to `code` |
 | Preview startup context | Expand/minimise and enable/disable startup branches |
 | Disable permanently | Save disabled matches for new sessions, after confirmation |
 | Analyse disabled lines | Print source evidence without calling a model |
@@ -58,6 +60,10 @@ Exclusions and expansion state persist in the active session branch across `/rel
 ### Request capture
 
 Choosing a format or directory does not enable capture. Enable **Capture** to save each future provider request, including tool follow-ups. Capture off pauses saving. Capture settings are session-local and reset on session switch or `/reload`: capture off, Normalized YAML output, and a new temporary path. Startup exclusions and expansion state are retained. Nothing is saved retroactively.
+
+While capture is on, a bar below the editor shows `● capture`, the number of files saved since it was turned on, the output directory, and `open in <editor command>`. Narrow terminals drop the path, then the count. In fullscreen mode, click the capture text to stop capture and remove the bar, or click the open label to open the directory. Regular mode leaves the mouse to the terminal: use the **Capture** and **Open output directory** settings instead.
+
+**Editor command** is a shell command run through `sh` with the output directory as its last argument, for example `code` or `code -n`. It runs detached without a terminal, so use a graphical editor or a command that opens its own window. It is saved in `context-settings.json` beside the permanent exclusions and applies to all sessions; a failure to start or a non-zero exit is reported.
 
 Some providers, such as SDK bridges, expose no request payload. For those, capture saves a `transcript` file instead of a `request` file: Pi's own transcript (system prompt, tool declarations and messages) before provider conversion, with `source: context_with_system`. It is not the provider's request body, and can include entries Pi never sends to the model, such as `!!` shell output.
 

@@ -1,6 +1,5 @@
-import { join } from "node:path";
 import { stringify } from "yaml";
-import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text, type SettingItem } from "@earendil-works/pi-tui";
 import { terminalSafe } from "./capture.ts";
 import { branches, filterStartup, flatten, exclusionKey, type StartupMessage } from "./startup.ts";
@@ -10,12 +9,11 @@ import { analyse, removalRequest } from "./provenance.ts";
 
 const STATE = "context-controls";
 const SNAPSHOT = "context-startup";
-export function startupControls(pi: ExtensionAPI) {
+export function startupControls(pi: ExtensionAPI, settingsPath: string) {
   let disabled: Exclusion[] = [];
   let expanded = new Set<string>();
   let snapshot: StartupMessage[] | undefined;
   let forcedOriginal: string | undefined;
-  const settingsPath = join(getAgentDir(), "context-settings.json");
   const persist = () => pi.appendEntry(STATE, { disabled: structuredClone(disabled), expanded: [...expanded] });
   const warn = (ctx: ExtensionContext, error: unknown) => ctx.ui.notify(terminalSafe(String(error)), "error");
 
