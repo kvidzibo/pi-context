@@ -33,7 +33,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     on(name: string, handler: (event: any, ctx: any) => unknown) { handlers.set(name, [...(handlers.get(name) ?? []), handler]); },
     getActiveTools: () => [], getAllTools: () => [],
     sendUserMessage: (text: string) => requests.push(text),
-    registerCommand(_name: string, spec: { handler: typeof command }) { command = spec.handler; },
+    registerCommand(name: string, spec: { handler: typeof command }) { assert.equal(name, "pi-context"); command = spec.handler; },
     registerEntryRenderer(_type: string, value: any) { renderer = value; },
     appendEntry(type: string, data: { paths: string[] }) { entries.push({ type, data }); },
   } as unknown as ExtensionAPI);
@@ -240,7 +240,7 @@ test("native menu cycles formats, defaults to a temporary directory, and resets 
     assert.equal(app.entries.length, 4);
   }
   await app.command("raw");
-  assert.match(app.notices.at(-1)!, /Usage: \/context/);
+  assert.match(app.notices.at(-1)!, /Usage: \/pi-context/);
   app.ctx.mode = "rpc";
   await app.command();
   assert.match(app.notices.at(-1)!, /requires TUI/);

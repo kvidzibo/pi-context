@@ -78,11 +78,11 @@ export default function contextInspector(pi: ExtensionAPI) {
     if (capturing) await save(event.payload, directory, format, undefined, ctx);
   });
 
-  pi.registerCommand("context", {
+  pi.registerCommand("pi-context", {
     description: "Preview and control startup context, trace sources, or capture requests",
     handler: async (args, ctx) => {
       if (args.trim()) {
-        ctx.ui.notify("Usage: /context", "warning");
+        ctx.ui.notify("Usage: /pi-context", "warning");
         return;
       }
       if (ctx.mode !== "tui") {

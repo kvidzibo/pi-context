@@ -22,7 +22,7 @@ Requires Node.js 22.19+ and Pi 1.5.0+. Restart Pi after installing. After editin
 
 ## Usage
 
-Run `/context` to open Pi's native settings list:
+Run `/pi-context` to open Pi's native settings list:
 
 | Setting | Action |
 | --- | --- |
