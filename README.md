@@ -65,7 +65,7 @@ At each turn's end, a display-only transcript entry lists saved paths. These ent
 
 ### Output formats
 
-File names start with the local date and time, such as `20261128-184558-123-request-1a2b3c4d.normalized.yml`, so sorting by name is chronological.
+File names start with the local date and time, such as `20261128-184558-123-request-1a2b3c4d.normalized.yml`, so sorting by name follows local time.
 
 - **JSON** (`.json`): pretty-printed provider request data.
 - **YAML** (`.yml`): the same data, with literal blocks for multiline strings where possible. This is a readable serialization, not the original JSON wire format.
