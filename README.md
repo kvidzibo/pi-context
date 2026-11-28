@@ -59,7 +59,7 @@ Exclusions and expansion state persist in the active session branch across `/rel
 
 Choosing a format or directory does not enable capture. Enable **Capture** to save each future provider request, including tool follow-ups. Capture off pauses saving. Capture settings are session-local and reset on session switch or `/reload`: capture off, JSON output, and a new temporary path. Startup exclusions and expansion state are retained. Nothing is saved retroactively.
 
-Some providers, such as SDK bridges, expose no request payload. For those, capture saves a `transcript-*` file instead of `request-*`: the system prompt, tool declarations and messages Pi hands to the provider, with `source: context_with_system`. It is not the provider's request body.
+Some providers, such as SDK bridges, expose no request payload. For those, capture saves a `transcript-*` file instead of `request-*`: Pi's own transcript (system prompt, tool declarations and messages) before provider conversion, with `source: context_with_system`. It is not the provider's request body, and can include entries Pi never sends to the model, such as `!!` shell output.
 
 At each turn's end, a display-only transcript entry lists saved paths. These entries never enter model context. Write errors are reported without blocking requests or claiming success.
 
