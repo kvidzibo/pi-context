@@ -1,8 +1,8 @@
 import { mkdir, realpath } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { DynamicBorder, getSettingsListTheme, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { basename, join, resolve } from "node:path";
+import { DynamicBorder, getSettingsListTheme, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, SettingsList, Text } from "@earendil-works/pi-tui";
 import { saveRequest, terminalSafe, type SaveFormat } from "./capture.ts";
 import { startupControls } from "./controls.ts";
@@ -13,6 +13,8 @@ export default function contextInspector(pi: ExtensionAPI) {
   let directory = suggestedDirectory();
   let format: SaveFormat = "JSON";
   let savedPaths: string[] = [];
+  // Transcript of the latest model call, kept until its provider request arrives.
+  let pending: { payload: unknown; directory: string; format: SaveFormat } | undefined;
 
   function suggestedDirectory() { return join(tmpdir(), `pi-context-${randomUUID()}`); }
   function reset() {
@@ -20,6 +22,7 @@ export default function contextInspector(pi: ExtensionAPI) {
     directory = suggestedDirectory();
     format = "JSON";
     savedPaths = [];
+    pending = undefined;
   }
   async function prepareDirectory(path: string, cwd: string) {
     const input = path.trim();
@@ -29,33 +32,57 @@ export default function contextInspector(pi: ExtensionAPI) {
     await mkdir(resolved, { recursive: true, mode: 0o700 });
     return realpath(resolved);
   }
-  function reportSaved() {
+  async function save(payload: unknown, target: string, output: SaveFormat, prefix: string | undefined, ctx: ExtensionContext) {
+    const paths = savedPaths;
+    try {
+      paths.push(await saveRequest(payload, target, output, prefix));
+    } catch (error) {
+      ctx.ui.notify(terminalSafe(`Could not save ${output} context request: ${error instanceof Error ? error.message : error}`), "error");
+    }
+  }
+  // Providers that expose no request payload never fire before_provider_request.
+  async function saveTranscript(ctx: ExtensionContext) {
+    const transcript = pending;
+    pending = undefined;
+    if (transcript) await save(transcript.payload, transcript.directory, transcript.format, "transcript", ctx);
+  }
+  async function reportSaved(_event: unknown, ctx: ExtensionContext) {
+    await saveTranscript(ctx);
     if (savedPaths.length) pi.appendEntry("context-saved", { paths: savedPaths.splice(0) });
   }
 
   pi.registerEntryRenderer<{ paths: string[] }>("context-saved", (entry, _options, theme) =>
     new Text(theme.fg("dim", (entry.data?.paths ?? []).map((path) =>
-      `Context request saved: ${terminalSafe(path)}`).join("\n")), 1, 0));
+      `Context ${basename(path).startsWith("transcript-") ? "transcript" : "request"} saved: ${terminalSafe(path)}`).join("\n")), 1, 0));
   pi.on("session_start", reset);
   pi.on("session_shutdown", reset);
   pi.on("turn_end", reportSaved);
   pi.on("agent_end", reportSaved);
-  pi.on("before_provider_request", async (event, ctx) => {
+  // Registered after the startup controls, so the transcript reflects their exclusions.
+  pi.on("context_with_system", async (event, ctx) => {
+    await saveTranscript(ctx);
     if (!capturing) return;
-    const paths = savedPaths;
-    const output = format;
-    try {
-      paths.push(await saveRequest(event.payload, directory, output));
-    } catch (error) {
-      ctx.ui.notify(terminalSafe(`Could not save ${output} context request: ${error instanceof Error ? error.message : error}`), "error");
-    }
+    pending = {
+      payload: structuredClone({
+        source: "context_with_system",
+        note: "Pi-side transcript, not the provider request: this provider exposed no request payload.",
+        model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
+        messages: event.messages,
+      }),
+      directory,
+      format,
+    };
+  });
+  pi.on("before_provider_request", async (event, ctx) => {
+    pending = undefined;
+    if (capturing) await save(event.payload, directory, format, undefined, ctx);
   });
 
-  pi.registerCommand("context", {
+  pi.registerCommand("pi-context", {
     description: "Preview and control startup context, trace sources, or capture requests",
     handler: async (args, ctx) => {
       if (args.trim()) {
-        ctx.ui.notify("Usage: /context", "warning");
+        ctx.ui.notify("Usage: /pi-context", "warning");
         return;
       }
       if (ctx.mode !== "tui") {
@@ -94,6 +121,7 @@ export default function contextInspector(pi: ExtensionAPI) {
           if (action === "capture") {
             if (!capturing) directory = await prepareDirectory(directory, ctx.cwd);
             capturing = !capturing;
+            pending = undefined;
           } else if (action === "directory") {
             const folder = await ctx.ui.editor("Output directory (unredacted requests)", directory);
             if (folder !== undefined) directory = await prepareDirectory(folder, ctx.cwd);

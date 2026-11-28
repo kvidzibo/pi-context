@@ -33,7 +33,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     on(name: string, handler: (event: any, ctx: any) => unknown) { handlers.set(name, [...(handlers.get(name) ?? []), handler]); },
     getActiveTools: () => [], getAllTools: () => [],
     sendUserMessage: (text: string) => requests.push(text),
-    registerCommand(_name: string, spec: { handler: typeof command }) { command = spec.handler; },
+    registerCommand(name: string, spec: { handler: typeof command }) { assert.equal(name, "pi-context"); command = spec.handler; },
     registerEntryRenderer(_type: string, value: any) { renderer = value; },
     appendEntry(type: string, data: { paths: string[] }) { entries.push({ type, data }); },
   } as unknown as ExtensionAPI);
@@ -240,7 +240,7 @@ test("native menu cycles formats, defaults to a temporary directory, and resets 
     assert.equal(app.entries.length, 4);
   }
   await app.command("raw");
-  assert.match(app.notices.at(-1)!, /Usage: \/context/);
+  assert.match(app.notices.at(-1)!, /Usage: \/pi-context/);
   app.ctx.mode = "rpc";
   await app.command();
   assert.match(app.notices.at(-1)!, /requires TUI/);
@@ -385,4 +385,35 @@ test("directory editing preserves capture state, saves privately, and reports pa
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("capture saves the Pi-side transcript only when the provider exposes no request payload", async (t) => {
+  const app = setup();
+  app.choose(2);
+  await app.command();
+  const directory = app.prefills[0];
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  app.choose(0);
+  await app.command();
+  const messages = [{ role: "system", content: "Rules\n" }, { role: "user", content: "hello" }];
+  const saved = () => app.entries.filter((entry) => entry.type === "context-saved").flatMap((entry) => entry.data.paths);
+
+  await app.emit("context_with_system", { messages });
+  await app.emit("turn_end");
+  assert.equal(saved().length, 1);
+  assert.match(saved()[0], /\/transcript-[^/]+\.json$/);
+  assert.equal((await stat(saved()[0])).mode & 0o777, 0o600);
+  const transcript = JSON.parse(await readFile(saved()[0], "utf8"));
+  assert.deepEqual({ source: transcript.source, model: transcript.model, messages: transcript.messages },
+    { source: "context_with_system", model: "test/model", messages });
+
+  await app.emit("context_with_system", { messages });
+  await app.emit("before_provider_request", { payload: { exact: true } });
+  await app.emit("turn_end");
+  await app.emit("agent_end");
+  assert.equal(saved().length, 2);
+  assert.match(saved()[1], /\/request-[^/]+\.json$/);
+  assert.equal((await readdir(directory)).length, 2);
+  assert.ok(app.savedText().includes(`Context transcript saved: ${saved()[0]}`));
+  assert.ok(app.savedText().includes(`Context request saved: ${saved()[1]}`));
 });

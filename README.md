@@ -22,7 +22,7 @@ Requires Node.js 22.19+ and Pi 1.5.0+. Restart Pi after installing. After editin
 
 ## Usage
 
-Run `/context` to open Pi's native settings list:
+Run `/pi-context` to open Pi's native settings list:
 
 | Setting | Action |
 | --- | --- |
@@ -59,6 +59,8 @@ Exclusions and expansion state persist in the active session branch across `/rel
 
 Choosing a format or directory does not enable capture. Enable **Capture** to save each future provider request, including tool follow-ups. Capture off pauses saving. Capture settings are session-local and reset on session switch or `/reload`: capture off, JSON output, and a new temporary path. Startup exclusions and expansion state are retained. Nothing is saved retroactively.
 
+Some providers, such as SDK bridges, expose no request payload. For those, capture saves a `transcript-*` file instead of `request-*`: Pi's own transcript (system prompt, tool declarations and messages) before provider conversion, with `source: context_with_system`. It is not the provider's request body, and can include entries Pi never sends to the model, such as `!!` shell output.
+
 At each turn's end, a display-only transcript entry lists saved paths. These entries never enter model context. Write errors are reported without blocking requests or claiming success.
 
 ### Output formats
@@ -72,7 +74,7 @@ Normalization is conservative, not a general document converter. Inline syntax, 
 ## Privacy and limitations
 
 - Files contain **unredacted** requests: prompts, tool output, secrets in context, and embedded images may be included. Files use mode `0600` and unique names. They are not automatically removed or size-limited; delete them when finished.
-- The startup snapshot and exclusions contain **unredacted** instructions and tool declarations. They are stored in session entries; permanent settings contain the excluded text. Treat both as sensitive. Full captured requests are not retained in memory after saving.
+- The startup snapshot and exclusions contain **unredacted** instructions and tool declarations. They are stored in session entries; permanent settings contain the excluded text. Treat both as sensitive. Full captured requests are not retained in memory after saving; while capture is on, a copy of the current call's transcript is held until its request or the turn's end.
 - Exclusions are not a security boundary or a tool-execution permission system. They cannot erase prior requests, assistant recollections, provider-owned prompts, or text repeated in conversation. Compaction and other auxiliary model calls are outside the normal request hook.
 - The captured payload is the request body at this hook, not HTTP headers or proof of delivery. Later extensions can modify it; load this extension after request-transforming extensions for the closest view. SDK/provider transformations and remote prompt processing are outside its scope.
 - Retries appear separately only when the provider invokes the hook again. Separate delegate processes need their own loaded extension; this package does not aggregate them.
