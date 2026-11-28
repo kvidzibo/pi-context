@@ -1,7 +1,7 @@
 import { mkdir, realpath } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { DynamicBorder, getSettingsListTheme, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, SettingsList, Text } from "@earendil-works/pi-tui";
 import { saveRequest, terminalSafe, type SaveFormat } from "./capture.ts";
@@ -53,7 +53,7 @@ export default function contextInspector(pi: ExtensionAPI) {
 
   pi.registerEntryRenderer<{ paths: string[] }>("context-saved", (entry, _options, theme) =>
     new Text(theme.fg("dim", (entry.data?.paths ?? []).map((path) =>
-      `Context request saved: ${terminalSafe(path)}`).join("\n")), 1, 0));
+      `Context ${basename(path).startsWith("transcript-") ? "transcript" : "request"} saved: ${terminalSafe(path)}`).join("\n")), 1, 0));
   pi.on("session_start", reset);
   pi.on("session_shutdown", reset);
   pi.on("turn_end", reportSaved);

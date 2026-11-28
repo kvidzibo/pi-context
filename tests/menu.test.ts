@@ -414,4 +414,6 @@ test("capture saves the Pi-side transcript only when the provider exposes no req
   assert.equal(saved().length, 2);
   assert.match(saved()[1], /\/request-[^/]+\.json$/);
   assert.equal((await readdir(directory)).length, 2);
+  assert.ok(app.savedText().includes(`Context transcript saved: ${saved()[0]}`));
+  assert.ok(app.savedText().includes(`Context request saved: ${saved()[1]}`));
 });
