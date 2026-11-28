@@ -12,10 +12,10 @@ export function terminalSafe(text: string): string {
     `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
-export async function saveRequest(payload: unknown, directory: string, format: SaveFormat): Promise<string> {
+export async function saveRequest(payload: unknown, directory: string, format: SaveFormat, prefix = "request"): Promise<string> {
   const json = JSON.stringify(payload, null, 2) ?? "null";
   const extension = format === "JSON" ? ".json" : format === "YAML" ? ".yml" : ".normalized.yml";
-  const path = join(directory, `request-${randomUUID()}${extension}`);
+  const path = join(directory, `${prefix}-${randomUUID()}${extension}`);
   const value = JSON.parse(json);
   const contents = format === "JSON" ? `${json}\n` : stringify(format === "YAML" ? value : {
     format: "pi-context-normalized-v1",

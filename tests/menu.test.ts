@@ -386,3 +386,32 @@ test("directory editing preserves capture state, saves privately, and reports pa
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("capture saves the Pi-side transcript only when the provider exposes no request payload", async (t) => {
+  const app = setup();
+  app.choose(2);
+  await app.command();
+  const directory = app.prefills[0];
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  app.choose(0);
+  await app.command();
+  const messages = [{ role: "system", content: "Rules\n" }, { role: "user", content: "hello" }];
+  const saved = () => app.entries.filter((entry) => entry.type === "context-saved").flatMap((entry) => entry.data.paths);
+
+  await app.emit("context_with_system", { messages });
+  await app.emit("turn_end");
+  assert.equal(saved().length, 1);
+  assert.match(saved()[0], /\/transcript-[^/]+\.json$/);
+  assert.equal((await stat(saved()[0])).mode & 0o777, 0o600);
+  const transcript = JSON.parse(await readFile(saved()[0], "utf8"));
+  assert.deepEqual({ source: transcript.source, model: transcript.model, messages: transcript.messages },
+    { source: "context_with_system", model: "test/model", messages });
+
+  await app.emit("context_with_system", { messages });
+  await app.emit("before_provider_request", { payload: { exact: true } });
+  await app.emit("turn_end");
+  await app.emit("agent_end");
+  assert.equal(saved().length, 2);
+  assert.match(saved()[1], /\/request-[^/]+\.json$/);
+  assert.equal((await readdir(directory)).length, 2);
+});
