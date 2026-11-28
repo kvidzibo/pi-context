@@ -209,7 +209,7 @@ test("native menu cycles formats, defaults to a temporary directory, and resets 
   assert.match(directory, new RegExp(`^${tmpdir()}/pi-context-`));
   await assert.rejects(stat(directory), { code: "ENOENT" });
   assert.match(app.menus[0], /Capture\s+off/);
-  assert.match(app.menus[0], /Output\s+JSON/);
+  assert.match(app.menus[0], /Output\s+Normalized YAML/);
   assert.ok(app.menus[0].includes(directory));
   assert.doesNotMatch(app.menus[0], /Readable|Save raw/);
   await app.emit("before_provider_request", { payload: { disabled: true } });
@@ -218,7 +218,7 @@ test("native menu cycles formats, defaults to a temporary directory, and resets 
   app.choose(0);
   await app.command();
   assert.equal((await stat(directory)).mode & 0o777, 0o700);
-  for (const extension of [".json", ".yml", ".normalized.yml", ".json"]) {
+  for (const extension of [".normalized.yml", ".yml", ".json", ".normalized.yml"]) {
     await app.emit("before_provider_request", { payload: { text: "hello" } });
     await app.emit("turn_end");
     assert.ok(app.entries.at(-1)!.data.paths[0].endsWith(extension));
@@ -233,7 +233,7 @@ test("native menu cycles formats, defaults to a temporary directory, and resets 
     app.choose(2);
     await app.command();
     assert.match(app.menus.at(-1)!, /Capture\s+off/);
-    assert.match(app.menus.at(-1)!, /Output\s+JSON/);
+    assert.match(app.menus.at(-1)!, /Output\s+Normalized YAML/);
     assert.notEqual(app.prefills.at(-1), directory);
     await app.emit("before_provider_request", { payload: { reset: true } });
     await app.emit("turn_end");
@@ -265,7 +265,7 @@ test("Save normalized YAML structures nested tags and JSON without changing requ
   };
   const original = structuredClone(payload);
   app.folder(directory);
-  app.choose(2, 1, 1, 0);
+  app.choose(2, 0); // Normalized YAML is the default.
   await app.command();
   assert.equal(await app.emit("before_provider_request", { payload }), undefined);
   assert.deepEqual(payload, original);
@@ -302,7 +302,7 @@ test("Save normalized YAML structures nested tags and JSON without changing requ
   await app.emit("before_provider_request", { payload });
   await app.emit("turn_end");
   assert.match(app.entries[1].data.paths[0], /\.normalized\.yml$/);
-  app.choose(1, 1); // Normalized YAML -> JSON -> YAML.
+  app.choose(1); // Normalized YAML -> YAML.
   await app.command();
   await app.emit("before_provider_request", { payload });
   await app.emit("turn_end");
@@ -393,7 +393,7 @@ test("capture saves the Pi-side transcript only when the provider exposes no req
   await app.command();
   const directory = app.prefills[0];
   t.after(() => rm(directory, { recursive: true, force: true }));
-  app.choose(0);
+  app.choose(1, 1, 0); // Normalized YAML -> YAML -> JSON, then capture on.
   await app.command();
   const messages = [{ role: "system", content: "Rules\n" }, { role: "user", content: "hello" }];
   const saved = () => app.entries.filter((entry) => entry.type === "context-saved").flatMap((entry) => entry.data.paths);
@@ -401,7 +401,7 @@ test("capture saves the Pi-side transcript only when the provider exposes no req
   await app.emit("context_with_system", { messages });
   await app.emit("turn_end");
   assert.equal(saved().length, 1);
-  assert.match(saved()[0], /\/transcript-[^/]+\.json$/);
+  assert.match(saved()[0], /\/\d{8}-\d{6}-\d{3}-transcript-[0-9a-f]{8}\.json$/);
   assert.equal((await stat(saved()[0])).mode & 0o777, 0o600);
   const transcript = JSON.parse(await readFile(saved()[0], "utf8"));
   assert.deepEqual({ source: transcript.source, model: transcript.model, messages: transcript.messages },
@@ -412,7 +412,7 @@ test("capture saves the Pi-side transcript only when the provider exposes no req
   await app.emit("turn_end");
   await app.emit("agent_end");
   assert.equal(saved().length, 2);
-  assert.match(saved()[1], /\/request-[^/]+\.json$/);
+  assert.match(saved()[1], /\/\d{8}-\d{6}-\d{3}-request-[0-9a-f]{8}\.json$/);
   assert.equal((await readdir(directory)).length, 2);
   assert.ok(app.savedText().includes(`Context transcript saved: ${saved()[0]}`));
   assert.ok(app.savedText().includes(`Context request saved: ${saved()[1]}`));
