@@ -2,7 +2,7 @@ import { mkdir, realpath } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { DynamicBorder, getAgentDir, getSettingsListTheme, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { DynamicBorder, getAgentDir, getSettingsListTheme, SettingsManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, SettingsList, Text } from "@earendil-works/pi-tui";
 import { captureBar } from "./bar.ts";
 import { openDirectory, saveRequest, terminalSafe, type SaveFormat } from "./capture.ts";
@@ -52,7 +52,7 @@ export default function contextInspector(pi: ExtensionAPI) {
   }
   function open(ctx: ExtensionContext) {
     const current = session;
-    openDirectory(editor, directory).catch((error: unknown) => {
+    Promise.resolve().then(() => openDirectory(editor, directory, ctx.cwd, SettingsManager.create(ctx.cwd, getAgentDir()).getShellPath())).catch((error: unknown) => {
       if (current === session) ctx.ui.notify(terminalSafe(`Could not open the output directory: ${error instanceof Error ? error.message : error}`), "error");
     });
   }
