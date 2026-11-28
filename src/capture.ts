@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { stringify } from "yaml";
+import { getShellConfig } from "@earendil-works/pi-coding-agent";
 import { normalize } from "./normalize.ts";
 
 export type SaveFormat = "JSON" | "YAML" | "Normalized YAML";
@@ -14,13 +15,16 @@ export function terminalSafe(text: string): string {
 }
 
 /**
- * Runs the user's editor command with the directory as its one argument, detached from Pi.
+ * Runs the user's editor command in Pi's shell with the directory as its last argument, detached from Pi.
  * Resolves when the command exits; rejects when it cannot start or exits non-zero.
  */
 export function openDirectory(command: string, directory: string): Promise<void> {
   return new Promise((done, fail) => {
     // The path is passed as "$1", never interpolated into the shell command.
-    const child = spawn("sh", ["-c", `${command} "$1"`, "sh", directory], { detached: true, stdio: "ignore" });
+    // Pi's shell, so Windows finds Git Bash even when no sh is on PATH.
+    const { shell, args, commandTransport } = getShellConfig();
+    if (commandTransport === "stdin") return fail(new Error("this shell cannot pass the directory to the editor command"));
+    const child = spawn(shell, [...args, `${command} "$1"`, "sh", directory], { detached: true, stdio: "ignore" });
     child.once("error", fail);
     child.once("exit", (code, signal) => code === 0 ? done() : fail(new Error(`${command} ${signal ? `was stopped by ${signal}` : `exited with code ${code}`}`)));
     child.unref();

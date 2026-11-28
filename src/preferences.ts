@@ -52,12 +52,12 @@ export async function loadPreferences(path: string): Promise<Preferences> {
     typeof value !== "object" || value === null ||
     !("version" in value) || value.version !== 1 ||
     !("disabled" in value) || !Array.isArray(value.disabled) ||
-    !value.disabled.every(isExclusion) ||
-    ("editor" in value && !isEditor(value.editor))
+    !value.disabled.every(isExclusion)
   ) {
     throw new Error(`Invalid preferences at ${path}`);
   }
-  return { version: 1, disabled: value.disabled, ...("editor" in value ? { editor: value.editor as string } : {}) };
+  // An unusable editor falls back to the default rather than invalidating the exclusions.
+  return { version: 1, disabled: value.disabled, ...("editor" in value && isEditor(value.editor) ? { editor: value.editor } : {}) };
 }
 
 /** Merges exclusions into the file; `editor`, when given, replaces the saved editor command. */

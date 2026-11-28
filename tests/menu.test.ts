@@ -25,6 +25,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   const prefills: string[] = [];
   let folder: string | undefined;
   let bar: any;
+  let whileOpen: (() => void) | undefined;
   const previewKeys: string[] = [];
   const requests: string[] = [];
   let confirm = true;
@@ -61,6 +62,11 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
             assert.ok(menu.render(width).every((line: string) => visibleWidth(line) <= width));
           }
           menus.push(stripVTControlCharacters(menu.render(160).join("\n")));
+          if (whileOpen) {
+            whileOpen();
+            whileOpen = undefined;
+            menus.push(stripVTControlCharacters(menu.render(160).join("\n")));
+          }
           if (menus.at(-1)!.includes("Startup context")) {
             menu.handleInput(previewKeys.shift() ?? "\x1b");
             continue;
@@ -82,7 +88,8 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   } as unknown as ExtensionCommandContext;
   return {
     ctx, menus, notices, prefills, requests,
-    bar: (width = 160) => bar?.render(width)[0] as string | undefined,
+    bar: (width = 160) => bar && stripVTControlCharacters(bar.render(width)[0]) as string | undefined,
+    whileOpen: (action: () => void) => { whileOpen = action; },
     click: (x: number) => bar.handleMouse({ type: "click", button: "left", x, y: 0 }),
     sessionEntries: entries,
     get entries() { return entries.filter((entry) => entry.type !== "context-controls"); },
@@ -444,6 +451,7 @@ test("the capture bar stops capture or opens the directory with the saved editor
   t.after(() => rm(directory, { recursive: true, force: true }));
   for (const width of [60, 30, 12, 4]) assert.ok(visibleWidth(app.bar(width)!) <= width);
   assert.equal(app.bar(30), "● capture   open in chmod 0750");
+  assert.equal(app.bar(24), "● capture   open in chm…", "a long command keeps a shortened open label");
 
   app.bar();
   assert.equal(app.click(bar.indexOf("open in") - 1), undefined, "the gap between the labels does nothing");
@@ -452,8 +460,10 @@ test("the capture bar stops capture or opens the directory with the saved editor
   for (let attempt = 0; attempt < 100 && await mode() !== 0o750; attempt++) await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(await mode(), 0o750);
 
-  app.click(0);
+  app.whileOpen(() => app.click(0));
+  await app.command();
   assert.equal(app.bar(), undefined);
+  assert.match(app.menus.at(-1)!, /Capture\s+off/, "an open menu follows the bar");
   await app.emit("before_provider_request", { payload: {} });
   assert.equal((await readdir(directory)).length, 1, "capture is off after the click");
 
@@ -461,4 +471,8 @@ test("the capture bar stops capture or opens the directory with the saved editor
   await next.emit("session_start");
   await next.command();
   assert.match(next.menus.at(-1)!, /Editor command\s+chmod 0750/);
+
+  const settings = join(agentDir, "context-settings.json");
+  await writeFile(settings, JSON.stringify({ version: 1, disabled: [{ source: "s", text: "t", occurrence: 0, count: 1 }], editor: "" }));
+  assert.deepEqual(await loadPreferences(settings), { version: 1, disabled: [{ source: "s", text: "t", occurrence: 0, count: 1 }] }, "an unusable editor does not discard exclusions");
 });

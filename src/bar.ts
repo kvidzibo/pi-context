@@ -29,7 +29,13 @@ export function captureBar(theme: Theme, state: () => BarState, stop: () => void
         if (openEnd > width) continue;
         return [theme.bold(theme.fg("error", LABEL)) + theme.fg("muted", detail) + " ".repeat(GAP) + theme.fg("accent", openLabel)];
       }
-      stopEnd = Math.min(width, visibleWidth(LABEL));
+      // A long command is shortened rather than losing the open action.
+      const short = truncateToWidth(openLabel, Math.max(0, width - openStart), "…");
+      if (visibleWidth(short) > "open in ".length) {
+        openEnd = openStart + visibleWidth(short);
+        return [theme.bold(theme.fg("error", LABEL)) + " ".repeat(GAP) + theme.fg("accent", short)];
+      }
+      stopEnd = Math.min(width, stopEnd);
       openStart = openEnd = 0;
       return [truncateToWidth(theme.bold(theme.fg("error", LABEL)), width)];
     },

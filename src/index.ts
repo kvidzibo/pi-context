@@ -16,8 +16,11 @@ export default function contextInspector(pi: ExtensionAPI) {
   const controls = startupControls(pi, settingsPath);
   let capturing = false;
   let editor = DEFAULT_EDITOR;
-  // Files saved since capture was last turned on, shown in the bar.
-  let saved = 0;
+  // Files saved since capture was last turned on, shown in the bar. Replaced per recording,
+  // so a write still in flight cannot count towards the next one.
+  let recording = { saved: 0 };
+  // The open settings list, kept in step when the bar stops capture.
+  let menu: SettingsList | undefined;
   let redrawBar: (() => void) | undefined;
   // Incremented per session, so a late editor failure is not reported to a replaced session.
   let session = 0;
@@ -38,12 +41,13 @@ export default function contextInspector(pi: ExtensionAPI) {
   function setCapturing(on: boolean, ctx: ExtensionContext) {
     capturing = on;
     pending = undefined;
-    saved = 0;
+    recording = { saved: 0 };
     redrawBar = undefined;
+    menu?.updateValue("capture", on ? "on" : "off");
     if (ctx.mode !== "tui") return;
     ctx.ui.setWidget(BAR, on ? (tui, theme) => {
       redrawBar = () => tui.requestRender();
-      return captureBar(theme, () => ({ saved, directory, editor }), () => setCapturing(false, ctx), () => open(ctx));
+      return captureBar(theme, () => ({ saved: recording.saved, directory, editor }), () => setCapturing(false, ctx), () => open(ctx));
     } : undefined, { placement: "belowEditor" });
   }
   function open(ctx: ExtensionContext) {
@@ -62,9 +66,10 @@ export default function contextInspector(pi: ExtensionAPI) {
   }
   async function save(payload: unknown, target: string, output: SaveFormat, prefix: string | undefined, ctx: ExtensionContext) {
     const paths = savedPaths;
+    const counter = recording;
     try {
       paths.push(await saveRequest(payload, target, output, prefix));
-      saved++;
+      counter.saved++;
       redrawBar?.();
     } catch (error) {
       ctx.ui.notify(terminalSafe(`Could not save ${output} context request: ${error instanceof Error ? error.message : error}`), "error");
@@ -143,6 +148,7 @@ export default function contextInspector(pi: ExtensionAPI) {
             else done(id);
           }, () => done(undefined));
           settings.selectItem(selected);
+          menu = settings;
           const container = new Container();
           container.addChild(new DynamicBorder());
           container.addChild(settings);
@@ -152,6 +158,7 @@ export default function contextInspector(pi: ExtensionAPI) {
             handleInput(data: string) { settings.handleInput(data); tui.requestRender(); },
           });
         });
+        menu = undefined;
         if (!action) return;
         selected = action;
         try {

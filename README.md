@@ -63,7 +63,7 @@ Choosing a format or directory does not enable capture. Enable **Capture** to sa
 
 While capture is on, a bar below the editor shows `● capture`, the number of files saved since it was turned on, the output directory, and `open in <editor command>`. Narrow terminals drop the path, then the count. In fullscreen mode, click the capture text to stop capture and remove the bar, or click the open label to open the directory. Regular mode leaves the mouse to the terminal: use the **Capture** and **Open output directory** settings instead.
 
-**Editor command** is a shell command run through `sh` with the output directory as its last argument, for example `code` or `code -n`. It runs detached without a terminal, so use a graphical editor or a command that opens its own window. It is saved in `context-settings.json` beside the permanent exclusions and applies to all sessions; a failure to start or a non-zero exit is reported.
+**Editor command** is a shell command run in Pi's shell (bash where available) with the output directory as its last argument, for example `code` or `code -n`. It runs detached without a terminal, so use a graphical editor or a command that opens its own window. It is saved in `context-settings.json` beside the permanent exclusions and applies to all sessions; a failure to start or a non-zero exit is reported.
 
 Some providers, such as SDK bridges, expose no request payload. For those, capture saves a `transcript` file instead of a `request` file: Pi's own transcript (system prompt, tool declarations and messages) before provider conversion, with `source: context_with_system`. It is not the provider's request body, and can include entries Pi never sends to the model, such as `!!` shell output.
 
