@@ -12,6 +12,14 @@ export interface Exclusion {
 export interface Preferences {
   version: 1;
   disabled: Exclusion[];
+  /** Shell command that opens the capture directory; absent means the default. */
+  editor?: string;
+}
+
+export const DEFAULT_EDITOR = "code";
+
+export function isEditor(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0 && !/[\x00-\x1f\x7f-\x9f]/.test(value);
 }
 
 export function isExclusion(value: unknown): value is Exclusion {
@@ -48,13 +56,16 @@ export async function loadPreferences(path: string): Promise<Preferences> {
   ) {
     throw new Error(`Invalid preferences at ${path}`);
   }
-  return { version: 1, disabled: value.disabled };
+  // An unusable editor falls back to the default rather than invalidating the exclusions.
+  return { version: 1, disabled: value.disabled, ...("editor" in value && isEditor(value.editor) ? { editor: value.editor } : {}) };
 }
 
-export async function savePreferences(path: string, disabled: Exclusion[]): Promise<void> {
+/** Merges exclusions into the file; `editor`, when given, replaces the saved editor command. */
+export async function savePreferences(path: string, disabled: Exclusion[], editor?: string): Promise<void> {
   if (!Array.isArray(disabled) || !disabled.every(isExclusion)) {
     throw new Error("Invalid exclusions: refusing to save preferences");
   }
+  if (editor !== undefined && !isEditor(editor)) throw new Error("Invalid editor command: refusing to save preferences");
   // Snapshot caller-owned values before yielding, preserving exact text.
   const additions = disabled.map(({ source, text, occurrence, count }) => ({ source, text, occurrence, count }));
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
@@ -81,7 +92,7 @@ export async function savePreferences(path: string, disabled: Exclusion[]): Prom
     const temporary = await open(candidate, "wx", 0o600);
     temporaryPath = candidate;
     try {
-      await temporary.writeFile(`${JSON.stringify({ version: 1, disabled: merged }, null, 2)}\n`, "utf8");
+      await temporary.writeFile(`${JSON.stringify({ version: 1, disabled: merged, editor: editor ?? latest.editor }, null, 2)}\n`, "utf8");
       await temporary.sync();
     } finally {
       await temporary.close();

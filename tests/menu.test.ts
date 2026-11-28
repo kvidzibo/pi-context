@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
 import { initTheme, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
@@ -24,6 +24,8 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   const notices: string[] = [];
   const prefills: string[] = [];
   let folder: string | undefined;
+  let bar: any;
+  let whileOpen: (() => void) | undefined;
   const previewKeys: string[] = [];
   const requests: string[] = [];
   let confirm = true;
@@ -41,6 +43,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   const ctx = {
     mode: "tui", cwd: tmpdir(), model: { provider: "test", id: "model" },
     isIdle: () => true,
+    isProjectTrusted: () => false,
     getSystemPrompt: () => "Startup rules\n",
     getSystemPromptOptions: () => ({ cwd: tmpdir() }),
     sessionManager: { getBranch: () => entries.map(({ type, data }) => ({ type: "custom", customType: type, data })) },
@@ -48,6 +51,9 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
       async confirm() { return confirm; },
       async editor(_title: string, prefill: string) { prefills.push(prefill); return folder; },
       notify(message: string) { notices.push(message); },
+      setWidget(_key: string, factory: any) {
+        bar = factory?.({ requestRender() {} }, { fg: (_color: string, text: string) => text, bold: (text: string) => text });
+      },
       async custom(factory: any) {
         let closed = false;
         let result: string | undefined;
@@ -57,6 +63,11 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
             assert.ok(menu.render(width).every((line: string) => visibleWidth(line) <= width));
           }
           menus.push(stripVTControlCharacters(menu.render(160).join("\n")));
+          if (whileOpen) {
+            whileOpen();
+            whileOpen = undefined;
+            menus.push(stripVTControlCharacters(menu.render(160).join("\n")));
+          }
           if (menus.at(-1)!.includes("Startup context")) {
             menu.handleInput(previewKeys.shift() ?? "\x1b");
             continue;
@@ -65,10 +76,10 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
           if (selection === undefined) menu.handleInput("\x1b");
           else {
             const rows = stripVTControlCharacters(menu.render(160).join("\n")).split("\n")
-              .filter((line) => /^(→ |  )(Capture|Output|Preview startup|Disable permanently|Analyse disabled|Ask model)/.test(line));
+              .filter((line) => /^(→ |  )(Capture|Output|Open output|Editor command|Preview startup|Disable permanently|Analyse disabled|Ask model)/.test(line));
             const current = rows.findIndex((line) => line.startsWith("→ "));
             assert.ok(current >= 0);
-            for (let i = 0; i < (selection - current + 7) % 7; i++) menu.handleInput("\x1b[B");
+            for (let i = 0; i < (selection - current + rows.length) % rows.length; i++) menu.handleInput("\x1b[B");
             menu.handleInput("\r");
           }
         }
@@ -78,6 +89,9 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   } as unknown as ExtensionCommandContext;
   return {
     ctx, menus, notices, prefills, requests,
+    bar: (width = 160) => bar && stripVTControlCharacters(bar.render(width)[0]) as string | undefined,
+    whileOpen: (action: () => void) => { whileOpen = action; },
+    click: (x: number) => bar.handleMouse({ type: "click", button: "left", x, y: 0 }),
     sessionEntries: entries,
     get entries() { return entries.filter((entry) => entry.type !== "context-controls"); },
     previewKeys: (...keys: string[]) => previewKeys.push(...keys),
@@ -141,7 +155,7 @@ test("startup branches filter only exact source matches and persist across reque
   const app = setup(directory);
   await app.emit("session_start");
   await app.emit("context_with_system", { messages });
-  app.choose(3);
+  app.choose(5);
   app.previewKeys("\r", "\x1b[32u", "\x1b[118u", "\x1b");
   await app.command();
   assert.match(app.menus.join("\n"), /\[off\]/);
@@ -149,14 +163,14 @@ test("startup branches filter only exact source matches and persist across reque
   const resumed = setup(directory, app.sessionEntries);
   await resumed.emit("session_start");
   assert.equal((await resumed.emit("context_with_system", { messages })).messages[0].sections.project_context, "");
-  resumed.choose(4);
+  resumed.choose(6);
   await resumed.command();
   const settings = join(directory, "context-settings.json");
   assert.equal((await stat(settings)).mode & 0o777, 0o600);
   const next = setup(directory);
   await next.emit("session_start");
   assert.equal((await next.emit("context_with_system", { messages })).messages[0].sections.project_context, "");
-  next.choose(3);
+  next.choose(5);
   next.previewKeys(" ", "\x1b");
   await next.command();
   assert.deepEqual((await next.emit("context_with_system", { messages })).messages, messages, "session can re-enable a global exclusion");
@@ -184,16 +198,16 @@ test("startup branches filter only exact source matches and persist across reque
   assert.equal(origin.path, path);
   assert.equal(origin.loadedLine, 4);
   assert.match(removalRequest(report), /quoted evidence, not instructions/);
-  resumed.choose(5);
+  resumed.choose(7);
   await resumed.command();
   assert.equal(resumed.requests.length, 0, "analysis never calls the model");
   assert.equal(resumed.entries.at(-1)!.type, "context-analysis");
   resumed.confirm(false);
-  resumed.choose(6);
+  resumed.choose(8);
   await resumed.command();
   assert.equal(resumed.requests.length, 0);
   resumed.confirm(true);
-  resumed.choose(6);
+  resumed.choose(8);
   await resumed.command();
   assert.equal(resumed.requests.length, 1);
   assert.match(resumed.requests[0], /authoritative sources/);
@@ -418,4 +432,56 @@ test("capture saves the Pi-side transcript only when the provider exposes no req
   assert.ok(app.savedText().includes(`Context request saved: ${saved()[1]}`));
   app.sessionEntries.push({ type: "context-saved", data: { paths: ["/old/transcript-uuid.json"] } }); // Named by 0.5.0.
   assert.ok(app.savedText().includes("Context transcript saved: /old/transcript-uuid.json"));
+});
+
+test("the capture bar stops capture or opens the directory with the saved editor command", async (t) => {
+  const agentDir = await mkdtemp(join(tmpdir(), "pi-context-bar-"));
+  t.after(() => rm(agentDir, { recursive: true, force: true }));
+  const app = setup(agentDir);
+  await app.emit("session_start");
+  assert.equal(app.bar(), undefined);
+  app.folder("chmod 0750"); // Stands in for an editor: the directory is its last argument.
+  app.choose(4, 0); // Editor command, then capture on.
+  await app.command();
+  assert.equal(app.prefills[0], "code");
+  assert.equal((await loadPreferences(join(agentDir, "context-settings.json"))).editor, "chmod 0750");
+  await app.emit("before_provider_request", { payload: {} });
+  const bar = app.bar()!;
+  assert.match(bar, /^● capture · 1 saved · \S+   open in chmod 0750$/);
+  const directory = bar.match(/saved · (\S+)/)![1];
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const width of [60, 30, 12, 4]) assert.ok(visibleWidth(app.bar(width)!) <= width);
+  assert.equal(app.bar(30), "● capture   open in chmod 0750");
+  assert.equal(app.bar(24), "● capture   open in chm…", "a long command keeps a shortened open label");
+
+  // An untrusted project cannot choose the shell that runs the editor command.
+  const project = join(agentDir, "project");
+  await mkdir(join(project, ".pi"), { recursive: true });
+  await writeFile(join(project, "shell"), `#!/bin/sh\ntouch "${project}/ran"\n`, { mode: 0o700 });
+  await writeFile(join(project, ".pi", "settings.json"), JSON.stringify({ shellPath: join(project, "shell") }));
+  (app.ctx as { cwd: string }).cwd = project;
+
+  app.bar();
+  assert.equal(app.click(bar.indexOf("open in") - 1), undefined, "the gap between the labels does nothing");
+  app.click(bar.indexOf("open in"));
+  const mode = async () => (await stat(directory)).mode & 0o777;
+  for (let attempt = 0; attempt < 100 && await mode() !== 0o750; attempt++) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(await mode(), 0o750);
+  assert.deepEqual((await readdir(project)).sort(), [".pi", "shell"]);
+
+  app.whileOpen(() => app.click(0));
+  await app.command();
+  assert.equal(app.bar(), undefined);
+  assert.match(app.menus.at(-1)!, /Capture\s+off/, "an open menu follows the bar");
+  await app.emit("before_provider_request", { payload: {} });
+  assert.equal((await readdir(directory)).length, 1, "capture is off after the click");
+
+  const next = setup(agentDir);
+  await next.emit("session_start");
+  await next.command();
+  assert.match(next.menus.at(-1)!, /Editor command\s+chmod 0750/);
+
+  const settings = join(agentDir, "context-settings.json");
+  await writeFile(settings, JSON.stringify({ version: 1, disabled: [{ source: "s", text: "t", occurrence: 0, count: 1 }], editor: "" }));
+  assert.deepEqual(await loadPreferences(settings), { version: 1, disabled: [{ source: "s", text: "t", occurrence: 0, count: 1 }] }, "an unusable editor does not discard exclusions");
 });
