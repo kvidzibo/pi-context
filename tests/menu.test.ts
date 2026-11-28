@@ -416,4 +416,6 @@ test("capture saves the Pi-side transcript only when the provider exposes no req
   assert.equal((await readdir(directory)).length, 2);
   assert.ok(app.savedText().includes(`Context transcript saved: ${saved()[0]}`));
   assert.ok(app.savedText().includes(`Context request saved: ${saved()[1]}`));
+  app.sessionEntries.push({ type: "context-saved", data: { paths: ["/old/transcript-uuid.json"] } }); // Named by 0.5.0.
+  assert.ok(app.savedText().includes("Context transcript saved: /old/transcript-uuid.json"));
 });

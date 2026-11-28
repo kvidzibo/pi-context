@@ -53,7 +53,7 @@ export default function contextInspector(pi: ExtensionAPI) {
 
   pi.registerEntryRenderer<{ paths: string[] }>("context-saved", (entry, _options, theme) =>
     new Text(theme.fg("dim", (entry.data?.paths ?? []).map((path) =>
-      `Context ${basename(path).includes("-transcript-") ? "transcript" : "request"} saved: ${terminalSafe(path)}`).join("\n")), 1, 0));
+      `Context ${/(^|-)transcript-/.test(basename(path)) ? "transcript" : "request"} saved: ${terminalSafe(path)}`).join("\n")), 1, 0));
   pi.on("session_start", reset);
   pi.on("session_shutdown", reset);
   pi.on("turn_end", reportSaved);
