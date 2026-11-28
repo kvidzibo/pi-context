@@ -15,7 +15,11 @@ export function terminalSafe(text: string): string {
 export async function saveRequest(payload: unknown, directory: string, format: SaveFormat, prefix = "request"): Promise<string> {
   const json = JSON.stringify(payload, null, 2) ?? "null";
   const extension = format === "JSON" ? ".json" : format === "YAML" ? ".yml" : ".normalized.yml";
-  const path = join(directory, `${prefix}-${randomUUID()}${extension}`);
+  const now = new Date();
+  const pad = (number: number, width = 2) => String(number).padStart(width, "0");
+  // Local datetime first, so names sort chronologically.
+  const datetime = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}-${pad(now.getMilliseconds(), 3)}`;
+  const path = join(directory, `${datetime}-${prefix}-${randomUUID().slice(0, 8)}${extension}`);
   const value = JSON.parse(json);
   const contents = format === "JSON" ? `${json}\n` : stringify(format === "YAML" ? value : {
     format: "pi-context-normalized-v1",

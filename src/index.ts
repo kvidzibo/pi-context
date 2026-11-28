@@ -11,7 +11,7 @@ export default function contextInspector(pi: ExtensionAPI) {
   const controls = startupControls(pi);
   let capturing = false;
   let directory = suggestedDirectory();
-  let format: SaveFormat = "JSON";
+  let format: SaveFormat = "Normalized YAML";
   let savedPaths: string[] = [];
   // Transcript of the latest model call, kept until its provider request arrives.
   let pending: { payload: unknown; directory: string; format: SaveFormat } | undefined;
@@ -20,7 +20,7 @@ export default function contextInspector(pi: ExtensionAPI) {
   function reset() {
     capturing = false;
     directory = suggestedDirectory();
-    format = "JSON";
+    format = "Normalized YAML";
     savedPaths = [];
     pending = undefined;
   }
@@ -53,7 +53,7 @@ export default function contextInspector(pi: ExtensionAPI) {
 
   pi.registerEntryRenderer<{ paths: string[] }>("context-saved", (entry, _options, theme) =>
     new Text(theme.fg("dim", (entry.data?.paths ?? []).map((path) =>
-      `Context ${basename(path).startsWith("transcript-") ? "transcript" : "request"} saved: ${terminalSafe(path)}`).join("\n")), 1, 0));
+      `Context ${/(^|-)transcript-/.test(basename(path)) ? "transcript" : "request"} saved: ${terminalSafe(path)}`).join("\n")), 1, 0));
   pi.on("session_start", reset);
   pi.on("session_shutdown", reset);
   pi.on("turn_end", reportSaved);
@@ -95,7 +95,7 @@ export default function contextInspector(pi: ExtensionAPI) {
           const settings = new SettingsList([
             { id: "capture", label: "Capture", currentValue: capturing ? "on" : "off", values: ["off", "on"],
               description: "Save future requests, unredacted. Off pauses saving." },
-            { id: "output", label: "Output", currentValue: format, values: ["JSON", "YAML", "Normalized YAML"],
+            { id: "output", label: "Output", currentValue: format, values: ["Normalized YAML", "YAML", "JSON"],
               description: "Normalized YAML is a transformed reading view, not the exact request." },
             { id: "directory", label: "Output directory", currentValue: terminalSafe(directory), values: [terminalSafe(directory)],
               description: terminalSafe(directory) },

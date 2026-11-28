@@ -27,7 +27,7 @@ Run `/pi-context` to open Pi's native settings list:
 | Setting | Action |
 | --- | --- |
 | Capture | Toggle saving on/off; defaults off |
-| Output | Cycle JSON → YAML → Normalized YAML → JSON |
+| Output | Cycle Normalized YAML (default) → YAML → JSON |
 | Output directory | Edit the prefilled, unique temporary path |
 | Preview startup context | Expand/minimise and enable/disable startup branches |
 | Disable permanently | Save disabled matches for new sessions, after confirmation |
@@ -57,13 +57,15 @@ Exclusions and expansion state persist in the active session branch across `/rel
 
 ### Request capture
 
-Choosing a format or directory does not enable capture. Enable **Capture** to save each future provider request, including tool follow-ups. Capture off pauses saving. Capture settings are session-local and reset on session switch or `/reload`: capture off, JSON output, and a new temporary path. Startup exclusions and expansion state are retained. Nothing is saved retroactively.
+Choosing a format or directory does not enable capture. Enable **Capture** to save each future provider request, including tool follow-ups. Capture off pauses saving. Capture settings are session-local and reset on session switch or `/reload`: capture off, Normalized YAML output, and a new temporary path. Startup exclusions and expansion state are retained. Nothing is saved retroactively.
 
-Some providers, such as SDK bridges, expose no request payload. For those, capture saves a `transcript-*` file instead of `request-*`: Pi's own transcript (system prompt, tool declarations and messages) before provider conversion, with `source: context_with_system`. It is not the provider's request body, and can include entries Pi never sends to the model, such as `!!` shell output.
+Some providers, such as SDK bridges, expose no request payload. For those, capture saves a `transcript` file instead of a `request` file: Pi's own transcript (system prompt, tool declarations and messages) before provider conversion, with `source: context_with_system`. It is not the provider's request body, and can include entries Pi never sends to the model, such as `!!` shell output.
 
 At each turn's end, a display-only transcript entry lists saved paths. These entries never enter model context. Write errors are reported without blocking requests or claiming success.
 
 ### Output formats
+
+File names start with the local date and time, such as `20261128-184558-123-request-1a2b3c4d.normalized.yml`, so sorting by name follows local time.
 
 - **JSON** (`.json`): pretty-printed provider request data.
 - **YAML** (`.yml`): the same data, with literal blocks for multiline strings where possible. This is a readable serialization, not the original JSON wire format.
