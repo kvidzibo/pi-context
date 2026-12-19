@@ -5,6 +5,7 @@ import { basename, join, resolve } from "node:path";
 import { getAgentDir, SettingsManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { extensionsPanel } from "./extensions.ts";
+import { livePanel } from "./live.ts";
 import { presetEditor } from "./presets.ts";
 import { modelPanel } from "./models.ts";
 import { preview, type Navigation, type Panel } from "./preview.ts";
@@ -176,7 +177,7 @@ export default function contextInspector(pi: ExtensionAPI) {
   }
 
   pi.registerCommand("pi-context", {
-    description: "Manage context presets, model assignments, startup tokens and request capture",
+    description: "Inspect live context and manage presets, model assignments, startup tokens and request capture",
     handler: async (args, ctx) => {
       if (args.trim()) return ctx.ui.notify("Usage: /pi-context", "warning");
       if (ctx.mode !== "tui") return ctx.ui.notify("The context menu requires TUI mode.", "warning");
@@ -191,6 +192,7 @@ export default function contextInspector(pi: ExtensionAPI) {
         try {
           const panel = nav.tab === "Presets" ? await editor.overview()
             : nav.tab === "Startup" ? await controls.panel(ctx, finish, editor.draft, editor.draft ? editor.folds : undefined)
+            : nav.tab === "Live" ? livePanel(controls.applyPreset(ctx.sessionManager.buildSessionProjection().messages), ctx.getContextUsage(), nav)
             : nav.tab === "Instructions" ? await modelPanel(ctx, agentDir, editor.draft, instructionFolds)
             : nav.tab === "Extensions" ? await extensionsPanel(pi, ctx, agentDir, expanded, editor.draft)
             : capturePanel(ctx);

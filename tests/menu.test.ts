@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
-import { createCodemodeExtension, createReadToolDefinition, initTheme, type ExtensionAPI, type ExtensionCommandContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { createCodemodeExtension, createReadToolDefinition, initTheme, SessionManager, type ExtensionAPI, type ExtensionCommandContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import contextInspector from "../src/index.ts";
 import { parse } from "yaml";
 import { stripVTControlCharacters } from "node:util";
@@ -55,7 +55,8 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     isProjectTrusted: () => false,
     getSystemPrompt: () => "Startup rules\n",
     getSystemPromptOptions: () => ({ cwd: tmpdir() }),
-    sessionManager: { getLeafId: () => String(entries.length), getBranch: () => entries.map(({ type, data }) => ({ type: "custom", customType: type, data })) },
+    getContextUsage: () => undefined,
+    sessionManager: { buildSessionProjection: () => ({ messages: [] }), getLeafId: () => String(entries.length), getBranch: () => entries.map(({ type, data }) => ({ type: "custom", customType: type, data })) },
     ui: {
       theme: { fg: (_color: string, text: string) => text },
       setStatus(key: string, text?: string) {
@@ -183,8 +184,8 @@ test("bundled groups expand, toggle individually and save only the selected rule
   app.ctx.ui.input = async () => "Minimal";
   await app.emit("session_start");
   const down = "\x1b[B", up = "\x1b[A";
-  // New preset → Startup → Instructions. Toggle one, fill the group, clear it, then enable one.
-  app.previewKeys(down, "\r", "\t", "\r", down, " ", up, " ", " ", down, "\r", "p", "\x13");
+  // New preset → Startup → Live → Instructions. Toggle one, fill the group, clear it, then enable one.
+  app.previewKeys(down, "\r", "\t", "\t", "\r", down, " ", up, " ", " ", down, "\r", "p", "\x13");
   await app.command();
   const screens = app.menus.join("\n");
   assert.match(screens, /▸ Development +· +6 new +\d+ +0\/6/);
@@ -215,7 +216,7 @@ test("bundled groups expand, toggle individually and save only the selected rule
   await resumed.emit("before_agent_start", { systemPrompt: base, systemPromptOptions: run });
   assert.deepEqual(run.promptGuidelines, ["Make the smallest correct change. Preserve unrelated work."]);
   assert.deepEqual(run.contextFiles, []);
-  resumed.previewKeys("\t", "\t", "\r", down, " ", "\x1b", "\x1b");
+  resumed.previewKeys("\t", "\t", "\t", "\r", down, " ", "\x1b", "\x1b");
   await resumed.command();
   assert.ok(resumed.menus.some(screen => /Smallest correct change +16 +● On/.test(screen) &&
     /Inspect the implementation +\d+ +○ Off/.test(screen) && /Reasoning +· +4 new/.test(screen)));
@@ -253,9 +254,9 @@ test("Default ignores matching instructions and legacy exclusions after unassign
   app.previewKeys("\x1b[B", "\x1b[B", "\r");
   await app.command();
   assert.equal(app.statuses.get("pi-context"), undefined);
-  app.previewKeys("p", "\t", "\t", "\x1b[B");
+  app.previewKeys("p", "\t", "\t", "\t", "\x1b[B");
   await app.command();
-  const [preview, startup, rules, global] = app.menus.slice(-5, -1);
+  const [preview, startup, , rules, global] = app.menus.slice(-6, -1);
   assert.match(preview, /0 exclusions/);
   assert.match(preview, /Rule files: none/);
   assert.match(preview, /Global AGENTS.md: original/);
@@ -512,9 +513,9 @@ test("Override marks the preset, startup table, included tools and their groups,
   await app.emit("session_start", { reason: "startup" });
   await app.emit("resources_discover");
   assert.match(app.savedText(), /demo \(3\) +Override −1 +\d+/);
-  app.previewKeys("\r", "\x1b[F", "p", "\r", "v", "\x1b", "p", "\t", "\t", "\r");
+  app.previewKeys("\r", "\x1b[F", "p", "\r", "v", "\x1b", "p", "\t", "\t", "\t", "\r");
   await app.command();
-  const [presets, startup, , split, expanded, reader, , , , extensions, tools] = app.menus;
+  const [presets, startup, , split, expanded, reader, , , , , extensions, tools] = app.menus;
   assert.match(presets, /Lean +✓ Active +Override/);
   assert.doesNotMatch(presets, /Default.*Override/);
   assert.match(startup, /▸ demo +Override −1 +Partial/);
@@ -684,9 +685,10 @@ test("presets open first and split preview and tab navigation share selection", 
   const dir = await mkdtemp(join(tmpdir(), "pi-tabs-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const app = setup(dir);
-  app.previewKeys("\t", "p", "\t", "\t", "\t", "\t", "\t", "p");
+  app.previewKeys("\t", "p", "\t", "\t", "\t", "\t", "\t", "\t", "p");
   await app.command();
-  const [presets, startup, split, model, extensions, capture, , back, full] = app.menus;
+  const [presets, startup, split, live, model, extensions, capture, , back, full] = app.menus;
+  assert.match(live, /\[Live\][\s\S]*No messages in context/);
   assert.match(presets, /\[Presets\].*Startup.*Instructions/);
   assert.match(presets, /PRESETS.*vs base/);
   assert.match(presets, /Default.*✓ Active.*4 +base/);
@@ -703,6 +705,46 @@ test("presets open first and split preview and tab navigation share selection", 
   assert.match(capture, /\[Capture\]/);
   assert.equal(back, split);
   assert.equal(full, startup);
+});
+
+test("Live uses the active preset and projected messages without editing the session or preset", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-live-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const session = SessionManager.inMemory();
+  const system = { role: "system" as const, timestamp: 1, content: "excluded instructions" };
+  const disabled = [branches([system])[0].exclusion];
+  const preset = { name: "Lean", models: ["test/model"], rules: [], agents: "original", disabled, disabledExtensions: [] };
+  const path = join(dir, "context-settings.json");
+  const settings = JSON.stringify({ version: 1, disabled: [], presets: [preset] });
+  await writeFile(path, settings);
+  session.appendMessage(system);
+  const old = session.appendMessage({ role: "user", content: "omitted text", timestamp: 2 });
+  session.appendContextEdit(old, null);
+  session.appendMessage({ role: "user", content: "active request", timestamp: 3 });
+  for (const [toolName, text] of [["bash", "A".repeat(400)], ["bash", "B".repeat(400)], ["read", "File contents\x1b[2J".padEnd(600)]]) {
+    session.appendMessage({ role: "toolResult", timestamp: 4, content: [{ type: "text", text }],
+      toolName, toolCallId: text[0], isError: false });
+  }
+  const app = setup(dir);
+  app.ctx.sessionManager = session;
+  app.ctx.getContextUsage = () => ({ tokens: 38889, contextWindow: 272000, percent: 14.297 });
+  await app.emit("session_start");
+  const before = structuredClone(session.getEntries());
+  app.previewKeys("\r", "\t", "s", "v", "\x1b", "s", "p", " ", "\x13");
+  await app.command();
+  const [, , live, flat, full, , grouped, hidden] = app.menus;
+  assert.match(live, /\[Live\][\s\S]*38,889 \/ 272,000 tokens.*14.3% used/);
+  assert.match(live, /▾ Bash \(2\).*200 +56.5%/);
+  assert.match(live, /› +AAAA.*100 +28.2%/);
+  assert.match(live, /Read-only.*354 estimated tokens/);
+  assert.doesNotMatch(live, /Startup \(|Editing preset|save preset|omitted text/);
+  assert.match(flat, /LARGEST ENTRIES[\s\S]*Read · File contents.*150 +42.4%/);
+  assert.match(full, /File contents\\u001b\[2J/);
+  assert.match(grouped, /▾ Read \(1\)[\s\S]*› +File contents/);
+  assert.doesNotMatch(hidden, /hide preview/);
+  assert.deepEqual(session.getEntries(), before);
+  assert.equal(app.entries.length, 0);
+  assert.equal(await readFile(path, "utf8"), settings);
 });
 
 test("native menu cycles formats, defaults to a temporary directory, and resets per session", async (t) => {

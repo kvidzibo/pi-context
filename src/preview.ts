@@ -6,11 +6,12 @@ import type { Preset } from "./preferences.ts";
 import { normalizedText } from "./startup.ts";
 import { terminalSafe } from "./capture.ts";
 
-export const tabs = ["Presets", "Startup", "Instructions", "Extensions", "Capture"] as const;
+export const tabs = ["Presets", "Startup", "Live", "Instructions", "Extensions", "Capture"] as const;
 export type Tab = typeof tabs[number];
 export interface Navigation {
   tab: Tab;
   split: boolean;
+  live?: { split: boolean; flat: boolean; expanded: Set<string> };
   selected: Partial<Record<Tab, string>>;
 }
 export type Action = () => void | Promise<void>;
@@ -28,6 +29,7 @@ export interface Item {
   source: string;
   raw: string;
   chars?: number;
+  liveTokens?: number;
   state?: "on" | "off" | "mixed";
   inherited?: boolean;
   children?: Item[];
@@ -44,6 +46,7 @@ export interface Panel {
   banner?: string;
   savings?: string;
   startupChars?: number;
+  live?: { total: number; percent?: number | null; flat: boolean; sort: Action };
   unsaved?: boolean;
   actionsLabel?: string;
   saveLabel?: string;
@@ -77,8 +80,8 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
     const startup = nav.tab === "Startup";
     // Include collapsed rows so expanding keeps the scale.
     const scale = (items: Item[]): number => items.reduce((max, item) =>
-      Math.max(max, item.chars ?? 0, item.children ? scale(item.children) : 0), 1);
-    const max = startup || nav.tab === "Presets" ? scale(panel.items) : 1;
+      Math.max(max, item.liveTokens ?? item.chars ?? 0, item.children ? scale(item.children) : 0), 1);
+    const max = startup || nav.tab === "Presets" || panel.live ? scale(panel.items) : 1;
     let rows: Row[] = [];
     let index = 0;
     let detail = false;
@@ -177,8 +180,10 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
         else if (matchesKey(data, "shift+tab")) return changeTab(-1);
         else if (matchesKey(data, "p")) {
           if (tui.terminal.columns < 80 && item) read(item);
+          else if (panel.live && nav.live) nav.live.split = !nav.live.split;
           else nav.split = !nav.split;
-        } else if (matchesKey(data, "e") && item?.description && panel.save) {
+        } else if (matchesKey(data, "s") && panel.live && item) return done(panel.live.sort);
+        else if (matchesKey(data, "e") && item?.description && panel.save) {
           return activate(() => editDescription(ctx, item, panel, tabs));
         } else if (matchesKey(data, "a") && panel.actions) return activate(() => panel.actions!(item?.id));
         else if (matchesKey(data, "ctrl+s") && panel.save) return activate(panel.save);
