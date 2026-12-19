@@ -7,6 +7,8 @@ import { branches, filterStartup, flatten, exclusionKey, type Branch, type Start
 import { isExclusion, loadPreferences, savePreferences, type Preset, type Exclusion } from "./preferences.ts";
 import { real, currentLoadout } from "./reload.ts";
 import { modelRules, currentProfile, provisionalPrompt, replacementSource } from "./models.ts";
+import type { Profile } from "./profile.ts";
+import { renderBreakdown, startupCosts, type Breakdown } from "./breakdown.ts";
 import { startupPanel } from "./tree.ts";
 import type { Panel } from "./preview.ts";
 import { analyse, removalRequest } from "./provenance.ts";
@@ -22,6 +24,7 @@ export function startupDelta(chars: number, defaultChars: number) {
 
 const STATE = "context-controls";
 const SNAPSHOT = "context-startup";
+const BREAKDOWN = "pi-context:breakdown";
 export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir: string) {
   let layersImage: string | undefined;
   let recountVersion = 0;
@@ -82,7 +85,37 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     } else if (pending()) console.error("pi-context: preset extension changes need an interactive preset reload.");
     await recount(ctx);
   }
-  pi.on("session_start", async (_event, ctx) => { loadout = currentLoadout(); await restore(ctx); });
+  let showStartup = false;
+  let table: { id: string | null; data: Breakdown | (() => Breakdown) } | undefined;
+  pi.on("session_start", async (event, ctx) => {
+    table = undefined;
+    showStartup = ctx.mode === "tui" && event.reason === "startup" && !pi.getSettings().quietStartup;
+    loadout = currentLoadout();
+    await restore(ctx);
+  });
+  pi.registerEntryRenderer(BREAKDOWN, (entry, _options, theme) => {
+    if (!table || entry.id !== table.id) return;
+    if (typeof table.data === "function") table.data = table.data();
+    const data = table.data;
+    return { render: width => renderBreakdown(data, width, theme), invalidate() {} };
+  });
+  // Wait for late session_start tool registrations. The standalone manager
+  // already prints a table during migration; don't print a second one.
+  pi.on("resources_discover", async (_event, ctx) => {
+    if (!showStartup) return;
+    showStartup = false;
+    if (pi.getCommands().some(c => c.source === "extension" && c.name === "pi-extensions")) return;
+    // Pi rebuilds its prompt with discovered skills *after* all discovery
+    // handlers finish, before rendering the initial transcript. Load files
+    // now, then take one synchronous projection at that point. Only an empty
+    // marker is persisted; replay never recalculates old tables.
+    const profile = await currentProfile(ctx, agentDir, active, base);
+    pi.appendEntry(BREAKDOWN);
+    table = { id: ctx.sessionManager.getLeafId(), data: () => {
+      const { extensions, prompt } = costs(ctx, profile, active);
+      return { preset: active?.name ?? "Default", extensions, prompt, pending: pending() };
+    } };
+  });
   pi.on("session_tree", async (_event, ctx) => restore(ctx));
   pi.on("model_select", async (_event, ctx) => {
     // getSystemPrompt() can still include the last run's preset. Keep the
@@ -135,7 +168,9 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   // All alternatives use the same live project, prompt and tool inventory.
   // Never compare an old session snapshot against a new preset projection.
   async function project(ctx: ExtensionContext, preset?: Preset) {
-    const profile = await currentProfile(ctx, agentDir, preset, base);
+    return projection(ctx, await currentProfile(ctx, agentDir, preset, base), preset);
+  }
+  function projection(ctx: ExtensionContext, profile: Profile, preset?: Preset) {
     const prompt = provisionalPrompt(ctx, agentDir, profile, base);
     const names = new Set(pi.getActiveTools());
     const tools = [...pi.getAllTools().filter(t => names.has(t.name)), ...loadout.omitted]
@@ -145,23 +180,13 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       toolsAdded: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) }, ...custom]);
     return { profile, roots, tools };
   }
-  async function estimate(ctx: ExtensionContext, preset?: Preset) {
-    const { roots, profile } = await project(ctx, preset);
-    return { ...cost(roots, preset?.disabled ?? sessionDisabled), error: profile.rulesError || profile.agentsError };
+  function costs(ctx: ExtensionContext, profile: Profile, preset?: Preset) {
+    const { roots, tools } = projection(ctx, profile, preset);
+    return startupCosts(roots, tools, preset?.disabled ?? sessionDisabled, agentDir, profile.replacement?.path);
   }
-  function cost(roots: Branch[], disabled: Exclusion[]) {
-    const off = new Set(disabled.map(exclusionKey));
-    function removed(node: Branch): number {
-      return off.has(exclusionKey(node.exclusion)) ? node.raw.length : node.children.reduce((sum, child) => sum + removed(child), 0);
-    }
-    let instructions = 0, declarations = 0, messages = 0;
-    for (const root of roots) {
-      const size = root.raw.length - removed(root);
-      if (root.source.startsWith("tool:")) declarations += size;
-      else if (root.source.startsWith("message:")) messages += size;
-      else instructions += size;
-    }
-    return { chars: instructions + declarations + messages, instructions, declarations, messages };
+  async function estimate(ctx: ExtensionContext, preset?: Preset) {
+    const profile = await currentProfile(ctx, agentDir, preset, base);
+    return { ...costs(ctx, profile, preset), error: profile.rulesError || profile.agentsError };
   }
   async function recount(ctx: ExtensionContext, roots?: Branch[]) {
     const version = ++recountVersion;
@@ -182,10 +207,14 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     // exclusions, relative to this same startup before filtering.
     const startup = roots ?? branches(initial(ctx));
     const original = startup.reduce((sum, root) => sum + root.raw.length, 0);
-    const { chars } = cost(startup, sessionDisabled);
-    if (chars === original) return ctx.ui.setStatus("pi-context", undefined);
+    // Captured tools may no longer be registered, so count the snapshot directly.
+    const off = new Set(sessionDisabled.map(exclusionKey));
+    function removed(node: Branch): number {
+      return off.has(exclusionKey(node.exclusion)) ? node.raw.length : node.children.reduce((sum, child) => sum + removed(child), 0);
+    }
+    const saved = startup.reduce((sum, root) => sum + removed(root), 0);
+    if (!saved) return ctx.ui.setStatus("pi-context", undefined);
     // Like the Startup tab, round the removed text once, not each side separately.
-    const saved = original - chars;
     showDelta(ctx, "Default", { difference: -Math.ceil(saved / 4), percent: Math.round(-100 * saved / original) });
   }
   function showDelta(ctx: ExtensionContext, name: string, { difference, percent }: ReturnType<typeof startupDelta>) {

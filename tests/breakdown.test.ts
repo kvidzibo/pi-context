@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { stripVTControlCharacters } from "node:util";
+import type { ToolInfo } from "@earendil-works/pi-coding-agent";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import { renderBreakdown, startupCosts, type Breakdown } from "../src/breakdown.ts";
+import { branches, flatten } from "../src/startup.ts";
+
+const theme = { fg: (_: string, s: string) => `\x1b[35m${s}\x1b[39m`, bold: (s: string) => `\x1b[1m${s}\x1b[22m` };
+
+test("startup costs partition the preset estimate across retained instructions, messages and grouped tools", () => {
+  const prompt = `Base\n<project_context>\n<project_instructions path="/agent/AGENTS.md">\nprivate\n</project_instructions>\n<project_instructions path="/app/AGENTS.md">\n# Remove\nsecret\nextra\n# Keep\nrule\n</project_instructions>\n</project_context>\n<skills>\nSkill\n</skills>`;
+  const tools = ["read", "a", "b", "c"].map((name, i) => ({ name, sourceInfo: { path: i ? "/private/demo/index.ts" : "builtin:read" } })) as ToolInfo[];
+  const toolsAdded = tools.map(({ name }) => ({ name, description: "secret" }));
+  const roots = branches([{ role: "system", content: prompt, toolsAdded }, { role: "custom", content: "private message" },
+    { role: "user", content: "later" }, { role: "custom", content: "not startup" }]);
+  const disabled = flatten(roots).filter(node => node.raw === "# Remove\nsecret\nextra\n" || node.raw === "secret\n" || node.source === "tool:b");
+  assert.equal(disabled.length, 3);
+  const costs = startupCosts(roots, tools, disabled.map(node => node.exclusion), "/agent", "model.md");
+  assert.equal(costs.instructions, prompt.length - "# Remove\nsecret\nextra\n".length);
+  assert.equal(costs.messages, "private message".length);
+  assert.equal(costs.declarations, toolsAdded.filter(t => t.name !== "b").reduce((sum, tool) => sum + JSON.stringify(tool).length, 0));
+  assert.deepEqual(costs.extensions.map(r => [r.label, r.tools]), [["demo", 2]]);
+  assert.deepEqual(costs.prompt.map(r => r.label).sort(), ["Base prompt & rules", "Core tools", "Global model.md", "Project instructions", "Skills", "Startup messages"]);
+  assert.equal(costs.prompt.find(r => r.label === "Core tools")?.tools, 1);
+  assert.doesNotMatch(JSON.stringify(costs), /secret|private/);
+  assert.equal([...costs.prompt, ...costs.extensions].reduce((sum, row) => sum + row.tokens, 0), Math.ceil(costs.chars / 4));
+});
+
+test("startup table shares a scale, stacks responsively and keeps the total for omitted rows", () => {
+  const data: Breakdown = { preset: "試験\x1b\n", pending: false,
+    extensions: Array.from({ length: 10 }, (_, n) => ({ label: `ext-${n}\x1b\n`, tokens: 100, tools: 3 })),
+    prompt: [{ label: "Core tools", tokens: 200, tools: 4 }] };
+  const render = (width: number) => stripVTControlCharacters(renderBreakdown(data, width, theme).join("\n"));
+  const wide = render(96);
+  assert.match(wide, /Startup.*試験\\u001b\\u000a.*≈ 1,200 tokens/);
+  assert.match(wide, /Extension tools +≈ 1,000 +Prompt context +≈ 200/);
+  assert.match(wide, /ext-0\\u001b\\u000a \(3\) +━{6}·{6} +100 +Core tools \(4\) +━{12} +200/);
+  assert.match(wide, /\+2 more/);
+  assert.doesNotMatch(wide, /ext-8/);
+  assert.match(render(80), /Extension tools.*Prompt context/);
+  assert.match(render(48), /Extension tools.*\n[^]*\+2 more\n\n +Prompt context/);
+  assert.match(render(32), /Startup.*≈ 1,200 tokens/);
+  for (const width of Array.from({ length: 161 }, (_, i) => i)) {
+    assert.ok(renderBreakdown(data, width, theme).every(line => visibleWidth(line) <= width), `width ${width}`);
+  }
+  const empty = renderBreakdown({ ...data, extensions: [], prompt: [], pending: true }, 96, theme).join("\n");
+  assert.match(empty, /≈ 0 tokens/);
+  assert.match(empty, /reload extensions/);
+});
