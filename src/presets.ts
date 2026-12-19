@@ -141,6 +141,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         "Startup messages: ≈ " + tokens(messages), p.disabled.length + " exclusions",
         overridden.size && "Override: " + [...overridden.keys()].join(", "),
         p.descriptions?.length && "Saved description overrides: " + p.descriptions.length,
+        p.codemode && "Codemode output limit: " + p.codemode.maxOutputTokens.toLocaleString("en-US") + " tokens",
         "Rule files: " + (p.rules === "auto" ? "match model" : p.rules.join(", ") || "none"),
         p.bundledRules?.length && "Bundled rules: " + p.bundledRules.length,
         "Global AGENTS.md: " + (globalProfile(p.agents)?.label ?? p.agents), "Disabled extensions: "];

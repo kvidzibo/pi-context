@@ -6,6 +6,7 @@ import { layersPng } from "./layers.ts";
 import { branches, filterStartup, flatten, exclusionKey, type StartupMessage } from "./startup.ts";
 import { loadPreferences, savePreferences, type Preset } from "./preferences.ts";
 import { loadBundles } from "./bundles.ts";
+import { withOutputLimit } from "./codemode.ts";
 import { real, currentLoadout } from "./reload.ts";
 import { modelRules, currentProfile, provisionalPrompt, replacementSource } from "./models.ts";
 import type { Profile } from "./profile.ts";
@@ -136,6 +137,12 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     try { await readSettings(ctx); }
     catch (error) { warn(ctx, error); }
     await select(ctx);
+  });
+  pi.on("tool_call", (event) => {
+    const limit = active?.codemode?.maxOutputTokens;
+    if (limit === undefined || event.toolName !== "codemode" || typeof event.input.code !== "string") return;
+    if (pi.getAllTools().find(t => t.name === "codemode")?.sourceInfo.path !== "builtin:codemode") return;
+    event.input.code = withOutputLimit(event.input.code, limit);
   });
   pi.on("before_agent_start", (event) => {
     // Pi reapplies forced prompts after context_with_system, so filter the override too.

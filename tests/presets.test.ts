@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expandPreset, loadBundles, portablePreset } from "../src/bundles.ts";
 import { DefaultResourceLoader, getDocsPath, SettingsManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { loadPreferences, savePreferences, type Preset } from "../src/preferences.ts";
+import { loadPreferences, savePreferences, validPresets, type Preset } from "../src/preferences.ts";
 import { extensionsPanel } from "../src/extensions.ts";
 import { currentLoadout, reloadExtensions } from "../src/reload.ts";
 import { branches } from "../src/startup.ts";
@@ -20,6 +20,7 @@ test("portable presets retain exact extension and Pi identities without local as
   const [{ preset: minimal }] = loadBundles("/agent", [{ ...preset(), name: "Bundled · Minimal" }]);
   assert.equal(minimal.name, "Bundled · Minimal (2)");
   assert.equal(minimal.disabled.length, 7);
+  assert.deepEqual(minimal.codemode, { maxOutputTokens: 2000 });
   assert.ok(!minimal.disabled.some(d => d.source === "section:rules" && d.text.includes("Use codemode")));
   assert.ok(minimal.descriptions?.some(d => d.name === "codemode" && d.source === "builtin:codemode"));
   assert.ok(minimal.disabled.some(d => d.text === `- Additional docs: ${getDocsPath()}\n`));
@@ -40,6 +41,12 @@ test("portable presets retain exact extension and Pi identities without local as
   for (const invalid of [{ disabledExtensions: ["agent:extensions/../../private.ts"] }, { models: ["a/b"] },
     { bundledRules: ["unknown"] }, { rules: ["personal.md"] }, { agents: "auto" }]) {
     assert.throws(() => expandPreset({ ...data, ...invalid }, "/other"), /Invalid bundled preset/);
+  }
+});
+
+test("preset limits must be positive safe integers", () => {
+  for (const maxOutputTokens of [0, -1, 1.5, "2000", 2 ** 53, undefined]) {
+    assert.equal(validPresets([{ ...preset(), codemode: { maxOutputTokens } }]), false);
   }
 });
 
