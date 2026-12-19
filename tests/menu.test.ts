@@ -185,7 +185,7 @@ test("bundled groups expand, toggle individually and save only the selected rule
   await app.emit("session_start");
   const down = "\x1b[B", up = "\x1b[A";
   // New preset → Startup → Live → Instructions. Toggle one, fill the group, clear it, then enable one.
-  app.previewKeys(down, "\r", "\t", "\t", "\r", down, " ", up, " ", " ", down, "\r", "p", "\x13");
+  app.previewKeys(down, down, "\r", "\t", "\t", "\r", down, " ", up, " ", " ", down, "\r", "p", "\x13");
   await app.command();
   const screens = app.menus.join("\n");
   assert.match(screens, /▸ Development +· +6 new +\d+ +0\/6/);
@@ -207,7 +207,7 @@ test("bundled groups expand, toggle individually and save only the selected rule
   await app.emit("before_agent_start", { systemPrompt: base, systemPromptOptions: unchanged });
   assert.deepEqual(unchanged, options());
   app.ctx.ui.select = async () => "Minimal";
-  app.previewKeys(down, down, down, "\r");
+  app.previewKeys(down, down, down, down, "\r");
   await app.command();
   const resumed = setup(dir);
   resumed.ctx.getSystemPrompt = () => base;
@@ -251,7 +251,7 @@ test("Default ignores matching instructions and legacy exclusions after unassign
   // Pi may still expose the last turn's rendered prompt after unassignment.
   app.ctx.getSystemPrompt = () => projected;
   app.ctx.ui.select = async () => "Default";
-  app.previewKeys("\x1b[B", "\x1b[B", "\r");
+  app.previewKeys("\x1b[B", "\x1b[B", "\x1b[B", "\r");
   await app.command();
   assert.equal(app.statuses.get("pi-context"), undefined);
   app.previewKeys("p", "\t", "\t", "\t", "\x1b[B");
@@ -416,7 +416,7 @@ test("edit and assign a preset, compare with Default and switch models after a c
   const messages = [{ role: "system", content: app.ctx.getSystemPrompt() }];
   await app.emit("context_with_system", { messages });
   app.ctx.ui.input = async () => "Light";
-  app.previewKeys("\x1b[B", "\r", " ", "\x13");
+  app.previewKeys("\x1b[B", "\x1b[B", "\r", " ", "\x13");
   await app.command();
   assert.match(app.menus.at(-1)!, /Light.*0 +-100%/);
   assert.match(app.menus.at(-1)!, /Default.*4 +base/);
@@ -426,7 +426,7 @@ test("edit and assign a preset, compare with Default and switch models after a c
   });
   assert.deepEqual((await app.emit("context_with_system", { messages })).messages, messages);
   app.ctx.ui.select = async () => "Light";
-  app.previewKeys("\x1b[B", "\x1b[B", "\x1b[B", "\r");
+  app.previewKeys("\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\r");
   await app.command();
   assert.deepEqual((await loadPreferences(settings)).presets![0].models, ["test/model"]);
   assert.deepEqual([...app.statuses], [["pi-context", "󰌨 Light −4 tok (−100%)"]]);
@@ -445,6 +445,95 @@ test("edit and assign a preset, compare with Default and switch models after a c
   await resumed.command();
   assert.deepEqual((await resumed.emit("context_with_system", { messages })).messages, messages, "save replaces the exclusion list");
   assert.equal(resumed.statuses.get("pi-context"), "󰌨 Light 0 tok (0%)");
+});
+
+test("bundled Minimal coexists with local Minimal, requires consent and reapplies by ID without copying settings", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-bundle-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const local = { name: "Minimal", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [local] }));
+  const app = setup(dir);
+  await app.emit("session_start");
+  const bundle = "Bundled · Minimal", down = "\x1b[B";
+  let consent = false;
+  app.ctx.ui.select = async (prompt, choices) => {
+    if (choices.includes(bundle)) return bundle;
+    assert.match(prompt, /Global AGENTS.md: off[\s\S]*push the feature branch/);
+    assert.deepEqual(choices, ["Cancel", "Assign preset"]);
+    return choices[consent ? 1 : 0];
+  };
+  for (consent of [false, true]) {
+    app.previewKeys(down, down, down, "\r");
+    await app.command();
+    const settings = await loadPreferences(path);
+    assert.deepEqual(settings.presets, [{ ...local, models: consent ? [] : local.models }]);
+    assert.deepEqual(settings.bundledModels, consent ? { minimal: local.models } : undefined);
+  }
+  const resumed = setup(dir);
+  resumed.tools.push({ name: "codemode", description: "full", sourceInfo: { path: "builtin:codemode" } });
+  await resumed.emit("session_start");
+  assert.match(resumed.statuses.get("pi-context")!, /Bundled · Minimal/);
+  const options = { contextFiles: [{ path: join(dir, "AGENTS.md"), content: "private" }], promptGuidelines: [] };
+  await resumed.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: options });
+  assert.deepEqual(options.contextFiles, []);
+  assert.match(options.promptGuidelines.join("\n"), /push the feature branch/);
+  const messages = [{ role: "system", content: "<rules>\n- Show file paths clearly when working with files\n- Keep\n</rules>",
+    toolsAdded: [{ name: "codemode", description: "full" }] }];
+  const result = (await resumed.emit("context_with_system", { messages })).messages[0];
+  assert.equal(result.content, "<rules>\n- Keep\n</rules>");
+  assert.match(result.toolsAdded[0].description, /^Run raw async JavaScript/);
+  resumed.ctx.ui.select = async () => "Default";
+  resumed.previewKeys(down, down, "\r");
+  await resumed.command();
+  assert.equal((await loadPreferences(path)).bundledModels, undefined);
+  assert.deepEqual((await resumed.emit("context_with_system", { messages })).messages, messages);
+});
+
+test("bundled tabs are read-only; duplicate and export a local copy without overwriting files", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-copy-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const app = setup(dir);
+  await app.emit("session_start");
+  const down = "\x1b[B", path = join(dir, "context-settings.json"), output = join(dir, "copy.json");
+  app.previewKeys(down, "\r", " ", "\x13", "\t", "\t", "\r", down, " ", "\x13", "\t", "\x13");
+  await app.command();
+  const views = app.menus.filter(m => m.includes("Minimal  ·  Read-only"));
+  assert.ok(["Startup", "Instructions", "Extensions"].every(tab => views.some(m => m.includes(`[${tab}]`))));
+  assert.doesNotMatch(views.join("\n"), /Ctrl\+S|Space toggle|Space enable|Unsaved/);
+  assert.deepEqual(await readdir(dir), []);
+  app.ctx.ui.input = async () => "Copy";
+  app.ctx.ui.select = async (prompt, choices) => {
+    if (prompt.startsWith("Manage preset")) assert.deepEqual(choices, ["View", "Duplicate"]);
+    return "Duplicate";
+  };
+  app.previewKeys(down, "a", "\x13");
+  await app.command();
+  const [copy] = (await loadPreferences(path)).presets!;
+  assert.equal(copy.name, "Copy");
+  assert.deepEqual(copy.models, []);
+  assert.equal(copy.descriptions![0].source, "builtin:codemode");
+  app.ctx.ui.input = async () => output;
+  let confirm = false;
+  app.ctx.ui.select = async (prompt, choices) => {
+    assert.ok(choices.includes("Export preset"));
+    if (prompt.startsWith("Manage preset")) return "Export preset";
+    assert.match(prompt, /private text/);
+    return confirm ? "Export preset" : "Cancel";
+  };
+  const run = async () => { app.previewKeys(down, "a"); await app.command(); };
+  await run();
+  await assert.rejects(stat(output), /ENOENT/);
+  confirm = true;
+  await run();
+  const data = JSON.parse(await readFile(output, "utf8"));
+  assert.equal(data.models, undefined);
+  assert.deepEqual(data.descriptions, copy.descriptions);
+  assert.equal((await stat(output)).mode & 0o777, 0o600);
+  await writeFile(output, "keep");
+  await run();
+  assert.equal(await readFile(output, "utf8"), "keep");
+  assert.match(app.notices.at(-1)!, /EEXIST/);
 });
 
 test("deletion shows its assignment impact and keeps the preset unless explicitly confirmed", async t => {

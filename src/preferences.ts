@@ -43,17 +43,30 @@ export function validName(name: unknown): name is string {
   return isEditor(name) && name.trim() === name && name.toLowerCase() !== "default";
 }
 
-function validPresets(value: unknown): value is Preset[] {
+export const bundleIds = ["minimal"];
+export type BundleModels = Record<string, string[]>;
+
+function unique(set: Set<string>, key: string) {
+  if (set.has(key)) return false;
+  set.add(key);
+  return true;
+}
+
+function validAssignments(keys: unknown, models: Set<string>) {
+  return Array.isArray(keys) && keys.every(m => isEditor(m) && m.includes("/") && unique(models, m));
+}
+
+function validBundles(value: unknown, models = new Set<string>()): value is BundleModels {
+  return !!value && typeof value === "object" && !Array.isArray(value) && Object.entries(value).every(([id, keys]) =>
+    bundleIds.includes(id) && validAssignments(keys, models));
+}
+
+export function validPresets(value: unknown, bundledModels: BundleModels = {}): value is Preset[] {
   const names = new Set<string>(), models = new Set<string>();
-  function unique(set: Set<string>, key: string) {
-    if (set.has(key)) return false;
-    set.add(key);
-    return true;
-  }
   const file = (v: unknown) => isEditor(v) && !/[\\/]/.test(v) && !v.startsWith(".") && v.endsWith(".md");
-  return Array.isArray(value) && value.every(p =>
+  return validBundles(bundledModels, models) && Array.isArray(value) && value.every(p =>
     p && validName(p.name) && unique(names, p.name.toLowerCase()) &&
-    Array.isArray(p.models) && p.models.every((m: unknown) => isEditor(m) && m.includes("/") && unique(models, m)) &&
+    validAssignments(p.models, models) &&
     Array.isArray(p.disabled) && p.disabled.every(isExclusion) &&
     (p.rules === "auto" || (Array.isArray(p.rules) && p.rules.every(file))) &&
     (p.descriptions === undefined || validOverrides(p.descriptions)) &&
@@ -76,6 +89,7 @@ function validOverrides(value: unknown): boolean {
 
 export interface Preferences {
   presets?: Preset[];
+  bundledModels?: BundleModels;
   /** Opaque on purpose: unrelated writes must preserve malformed preset data. */
   invalidPresets?: unknown;
   version: 1;
@@ -125,18 +139,23 @@ export async function loadPreferences(path: string): Promise<Preferences> {
     throw new Error(`Invalid preferences at ${path}`);
   }
   const presets = "presets" in value ? value.presets : undefined;
+  const bundledModels = "bundledModels" in value ? value.bundledModels : undefined;
+  if (bundledModels !== undefined && !validBundles(bundledModels)) {
+    throw new Error(`Invalid bundled assignments at ${path}`);
+  }
   // An unusable editor falls back to the default rather than invalidating the exclusions.
   return { version: 1, disabled: value.disabled,
-    ...(presets === undefined ? {} : validPresets(presets) ? { presets } : { invalidPresets: presets }),
+    ...(bundledModels ? { bundledModels: Object.fromEntries(Object.entries(bundledModels).filter(([, keys]) => keys.length)) } : {}),
+    ...(presets === undefined ? {} : validPresets(presets, bundledModels) ? { presets } : { invalidPresets: presets }),
     ...("editor" in value && isEditor(value.editor) ? { editor: value.editor } : {}) };
 }
 
 /** Merges exclusions into the file; `editor`, when given, replaces the saved editor command. */
 export async function savePreferences(path: string, disabled: Exclusion[], editor?: string,
-  change?: { previous: Preset[]; next: Preset[] }): Promise<void> {
+  change?: { previous: Preset[]; next: Preset[]; previousBundles?: BundleModels; nextBundles?: BundleModels }): Promise<void> {
   if (change) {
     change = structuredClone(change);
-    if (!validPresets(change.next)) throw new Error("Invalid preset or duplicate name or assignment");
+    if (!validPresets(change.next, change.nextBundles)) throw new Error("Invalid preset or duplicate name or assignment");
   }
   if (!Array.isArray(disabled) || !disabled.every(isExclusion)) {
     throw new Error("Invalid exclusions: refusing to save preferences");
@@ -157,9 +176,11 @@ export async function savePreferences(path: string, disabled: Exclusion[], edito
     const { invalidPresets, ...latest } = await loadPreferences(path);
     if (change && invalidPresets !== undefined) throw new Error(`Repair invalid presets in ${path} before saving presets.`);
     const presets = invalidPresets !== undefined ? invalidPresets : change?.next ?? latest.presets;
-    if (change && !isDeepStrictEqual(latest.presets ?? [], change.previous)) {
+    if (change && (!isDeepStrictEqual(latest.presets ?? [], change.previous) ||
+        !isDeepStrictEqual(latest.bundledModels ?? {}, change.previousBundles ?? {}))) {
       throw new Error("Presets changed in another session. Reopen /pi-context and retry.");
     }
+    if (change) latest.bundledModels = change.nextBundles && Object.keys(change.nextBundles).length ? change.nextBundles : undefined;
     const seen = new Set<string>();
     const merged: Exclusion[] = [];
     for (const { source, text, occurrence, count } of [...latest.disabled, ...additions]) {

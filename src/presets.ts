@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { globalProfile } from "./instructions.ts";
+import { globalProfile, instructionLibrary } from "./instructions.ts";
+import { exportPreset } from "./bundles.ts";
 import { modelKey, startupDelta, type startupControls } from "./controls.ts";
 import { defaultPreset, validName, type Preset } from "./preferences.ts";
 import { confirmAction, tokens, type Item, type Navigation, type Panel } from "./preview.ts";
@@ -27,7 +28,14 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     }
     return name;
   }
+  async function confirmBundle(p: Preset, model?: string) {
+    const automatic = instructionLibrary().rules.filter(r => r.confirm && p.bundledRules?.includes(r.id));
+    const action = model ? `Assign ${p.name} to ${terminalSafe(model)}?` : `Duplicate ${p.name}?`;
+    return confirmAction(ctx, [action, `Global AGENTS.md: ${p.agents}.`,
+      ...automatic.map(r => r.text)].join("\n"), model ? "Assign preset" : "Duplicate");
+  }
   async function edit(preset?: Preset, copy = false) {
+    if (copy && preset && controls.isBundled(preset) && !await confirmBundle(preset)) return;
     if (!copy && preset?.name === draft?.name) { nav.tab = "Startup"; return; }
     const name = copy ? await askName(preset ? `Duplicate ${preset.name} · model assignments stay with the original`
       : "New preset · start from Default") : undefined;
@@ -55,9 +63,11 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     if (dirty()) throw new Error("Save or discard the draft before assigning a preset.");
     const assigned = controls.presets.find(p => p.models.includes(key))?.name ?? "Default";
     const choices = ["Default", ...controls.presets.map(p => p.name)];
-    const name = await ctx.ui.select(`Assign preset to ${terminalSafe(key)}\nCurrent: ${assigned}   ·   Enter saves immediately`,
+    const name = await ctx.ui.select(`Assign preset to ${terminalSafe(key)}\nCurrent: ${assigned}   ·   Bundled presets require confirmation`,
       [assigned, ...choices.filter(option => option !== assigned)]);
-    if (!name) return;
+    if (!name || name === assigned) return;
+    const target = controls.presets.find(p => p.name === name);
+    if (target && controls.isBundled(target) && !await confirmBundle(target, key)) return;
     const next = controls.presets.map(p => ({ ...p, models: p.name === name ?
       [...new Set([...p.models, key])] : p.models.filter(m => m !== key) }));
     await controls.commit(ctx, next);
@@ -67,7 +77,8 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
   }
   async function manage(id?: string) {
     const p = controls.presets.find(item => "preset:" + item.name === id);
-    const options = p ? ["Edit", "Duplicate", "Rename", "Delete"] : ["New from Default"];
+    const options = !p ? ["New from Default"] : controls.isBundled(p) ? ["View", "Duplicate"]
+      : ["Edit", "Duplicate", "Export preset", "Rename", "Delete"];
     if (dirty()) options.push("Save draft", "Discard draft");
     const choice = await ctx.ui.select(p ? "Manage preset  /  " + p.name : "Presets", options);
     if (!choice) return;
@@ -76,8 +87,13 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       if (await discard()) draft = structuredClone(controls.active);
       return;
     }
-    if (choice === "Edit") return edit(p);
+    if (choice === "Edit" || choice === "View") return edit(p);
     if (!p || choice === "Duplicate") return edit(p, true);
+    if (controls.isBundled(p)) return;
+    if (choice === "Export preset") {
+      if (draft?.name === p.name && dirty()) throw new Error("Save or discard the draft before exporting.");
+      return exportPreset(ctx, p, controls.agentDir);
+    }
     if (!await discard()) return;
     if (choice === "Delete") {
       const impact = p.models.length ? p.models.join(", ") + " will use Default." : "No assigned models.";
@@ -118,6 +134,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     const estimates = await Promise.all(list.map((p, i) => controls.estimate(ctx, i ? p : undefined)));
     list.forEach((p, i) => {
       const { chars, error, instructions, declarations, messages, overridden } = estimates[i];
+      const bundled = controls.isBundled(p);
       const { difference, percent } = startupDelta(chars, estimates[0].chars);
       const delta = percent ?? difference;
       const details = [error, "Instructions: ≈ " + tokens(instructions), "Tools: ≈ " + tokens(declarations),
@@ -129,8 +146,8 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         "Global AGENTS.md: " + (globalProfile(p.agents)?.label ?? p.agents), "Disabled extensions: "];
       const describe = (extensions: string[]) => details.filter(Boolean).join("\n") + (extensions.join(", ") || "none");
       items.push({ id: "preset:" + p.name, label: p.name, badge: p.name === active ? "active" : undefined,
-        override: overridden.size ? {} : undefined, enterLabel: i ? "edit preset" : "open startup",
-        hint: !i ? "Default applies to models without a preset assignment." : p.models.length ? "Assigned to: " + p.models.join(", ") : "Not assigned to any model.",
+        override: overridden.size ? {} : undefined, enterLabel: bundled ? "view preset" : i ? "edit preset" : "open startup",
+        hint: bundled ? "Read-only. Press a to duplicate and customize." : !i ? "Default applies to models without a preset assignment." : p.models.length ? "Assigned to: " + p.models.join(", ") : "Not assigned to any model.",
         chars, value: (i ? (delta > 0 ? "+" : "") + delta + (percent === undefined ? " tok" : "%") : "base") + (error ? " ⚠" : ""),
         source: "≈ " + tokens(chars) + " startup tokens · " + (p.models.length ? p.models.join(", ") : i ? "Unassigned" : "All other models"),
         raw: describe(p.disabledExtensions), preview: describe(p.disabledExtensions.map(extensionName)),
@@ -143,7 +160,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     for (const key of new Set([current, ...assigned].filter(Boolean))) {
       const name = controls.presets.find(p => p.models.includes(key))?.name ?? "Default";
       items.push({ id: "model:" + key, label: key, value: name, badge: key === current ? "current" : undefined,
-        enterLabel: "assign", hint: "Choosing a preset saves the assignment immediately.",
+        enterLabel: "assign", hint: "Choosing a local preset or Default saves immediately. Bundled presets require confirmation.",
         source: "Assign preset", raw: key + " → " + name, enter: () => assign(key) });
     }
     items.push({ id: "assign", enterLabel: "choose model", badge: "action", label: "+ Assign model", source: "All unassigned models use Default",
@@ -193,7 +210,16 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
           }
         }
       }
-      if (draft || nav.tab === "Startup") panel.save = save;
+      if (draft && controls.isBundled(draft)) {
+        panel.title = draft.name + "  ·  Read-only";
+        panel.banner = "Duplicate from Presets to customize.";
+        panel.hint = panel.actions = undefined;
+        function readOnly(item: Item) {
+          item.enter = item.space = item.description = undefined;
+          item.children?.forEach(readOnly);
+        }
+        panel.items.forEach(readOnly);
+      } else if (draft || nav.tab === "Startup") panel.save = save;
       if (!draft && nav.tab === "Startup") panel.saveLabel = "save as preset";
       panel.back = () => { nav.tab = "Presets"; };
     },

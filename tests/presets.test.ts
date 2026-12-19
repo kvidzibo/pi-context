@@ -4,7 +4,8 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DefaultResourceLoader, SettingsManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { expandPreset, loadBundles, portablePreset } from "../src/bundles.ts";
+import { DefaultResourceLoader, getDocsPath, SettingsManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { loadPreferences, savePreferences, type Preset } from "../src/preferences.ts";
 import { extensionsPanel } from "../src/extensions.ts";
 import { currentLoadout, reloadExtensions } from "../src/reload.ts";
@@ -14,6 +15,47 @@ import { currentProfile, modelPanel, modelRules, provisionalPrompt, replacementS
 function preset(): Preset {
   return { name: "Coding", rules: "auto", agents: "auto", disabled: [], disabledExtensions: [], models: ["one/model", "two/model"] };
 }
+
+test("portable presets retain exact extension and Pi identities without local assignments or personal files", () => {
+  const [{ preset: minimal }] = loadBundles("/agent", [{ ...preset(), name: "Bundled · Minimal" }]);
+  assert.equal(minimal.name, "Bundled · Minimal (2)");
+  assert.equal(minimal.disabled.length, 8);
+  assert.ok(minimal.disabled.some(d => d.text === `- Additional docs: ${getDocsPath()}\n`));
+  const { preset: data, omitted } = portablePreset({ ...preset(), agents: "private.md", rules: ["private.md"],
+    knownBundledRules: ["private"], disabledExtensions: ["/agent/extensions/foo.ts", "/private/foo.ts"],
+    descriptions: [{ source: "/agent/npm/node_modules/@test/tool/index.ts", name: "tool", text: "Short" },
+      { source: "/private/index.ts", name: "tool", text: "private" }],
+    disabled: [...minimal.disabled, { source: "file:/private", text: "sensitive", count: 1, occurrence: 0 },
+      { source: "section:rules", text: "Use /private/file", count: 1, occurrence: 0 }] }, "/agent");
+  assert.equal(omitted.length, 6);
+  assert.doesNotMatch(JSON.stringify(data), /private|sensitive|one\/model|\/agent\/|knownBundledRules/);
+  assert.equal(data.agents, "original");
+  assert.deepEqual(data.rules, []);
+  const copy = expandPreset(data, "/other");
+  assert.deepEqual(copy.disabled, minimal.disabled);
+  assert.deepEqual(copy.disabledExtensions, ["/other/extensions/foo.ts"]);
+  assert.deepEqual(copy.descriptions, [{ name: "tool", source: "/other/npm/node_modules/@test/tool/index.ts", text: "Short" }]);
+  for (const invalid of [{ disabledExtensions: ["agent:extensions/../../private.ts"] }, { models: ["a/b"] },
+    { bundledRules: ["unknown"] }, { rules: ["personal.md"] }, { agents: "auto" }]) {
+    assert.throws(() => expandPreset({ ...data, ...invalid }, "/other"), /Invalid bundled preset/);
+  }
+});
+
+test("bundle assignments are locked with local assignments and survive unrelated editor writes", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-assignments-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const change = { previous: [], next: [preset()] };
+  const invalid: Record<string, string[]>[] = [{ minimal: ["one/model"] }, { minimal: ["bad"] }, { unknown: ["test/model"] }];
+  for (const nextBundles of invalid) {
+    await assert.rejects(savePreferences(path, [], undefined, { ...change, nextBundles }), /Invalid preset/);
+  }
+  const nextBundles = { minimal: ["test/model"] };
+  await savePreferences(path, [], undefined, { ...change, nextBundles });
+  await savePreferences(path, [], "vim");
+  await assert.rejects(savePreferences(path, [], undefined, { previous: [preset()], next: [] }), /another session/);
+  assert.deepEqual((await loadPreferences(path)).bundledModels, nextBundles);
+});
 
 test("preset writes retain global preferences and reject conflicting edits or unsafe files", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-presets-"));
