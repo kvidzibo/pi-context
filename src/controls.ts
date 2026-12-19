@@ -1,15 +1,17 @@
 import { stringify } from "yaml";
 import { type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Text, type SettingItem } from "@earendil-works/pi-tui";
+import { Text } from "@earendil-works/pi-tui";
 import { terminalSafe } from "./capture.ts";
 import { branches, filterStartup, flatten, exclusionKey, type Branch, type StartupMessage } from "./startup.ts";
 import { isExclusion, loadPreferences, savePreferences, type Exclusion } from "./preferences.ts";
-import { preview } from "./preview.ts";
+import { currentProfile, provisionalPrompt, replacementSource } from "./models.ts";
+import { startupPanel } from "./tree.ts";
+import type { Panel } from "./preview.ts";
 import { analyse, removalRequest } from "./provenance.ts";
 
 const STATE = "context-controls";
 const SNAPSHOT = "context-startup";
-export function startupControls(pi: ExtensionAPI, settingsPath: string) {
+export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir: string) {
   let disabled: Exclusion[] = [];
   let expanded = new Set<string>();
   let snapshot: StartupMessage[] | undefined;
@@ -38,10 +40,11 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string) {
       if (entry.customType === SNAPSHOT && Array.isArray(entry.data)) snapshot = structuredClone(entry.data);
     }
     if (!restored) persist();
-    updateStatus(ctx);
+    await recount(ctx);
   }
   pi.on("session_start", async (_event, ctx) => restore(ctx));
   pi.on("session_tree", async (_event, ctx) => restore(ctx));
+  pi.on("model_select", async (_event, ctx) => { if (!snapshot) await recount(ctx); });
   pi.on("before_agent_start", (event) => {
     // Pi reapplies forced prompts after context_with_system, so filter the override too.
     forcedOriginal = event.systemPromptOptions.forceSystemPrompt;
@@ -65,7 +68,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string) {
   pi.registerEntryRenderer<{ report: string }>("context-analysis", (entry, _options, theme) =>
     new Text(theme.fg("dim", (entry.data?.report ?? "").split("\n").map(terminalSafe).join("\n")), 1, 0));
 
-  function initial(ctx: ExtensionContext): StartupMessage[] {
+  function initial(ctx: ExtensionContext, provisional?: string): StartupMessage[] {
     if (snapshot) return snapshot;
     const messages: StartupMessage[] = [];
     for (const entry of ctx.sessionManager.getBranch()) {
@@ -75,8 +78,14 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string) {
     }
     if (messages.some((message) => message.role === "system")) return messages;
     const active = new Set(pi.getActiveTools());
-    return [{ role: "system", content: ctx.getSystemPrompt(), toolsAdded: pi.getAllTools().filter((tool) => active.has(tool.name))
+    return [{ role: "system", content: provisional ?? ctx.getSystemPrompt(), toolsAdded: pi.getAllTools().filter((tool) => active.has(tool.name) && tool.exposure !== "hidden")
       .map(({ name, description, parameters }) => ({ name, description, parameters })) }, ...messages];
+  }
+  async function recount(ctx: ExtensionContext) {
+    if (!snapshot && disabled.length && ctx.mode === "tui") {
+      const provisional = provisionalPrompt(ctx, agentDir, await currentProfile(ctx, agentDir));
+      updateStatus(ctx, branches(initial(ctx, provisional)));
+    } else updateStatus(ctx);
   }
   function updateStatus(ctx: ExtensionContext, roots?: Branch[]) {
     if (ctx.mode !== "tui") return;
@@ -98,47 +107,46 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string) {
     ctx.ui.setStatus("pi-context", theme.fg("warning", `󰈉 ${count}`) + " " + theme.fg("success", `−${saved} tok`));
   }
 
-  return {
-    items(): SettingItem[] {
-      return [
-        { id: "preview", label: "Preview startup context", currentValue: `${disabled.length} disabled`, values: ["open"], description: "Browse sources and sections, read original text or normalized YAML, and disable branches for future requests." },
-        { id: "permanent", label: "Disable permanently", currentValue: "save", values: ["save"], description: "Export exact disabled matches to private context settings for other sessions." },
-        { id: "analyse", label: "Analyse disabled lines", currentValue: "print sources", values: ["print sources"], description: "Print known source files and line numbers without calling a model." },
-        { id: "remove", label: "Ask model to remove", currentValue: "confirm…", values: ["confirm…"], description: "Ask the model to edit verified source files. Disabled text is included as quoted evidence." },
-      ];
-    },
-    async handle(action: string, ctx: ExtensionCommandContext): Promise<boolean> {
-      if (!["preview", "permanent", "analyse", "remove"].includes(action)) return false;
-      if (!ctx.isIdle()) { ctx.ui.notify("Wait for the current response before changing context.", "warning"); return false; }
-      try {
-        const roots = branches(initial(ctx));
-        if (action === "preview") {
-          await preview(ctx, roots, disabled, expanded, (exclusionsChanged) => {
-            persist();
-            if (exclusionsChanged) updateStatus(ctx, roots);
-          }, snapshot !== undefined);
-          return false;
+  return async function panel(ctx: ExtensionCommandContext, finish: () => void): Promise<Panel> {
+    const profile = await currentProfile(ctx, agentDir);
+    const provisional = snapshot ? undefined : provisionalPrompt(ctx, agentDir, profile);
+    const roots = branches(initial(ctx, provisional));
+    const replacement = replacementSource(agentDir, profile, roots);
+    updateStatus(ctx, roots);
+    // Start with Pi's structured sections visible, but remember an explicit fold.
+    if (!expanded.has("initial-layout")) {
+      expanded.add("initial-layout");
+      for (const root of roots) {
+        if (root.source === "prompt" && root.children.some(child => child.source === "section:tools")) expanded.add(root.id);
+      }
+    }
+    const result = startupPanel(roots, pi.getAllTools(), disabled, expanded, (changed) => {
+      persist();
+      if (changed) updateStatus(ctx, roots);
+    }, !!snapshot, replacement);
+    result.actions = async () => {
+      const actions = ["Disable permanently", "Analyse disabled lines", "Ask model to remove"];
+      const action = await ctx.ui.select(`Exclusions · ${disabled.length} disabled`, actions);
+      if (!action) return;
+      if (!disabled.length) { ctx.ui.notify("No disabled branches.", "info"); return; }
+      if (action === actions[0]) {
+        if (await ctx.ui.confirm("Disable permanently?", `Save ${disabled.length} exact exclusions to ${settingsPath}? New sessions will reuse them. Source files are not edited.`)) {
+          await savePreferences(settingsPath, disabled);
+          ctx.ui.notify("Disabled context saved for new sessions.", "info");
         }
-        if (!disabled.length) { ctx.ui.notify("No disabled branches.", "info"); return false; }
-        if (action === "permanent") {
-          if (await ctx.ui.confirm("Disable permanently?", `Save ${disabled.length} exact exclusions to ${settingsPath}? New sessions will reuse them. Source files are not edited.`)) {
-            await savePreferences(settingsPath, disabled);
-            ctx.ui.notify("Disabled context saved for new sessions.", "info");
-          }
-          return false;
-        }
-        const known = new Set(flatten(roots).map((node) => exclusionKey(node.exclusion)));
-        const report = (await analyse(disabled, ctx.getSystemPromptOptions(), pi.getAllTools())).map((item, index) => ({
-          ...item, startupMatch: known.has(exclusionKey(disabled[index])) ? "exact" : "unmatched — source changed or unavailable",
-        }));
-        if (action === "analyse") {
-          pi.appendEntry("context-analysis", { report: stringify(report, { lineWidth: 0 }) });
-        } else if (await ctx.ui.confirm("Ask model to remove?", "This starts a model request with the disabled text as evidence and asks it to edit the authoritative source files. Continue?")) {
-          pi.sendUserMessage(removalRequest(report));
-          return true;
-        }
-      } catch (error) { warn(ctx, error); }
-      return false;
-    },
+        return;
+      }
+      const known = new Set(flatten(roots).map((node) => exclusionKey(node.exclusion)));
+      const report = (await analyse(disabled, ctx.getSystemPromptOptions(), pi.getAllTools(), replacement)).map((item, index) => ({
+        ...item, startupMatch: known.has(exclusionKey(disabled[index])) ? "exact" : "unmatched — source changed or unavailable",
+      }));
+      if (action === actions[1]) {
+        pi.appendEntry("context-analysis", { report: stringify(report, { lineWidth: 0 }) });
+      } else if (await ctx.ui.confirm("Ask model to remove?", "This starts a model request with the disabled text as evidence and asks it to edit the authoritative source files. Continue?")) {
+        pi.sendUserMessage(removalRequest(report));
+        finish();
+      }
+    };
+    return result;
   };
 }

@@ -200,8 +200,8 @@ export function branches(messages: StartupMessage[]): Branch[] {
 }
 
 export function flatten(nodes: Branch[]): Branch[] { return nodes.flatMap((node) => [node, ...flatten(node.children)]); }
-export function normalizedBranch(node: Branch): string {
-  return stringify(normalize(node.raw), { lineWidth: 0, blockQuote: "literal" });
+export function normalizedText(raw: string): string {
+  return stringify(normalize(raw), { lineWidth: 0, blockQuote: "literal" });
 }
 
 /** Apply exact startup matches and system patches, never user/assistant/tool-result content. */

@@ -1,0 +1,106 @@
+import { basename, dirname } from "node:path";
+import type { SourceInfo, ToolInfo } from "@earendil-works/pi-coding-agent";
+import type { Exclusion } from "./preferences.ts";
+import { tokens, type Item, type Panel } from "./preview.ts";
+import { exclusionKey, type Branch } from "./startup.ts";
+
+export function extensionName(path: string) {
+  const file = basename(path);
+  return /^index\.[cm]?[jt]s$/.test(file) ? basename(dirname(path)) : file.replace(/\.[cm]?[jt]s$/, "");
+}
+
+export function coreTool(name: string, source: SourceInfo) {
+  return source.path === "builtin:" + name && ["read", "bash", "powershell", "edit", "write", "grep", "find", "ls"].includes(name);
+}
+
+function title(node: Branch): string {
+  const quoted = /^(text|heading|file|tool|message): (".*")$/.exec(node.label);
+  if (quoted) {
+    const text: string = JSON.parse(quoted[2]);
+    if (quoted[1] === "file") return basename(dirname(text)) + "/" + basename(text);
+    if (node.source === "prompt" && text.startsWith("You are a coding assistant running inside pi,")) return "Preamble";
+    return quoted[1] === "message" ? "Message · " + text : text;
+  }
+  const names: Record<string, string> = {
+    "system:": "System instructions", "code: |": "Code block", "project_context:": "Project instructions",
+    "docs:": "Documentation", "model:": "Model", "cwd:": "Working directory", "skills:": "Skills", "model_rules:": "Model rules", "rules:": "Rules", "tools:": "Tool descriptions",
+  };
+  return names[node.label] ?? node.label.replace(/:$/, "");
+}
+
+// Costs are computed on the same exact matches as filtering. A parent includes
+// its children plus its own wrapper; a disabled subtree is subtracted only once.
+export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclusion[], expanded: Set<string>,
+  save: (changed: boolean) => void, captured: boolean, replacement?: { original: string; path: string }): Panel {
+  const off = new Set(disabled.map(exclusionKey));
+  const byName = new Map(tools.map(tool => [tool.name, tool]));
+  function visit(node: Branch, inherited = false): Item {
+    const key = exclusionKey(node.exclusion);
+    const excluded = inherited || off.has(key);
+    const children = node.children.map(child => visit(child, excluded));
+    const mixed = children.some(child => child.state !== "on");
+    const chars = excluded ? 0 : node.raw.length - children.reduce((n, child) => n + child.raw.length - child.chars!, 0);
+    const item: Item = {
+      id: node.id, label: title(node), source: node.source, raw: node.raw, chars, children, inherited,
+      state: excluded ? "off" : mixed ? "mixed" : "on", spaceLabel: excluded ? "restore" : "exclude",
+    };
+    if (replacement && node.source === "file:" + replacement.original) {
+      item.source = "file:" + replacement.path;
+      if (node.label.startsWith("file:")) item.label = "Global AGENTS.md → " + basename(replacement.path);
+    }
+    if (!inherited) item.space = () => {
+      const index = disabled.findIndex(value => exclusionKey(value) === key);
+      if (index >= 0) disabled.splice(index, 1); else disabled.push(node.exclusion);
+      save(true);
+    };
+    return item;
+  }
+
+  // Group only for presentation. Never invent synthetic exclusions or modify
+  // declaration text to attach owner metadata.
+  const items: Item[] = [];
+  const groups = new Map<string, Item[]>();
+  const declarations = new Map<Item, Exclusion>();
+  let original = 0;
+  let remaining = 0;
+  for (const root of roots) {
+    const item = visit(root);
+    original += root.raw.length;
+    remaining += item.chars!;
+    const tool = root.source.startsWith("tool:") ? byName.get(root.source.slice(5)) : undefined;
+    if (!tool) { items.push(item); continue; }
+    const source = tool.sourceInfo;
+    const group = coreTool(tool.name, source) ? "builtin:" : source.path;
+    item.source = source.path;
+    declarations.set(item, root.exclusion);
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group)!.push(item);
+  }
+  for (const [path, children] of groups) {
+    const core = path === "builtin:";
+    const restore = children.every(child => child.state === "off");
+    items.push({
+      id: "tools:" + path, label: core ? "Core tools" : extensionName(path),
+      source: core ? "Built-in Pi tool declarations" : path,
+      raw: children.map(child => child.raw).join("\n"), children,
+      chars: children.reduce((n, child) => n + child.chars!, 0),
+      state: restore ? "off" : children.some(child => child.state === "off") ? "mixed" : "on",
+      spaceLabel: restore ? "restore tools" : "exclude tools",
+      space: () => {
+        for (const child of children) {
+          const value = declarations.get(child)!;
+          const index = disabled.findIndex(entry => exclusionKey(entry) === exclusionKey(value));
+          if (restore && index >= 0) disabled.splice(index, 1);
+          else if (!restore && index < 0) disabled.push(value);
+        }
+        save(true);
+      },
+    });
+  }
+  const saved = original - remaining;
+  return {
+    title: captured ? "Captured snapshot" : "Provisional startup",
+    summary: (saved ? "−" + tokens(saved) + "   " : "") + "≈ " + tokens(remaining) + " tokens",
+    items, expanded, onExpand: () => save(false),
+  };
+}

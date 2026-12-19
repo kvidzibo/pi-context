@@ -2,7 +2,7 @@
 
 [npm](https://www.npmjs.com/package/@kvidzibo/pi-context) · [GitHub](https://github.com/kvidzibo/pi-context)
 
-Preview and disable Pi startup context, trace its sources, and save provider requests as JSON, YAML, or normalized YAML.
+Inspect startup token costs and sources, filter context, manage model rules and extensions, and capture provider requests with one command.
 
 ## Install
 
@@ -22,32 +22,29 @@ Requires Node.js 22.19+ and Pi 1.5.0+. Restart Pi after installing. After editin
 
 ## Usage
 
-Run `/pi-context` to open Pi's native settings list:
+Run **`/pi-context`** to open the startup breakdown. **Tab** and **Shift+Tab** switch sections. **↑/↓** move, **p** toggles the side preview (at least 80 columns; opens the reader on narrower terminals), **v** reads the full selection, and **Esc** goes back or closes. The side preview follows the selection across tabs. Nothing is printed at startup.
 
-| Setting | Action |
+| Tab | Controls |
 | --- | --- |
-| Capture | Toggle saving on/off; defaults off |
-| Output | Cycle Normalized YAML (default) → YAML → JSON |
-| Output directory | Edit the prefilled, unique temporary path |
-| Open output directory | Run the editor command on the output directory |
-| Editor command | Edit the command that opens the directory; defaults to `code` |
-| Preview startup context | Expand/minimise and enable/disable startup branches |
-| Disable permanently | Save disabled matches for new sessions, after confirmation |
-| Analyse disabled lines | Print source evidence without calling a model |
-| Ask model to remove | Confirm a model request to edit authoritative source files |
+| Startup | Expand sources with Enter, exclude or restore with Space. **a** opens Disable permanently, Analyse disabled lines and Ask model to remove. |
+| Model rules | See matching files and the global override. Enter reads a profile or changes a trusted folder. |
+| Extensions | Enter expands tool definitions. Space on a user extension asks to enable/disable it in Pi settings. |
+| Capture | Enter toggles recording, cycles the format, edits the output directory or editor command, or opens the directory. |
 
-Use the configured selection keys (normally ↑/↓ and Enter or Space); Esc closes. Settings apply immediately. Editing the directory uses Pi's editor; Esc returns without changing it. Relative paths resolve from the session's working directory; `~` is supported. Missing directories are created with mode `0700`. Existing directory permissions are unchanged.
+**Migrating from pi-model-rules and pi-extension-manager:** The standalone packages aren't required. Existing rule folders, `pi-model-rules.json`, Pi extension filters and `context-settings.json` are reused without importing or rewriting them. If the standalone `/pi-model-rules` command is present, that extension still applies the rules to avoid duplicate hooks. Disable the old packages and run `/reload` to use only the unified UI; otherwise their commands, footer or startup table can still appear. Installing pi-context does not disable them automatically.
 
 ### Startup preview and exclusions
 
 When startup context is excluded, Pi’s extension status row shows a compact badge such as **󰈉 3 −1.7k tok**: three disabled branches and an estimated 1,700 fewer input tokens per request (about four characters per token, not billed usage). It counts matching branches in the preview, including tools, without counting descendants of an excluded parent twice. The badge disappears when nothing matches. The eye-off icon uses a Nerd Font.
+
+The total estimates remaining text and serialized declarations at roughly four characters per token, not billed usage. Each bar is relative to the largest top-level source. Parent totals include descendants and markup. Tool declarations are grouped by their current registered source (matched by name, not historical provenance). Space on a tool group changes exact exclusions for the listed declarations, **not** whether the extension loads.
 
 The source/section tree shows initial system instructions, tool declarations, and extension-message text before the first user message—not conversation history. **On / mixed / off** shows whether a branch is included, has disabled descendants, or is excluded. Parent exclusions cover descendants; enable the parent before changing an inherited exclusion. Tool declarations are selectable only as whole tools; their schemas are read-only. Fenced code blocks and indented examples do not create heading or source boundaries. If an unterminated fence contains source tags, or a fence crosses file-closing/opening tags, the range is labeled **Unsplit context (ambiguous source delimiters)**: it can be read or excluded as a whole, but granular exclusions are not applied to guessed file boundaries.
 
 - **Enter** expands/collapses a branch, or reads a leaf. **→** opens a branch or moves into it; **←** collapses it or moves to its parent. Configured Pi tree-fold keys also work.
 - **Space** disables/restores the selected branch. Restoring a parent preserves its individually disabled descendants.
 - **v** reads the full original branch, with its source and breadcrumb. **Tab** switches between original text and normalized YAML. Both are read-only views of the original snapshot, **including disabled text**, not the filtered request.
-- In the reader, use the configured selection/page keys to scroll, **Home/End** to jump, and **Esc** to return to the same tree selection. Escape from the tree returns to settings.
+- In the reader, use the configured selection/page keys to scroll, **Home/End** to jump, and **Esc** to return to the same tree selection. Escape from the tree closes the explorer.
 
 The preview header distinguishes **Provisional** from **Captured snapshot**. Before the first request, the preview is provisional: extensions and tool-loadout preparation can still change it. The first request records the prefix before the first user message. This snapshot remains the preview for that session. Later chat messages, tool results, and images are never filtered.
 
@@ -59,7 +56,19 @@ Exclusions and expansion state persist in the active session branch across `/rel
 
 **Ask model to remove** explicitly sends disabled text back as quoted evidence in a confirmed user request. It asks the model to verify sources, edit authoritative files rather than generated outputs, regenerate and validate, and ask about ambiguous origins. The extension itself does not edit instruction files. Reload or a new session may be necessary after those edits.
 
+### Model rules
+
+The extension reads trusted Markdown profiles from the agent directory on each run, including non-interactive runs. Put one `- ` or `* ` bullet per rule in `model-rules/`. Indented continuations join the preceding rule. Filenames match the model ID, with `*` as a wildcard; use `__` for a slash to match provider/ID. For example, `gpt-*.md` applies across providers and `openai__gpt-*.md` is provider-specific. All matching rules are combined least specific first. Invalid matching rules are reported, not partially applied. Custom prompts get a separate `model_rules` section. A forced prompt takes precedence.
+
+In `model-agents/`, the most specific matching Markdown file replaces **only the loaded global AGENTS.md** in memory. A missing global file is not added, and project instructions remain unchanged. Enter on either folder accepts an absolute or `~/` path; blank resets that folder. Only point these at trusted directories: their contents become instructions. The tab shows current matches, while Startup keeps the initial snapshot even after model or file changes.
+
+### Extensions
+
+The Extensions tab estimates currently active declaration sizes before loadout. A dash means no known active definition, not zero cost. Tool schemas are read-only. The tab also lists discovered user extensions, including disabled ones. Space on a writable extension asks for confirmation before updating the user-level Pi filters; run `/reload` to apply. Project, temporary and built-in entries are read-only. The manager excludes itself. Pi resolves the proposed settings in memory before saving. If a change would affect other resources it is rejected without writing; use `pi config` for more complex filters.
+
 ### Request capture
+
+Output defaults to **Normalized YAML** and cycles through YAML and JSON. The output directory defaults to a unique temporary path. Relative paths resolve from the working directory; `~` is supported. Missing directories are created with mode `0700`. Existing directory permissions are unchanged. Esc cancels directory editing.
 
 Choosing a format or directory does not enable capture. Enable **Capture** to save each future provider request, including tool follow-ups. Capture off pauses saving. Capture settings are session-local and reset on session switch or `/reload`: capture off, Normalized YAML output, and a new temporary path. Startup exclusions and expansion state are retained. Nothing is saved retroactively.
 
