@@ -5,12 +5,15 @@ import { livePanel, liveSources } from "../src/live.ts";
 
 test("Live replays prompt patches, compaction, and context replacements without restoring removed messages", () => {
   const session = SessionManager.inMemory();
-  session.appendMessage({ role: "system", content: "Base", sections: { rules: "obsolete", docs: "deleted" }, timestamp: 1 });
+  const tool = (name: string, description: string) => ({ name, description, parameters: { type: "object" } });
+  session.appendMessage({ role: "system", content: "Base", sections: { rules: "obsolete", docs: "deleted" }, timestamp: 1,
+    toolsAdded: [tool("read", "obsolete"), tool("bash", "deleted")] });
   session.appendMessage({ role: "user", content: "summarized away", timestamp: 2 });
   const id = session.appendMessage({ role: "user", content: "old request", timestamp: 3 });
   session.appendCompaction("compact summary", id, 10000);
   session.appendContextEdit(id, { content: "new request" });
-  session.appendMessage({ role: "system", content: "", sections: { rules: "current", docs: null }, timestamp: 4 });
+  session.appendMessage({ role: "system", content: "", sections: { rules: "current", docs: null }, timestamp: 4,
+    toolsRemoved: [{ name: "bash" }], toolsAdded: [tool("read", "updated"), tool("edit", "added")] });
   session.appendMessage({ role: "bashExecution", command: "hidden", output: "private", exitCode: 0,
     cancelled: false, truncated: false, excludeFromContext: true, timestamp: 5 });
   const panel = livePanel(session.buildSessionProjection().messages, { tokens: null, contextWindow: 100000, percent: null },
@@ -20,6 +23,9 @@ test("Live replays prompt patches, compaction, and context replacements without 
   assert.match(text, /compact summary/);
   assert.match(text, /Base\n\ncurrent/);
   assert.match(text, /new request/);
+  const startup = panel.items.find(group => group.source === "Startup")!;
+  const declarations = startup.children!.find(item => item.label === "Tool declarations")!;
+  assert.deepEqual(JSON.parse(declarations.raw), [tool("read", "updated"), tool("edit", "added")]);
   assert.doesNotMatch(text, /old request|summarized away|private|hidden|obsolete|deleted/);
 });
 
