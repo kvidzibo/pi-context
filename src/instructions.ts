@@ -18,7 +18,7 @@ export const globalProfiles = [
 
 export const globalProfile = (id: string) => globalProfiles.find(profile => profile.id === id);
 
-const groups = ["Development", "Reasoning", "Communication", "Verification", "Git", "Environment", "Delegation"];
+const groups = ["Development", "Reasoning", "Communication", "Verification", "Git", "Environment", "Security", "Delegation"];
 
 // Only shipped files are read. Keep IDs independent of display labels and
 // bullet positions, and keep metadata out of the injected text.
