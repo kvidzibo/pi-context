@@ -35,6 +35,28 @@ test("extensions separate token estimates from declaration and enablement states
   assert.match(render(96), /│.*two tools/);
 });
 
+test("long Startup labels leave room for states and token counts at 76 columns", async () => {
+  const nav: Navigation = { tab: "Startup", selected: {}, split: false };
+  let menu!: Component;
+  const ctx = { ui: { custom: async (factory: any) => {
+    menu = factory({ terminal: { columns: 76, rows: 24 }, requestRender() {} }, theme, getKeybindings(), () => {});
+  } } } as unknown as ExtensionCommandContext;
+  const item = { label: "Long instruction label ".repeat(3), source: "prompt", raw: "" };
+  await preview(ctx, nav, { title: "Editing preset", summary: "", items: [
+    { ...item, id: "parent", state: "mixed", chars: 4936 },
+    { ...item, id: "off", state: "off", chars: 0 },
+    { ...item, id: "child", state: "off", inherited: true, chars: 0 },
+  ] });
+  for (const width of [76, 104]) {
+    const lines = menu.render(width);
+    assert.ok(lines.every(line => visibleWidth(line) <= width));
+    const text = stripVTControlCharacters(lines.join("\n"));
+    assert.match(text, /Partial +━{16} +1,234 *$/m);
+    assert.match(text, /Excluded +·{16} +0 *$/m);
+    assert.match(text, /Inherited +·{16} +0 *$/m);
+  }
+});
+
 test("section headings never take keyboard focus or push the selected row out of the viewport", async () => {
   const nav: Navigation = { tab: "Presets", selected: {}, split: false };
   let menu!: Component;

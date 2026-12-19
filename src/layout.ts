@@ -13,8 +13,9 @@ const spaces = (n: number) => " ".repeat(Math.max(0, n));
 const align = (s: string, width: number) => spaces(width - visibleWidth(s)) + s;
 
 // Let long values (especially output paths) use the space left by short labels.
-function pair(label: string, value: string, width: number) {
-  const reserve = Math.min(visibleWidth(label), Math.max(10, Math.floor(width / 2)));
+// For costs, truncate the label before the number: a partial count is misleading.
+function pair(label: string, value: string, width: number, keepCost = false) {
+  const reserve = Math.min(visibleWidth(label), keepCost ? 10 : Math.max(10, Math.floor(width / 2)));
   const right = fit(value, width - reserve - 1);
   const left = fit(label, width - visibleWidth(right) - 1);
   return left + align(right, width - visibleWidth(left));
@@ -103,7 +104,7 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
       }
     }
     if (tab === "Capture" && (item.id === "open" || item.id === "capture")) value = accent(value);
-    const line = (active ? accent(" › ") : "   ") + pair(indent + label, value, left - 4) + " ";
+    const line = (active ? accent(" › ") : "   ") + pair(indent + label, value, left - 4, item.chars !== undefined) + " ";
     return active ? theme.bg("selectedBg", line) : line;
   }
 
