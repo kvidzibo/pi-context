@@ -111,23 +111,25 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     if (draft && dirty()) {
       const estimate = await controls.estimate(ctx, draft);
       items.push({ id: "save", enterLabel: "save", badge: "warning", label: "Save draft · " + draft.name, chars: estimate.chars, value: "Ctrl+S",
+        override: estimate.overridden.size ? {} : undefined,
         source: "Unsaved changes", raw: "Save before assigning to a model.", enter: save });
     }
     const list = [defaultPreset(), ...controls.presets];
     const estimates = await Promise.all(list.map((p, i) => controls.estimate(ctx, i ? p : undefined)));
     list.forEach((p, i) => {
-      const { chars, error, instructions, declarations, messages } = estimates[i];
+      const { chars, error, instructions, declarations, messages, overridden } = estimates[i];
       const { difference, percent } = startupDelta(chars, estimates[0].chars);
       const delta = percent ?? difference;
       const details = [error, "Instructions: ≈ " + tokens(instructions), "Tools: ≈ " + tokens(declarations),
         "Startup messages: ≈ " + tokens(messages), p.disabled.length + " exclusions",
-        p.descriptions?.length && "Description overrides: " + p.descriptions.length,
+        overridden.size && "Override: " + [...overridden.keys()].join(", "),
+        p.descriptions?.length && "Saved description overrides: " + p.descriptions.length,
         "Rule files: " + (p.rules === "auto" ? "match model" : p.rules.join(", ") || "none"),
         p.bundledRules?.length && "Bundled rules: " + p.bundledRules.length,
         "Global AGENTS.md: " + (globalProfile(p.agents)?.label ?? p.agents), "Disabled extensions: "];
       const describe = (extensions: string[]) => details.filter(Boolean).join("\n") + (extensions.join(", ") || "none");
       items.push({ id: "preset:" + p.name, label: p.name, badge: p.name === active ? "active" : undefined,
-        enterLabel: i ? "edit preset" : "open startup",
+        override: overridden.size ? {} : undefined, enterLabel: i ? "edit preset" : "open startup",
         hint: !i ? "Default applies to models without a preset assignment." : p.models.length ? "Assigned to: " + p.models.join(", ") : "Not assigned to any model.",
         chars, value: (i ? (delta > 0 ? "+" : "") + delta + (percent === undefined ? " tok" : "%") : "base") + (error ? " ⚠" : ""),
         source: "≈ " + tokens(chars) + " startup tokens · " + (p.models.length ? p.models.join(", ") : i ? "Unassigned" : "All other models"),
@@ -174,7 +176,23 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       if (nav.tab === "Instructions" && pi.getCommands().some(c => c.source === "extension" && c.name === "pi-model-rules")) {
         panel.note = "Standalone pi-model-rules controls injection. Disable it and reload to use pi-context settings.";
       }
-      if (draft && nav.tab !== "Startup") panel.summary = "≈ " + tokens((await controls.estimate(ctx, draft)).chars) + " startup tokens";
+      if (draft && nav.tab !== "Startup") {
+        const { chars, overridden } = await controls.estimate(ctx, draft);
+        panel.summary = "≈ " + tokens(chars) + " startup tokens";
+        // Extensions shows live registration sizes, not projected preset costs.
+        if (nav.tab === "Extensions" && overridden.size) {
+          for (const group of panel.items) {
+            const changed = group.children?.filter(tool => overridden.get(tool.label) === tool.source);
+            if (!changed?.length) continue;
+            group.override = {};
+            group.hint = "Override: " + changed.map(tool => tool.label).join(", ") + ". Live tokens show original descriptions.";
+            for (const tool of changed) {
+              tool.override = {};
+              tool.hint = "Override in Startup. Live tokens show the original description.";
+            }
+          }
+        }
+      }
       if (draft || nav.tab === "Startup") panel.save = save;
       if (!draft && nav.tab === "Startup") panel.saveLabel = "save as preset";
       panel.back = () => { nav.tab = "Presets"; };

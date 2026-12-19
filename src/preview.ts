@@ -23,7 +23,8 @@ export interface Item {
   enterLabel?: string;
   hint?: string;
   preview?: string;
-  description?: { preset: Preset; tool: ToolInfo; overridden: boolean };
+  description?: { preset: Preset; tool: ToolInfo };
+  override?: { delta?: number };
   source: string;
   raw: string;
   chars?: number;
@@ -116,7 +117,7 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
       for (let parent = row.parent; parent; parent = parent.parent) path.unshift(parent.item.label);
       const header = [
         ...border.render(width),
-        accent(" " + terminalSafe(path.join(" › "))),
+        (row.item.override ? theme.fg("accent", " Override ·") : "") + accent(" " + terminalSafe(path.join(" › "))),
         muted(" Source: " + terminalSafe(row.item.source)) + (row.item.state === "off" ? theme.fg("warning", "   ·   Excluded from startup") : ""),
         ...(startup ? [(normalized ? muted("  Original text   ") + accent(theme.bold("[Normalized YAML]"))
           : accent(theme.bold(" [Original text]")) + muted("   Normalized YAML")) + muted("   ·   Tab to switch"), ""] : []),

@@ -495,6 +495,40 @@ test("the footer compares live presets against clean Default even after snapshot
   assert.equal(systemPromptOptions.forceSystemPrompt, "two\n");
 });
 
+test("Override marks the preset, startup table, included tools and their groups, even when partially excluded", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-override-badges-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const source = "/private/demo/index.ts";
+  const toolsAdded = ["short", "excluded", "same", "plain"].map(name => ({ name, description: "original" }));
+  const disabled = [branches([{ role: "system", toolsAdded }])[1].exclusion];
+  const descriptions = ["short", "excluded", "same", "plain"].map((name, i) => ({
+    name, source: i === 3 ? "/other.ts" : source, text: i === 2 ? "new text" : "tiny",
+  }));
+  const preset = { name: "Lean", models: ["test/model"], agents: "off", rules: [], disabled, disabledExtensions: [], descriptions };
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  const app = setup(dir);
+  app.tools.push(...toolsAdded.map(tool => ({ ...tool, sourceInfo: { path: source } })));
+  await app.emit("session_start", { reason: "startup" });
+  await app.emit("resources_discover");
+  assert.match(app.savedText(), /demo \(3\) +Override −1 +\d+/);
+  app.previewKeys("\r", "\x1b[F", "p", "\r", "v", "\x1b", "p", "\t", "\t", "\r");
+  await app.command();
+  const [presets, startup, , split, expanded, reader, , , , extensions, tools] = app.menus;
+  assert.match(presets, /Lean +✓ Active +Override/);
+  assert.doesNotMatch(presets, /Default.*Override/);
+  assert.match(startup, /▸ demo +Override −1 +Partial/);
+  assert.match(split, /short · Override · \d+ → \d+ tokens/);
+  assert.match(expanded, /short +Override −1/);
+  assert.match(expanded, /same +Override +━/);
+  assert.match(expanded, /excluded +Excluded/);
+  assert.doesNotMatch(expanded, /(?:plain|excluded) +Override/);
+  assert.match(reader, /Override · demo/);
+  assert.match(reader, /original/);
+  assert.match(extensions, /▸ demo +Override/);
+  assert.match(tools, /short +Override +\d+ +Declared/);
+  assert.doesNotMatch(tools, /(?:plain|excluded) +Override/);
+});
+
 test("edit a preset tool description, project its cost and override only matching request declarations", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-description-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

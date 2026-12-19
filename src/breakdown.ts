@@ -2,12 +2,13 @@ import { basename, dirname } from "node:path";
 import type { Theme, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { terminalSafe } from "./capture.ts";
+import { overrideBadge } from "./layout.ts";
 import type { Exclusion } from "./preferences.ts";
-import { exclusionKey, type Branch } from "./startup.ts";
+import { exclusionKey, overrideCost, type Branch } from "./startup.ts";
 import { coreTool, extensionName } from "./tree.ts";
 
-interface Row { label: string; tokens: number; tools?: number }
-interface Cost { label: string; chars: number; tools?: number }
+interface Row { label: string; tokens: number; tools?: number; override?: { delta: number } }
+interface Cost { label: string; chars: number; tools?: number; overrideChars?: number }
 const BASE = "Base prompt & rules";
 export interface Breakdown { preset: string; extensions: Row[]; prompt: Row[]; pending: boolean }
 
@@ -16,6 +17,7 @@ export interface Breakdown { preset: string; extensions: Row[]; prompt: Row[]; p
 export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclusion[], agentDir: string, replacement?: string) {
   const off = new Set(disabled.map(exclusionKey));
   const byName = new Map(tools.map(tool => [tool.name, tool]));
+  const overridden = new Map<string, string>();
   const extensions = new Map<string, Cost>();
   const prompt = new Map<string, Cost>();
   let instructions = 0, declarations = 0, messages = 0;
@@ -48,6 +50,10 @@ export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclu
       const row = rows.get(key) ?? { label: core ? key : extensionName(key), chars: 0 };
       const size = root.override?.chars ?? root.raw.length;
       row.chars += size;
+      if (root.override) {
+        overridden.set(tool.name, tool.sourceInfo.path);
+        row.overrideChars = (row.overrideChars ?? 0) + size - root.raw.length;
+      }
       row.tools = (row.tools ?? 0) + 1;
       rows.set(key, row);
       declarations += size;
@@ -61,8 +67,9 @@ export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclu
   const spare = Math.ceil(chars / 4) - costs.reduce((sum, row) => sum + Math.floor(row.chars / 4), 0);
   const roundUp = new Set(costs.sort((a, b) => b.chars % 4 - a.chars % 4).slice(0, spare));
   const sorted = (rows: Map<string, Cost>): Row[] => [...rows.values()].sort((a, b) => b.chars - a.chars)
-    .map(row => ({ label: row.label, tools: row.tools, tokens: Math.floor(row.chars / 4) + Number(roundUp.has(row)) }));
-  return { chars, instructions, declarations, messages, extensions: sorted(extensions), prompt: sorted(prompt) };
+    .map(row => ({ label: row.label, tools: row.tools, tokens: Math.floor(row.chars / 4) + Number(roundUp.has(row)),
+      override: row.overrideChars === undefined ? undefined : overrideCost(row.chars, row.chars - row.overrideChars) }));
+  return { chars, instructions, declarations, messages, overridden, extensions: sorted(extensions), prompt: sorted(prompt) };
 }
 
 export function renderBreakdown(data: Breakdown, width: number, theme: Pick<Theme, "fg" | "bold">): string[] {
@@ -93,7 +100,10 @@ export function renderBreakdown(data: Breakdown, width: number, theme: Pick<Them
       const tools = row.tools ? muted(` (${row.tools})`) : "";
       const n = row.tokens ? Math.max(1, Math.round(bars * row.tokens / max)) : 0;
       const bar = bars ? accent("━".repeat(n)) + theme.fg("dim", "·".repeat(bars - n)) : "";
-      lines.push(pair(terminalSafe(row.label) + tools, bar + count(row.tokens).padStart(bars ? 9 : 1), column));
+      const label = terminalSafe(row.label) + tools;
+      const cost = count(row.tokens);
+      const badge = row.override && overrideBadge(theme, row.override.delta, column - cost.length - 3 - visibleWidth(label));
+      lines.push(pair(label, badge ? badge + "  " + cost : bar + cost.padStart(bars ? 9 : 1), column));
     }
     if (rows.length > 8) lines.push(muted(`+${rows.length - 8} more`));
     return lines;

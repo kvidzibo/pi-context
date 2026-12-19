@@ -21,6 +21,8 @@ export interface Branch {
   exclusion: Exclusion;
   children: Branch[];
 }
+// Round once per displayed tool or group, just like the description editor.
+export const overrideCost = (chars: number, original: number) => ({ delta: Math.ceil(chars / 4) - Math.ceil(original / 4) });
 export const exclusionKey = (value: Exclusion) => JSON.stringify([value.source, value.text, value.occurrence, value.count]);
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const quote = (text: string) => JSON.stringify(text.trim());
