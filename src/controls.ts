@@ -1,8 +1,8 @@
-import { readFileSync } from "node:fs";
 import { stringify } from "yaml";
 import { type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { allocateImageId, encodeKitty, getCapabilities, Text } from "@earendil-works/pi-tui";
 import { terminalSafe } from "./capture.ts";
+import { layersPng } from "./layers.ts";
 import { branches, filterStartup, flatten, exclusionKey, type Branch, type StartupMessage } from "./startup.ts";
 import { isExclusion, loadPreferences, savePreferences, type Preset, type Exclusion } from "./preferences.ts";
 import { real, currentLoadout } from "./reload.ts";
@@ -188,13 +188,8 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     let icon = theme.fg("warning", "󰌨");
     if (getCapabilities().images === "kitty") {
       // Reserve two cells without moving the cursor twice. Pi folds ordinary spaces in statuses.
-      try {
-        layersImage ??= encodeKitty(readFileSync(new URL("./layers.png", import.meta.url), "base64"),
-          { columns: 2, rows: 1, imageId: allocateImageId(), moveCursor: false });
-        icon = layersImage + "\u00a0\u00a0";
-      } catch {
-        // A missing optional asset must not prevent context filtering.
-      }
+      layersImage ??= encodeKitty(layersPng, { columns: 2, rows: 1, imageId: allocateImageId(), moveCursor: false });
+      icon = layersImage + "\u00a0\u00a0";
     }
     ctx.ui.setStatus("pi-context", icon + " " + name + " " + theme.fg(color, value));
   }
