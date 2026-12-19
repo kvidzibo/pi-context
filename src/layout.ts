@@ -41,10 +41,10 @@ interface List {
 
 export function menuHeader(theme: Theme, tabs: readonly Tab[], tab: Tab, width: number) {
   const strip = tabs.map((t, i) => {
-    const name = width >= 60 ? t : ["Pres", "Start", "Rules", "Ext", "Rec"][i];
+    const name = width >= 60 ? t : ["Pres", "Start", "Live", "Rules", "Ext", "Rec"][i];
     return t === tab ? theme.fg("accent", theme.bold(`[${name}]`)) : theme.fg("muted", name);
-  }).join(width >= 64 ? "   " : " ");
-  return (width >= 78 ? theme.bold("pi-context") + theme.fg("dim", "   │   ") : "") + strip;
+  }).join(width >= 68 ? "   " : " ");
+  return (width >= 85 ? theme.bold("pi-context") + theme.fg("dim", "   │   ") : "") + strip;
 }
 
 export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max, width, available }: List) {
@@ -56,8 +56,9 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   const { tab } = nav;
   const current = rows[index]?.item;
   const inner = Math.max(1, width - 4);
-  const split = nav.split && width >= 80;
-  const left = split ? Math.floor(inner * 0.46) : inner;
+  const live = panel.live;
+  const split = (live ? nav.live?.split : nav.split) && width >= 80;
+  const left = split ? Math.floor(inner * (live ? 0.54 : 0.46)) : inner;
   const right = inner - left - 5;
   const compact = available < 15 || (available <= 18 && (tab === "Startup" || tab === "Extensions"));
   const header = [menuHeader(theme, tabs, tab, width)];
@@ -72,7 +73,19 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
     const marker = warn("● Unsaved");
     title = visibleWidth(title + summary + marker) + 3 <= inner ? title + "  " + marker : marker + "  " + title;
   }
-  header.push(pair(title, summary, inner));
+  if (live && live.percent != null) {
+    const used = accent(live.percent.toFixed(1) + "% used");
+    const cells = inner - visibleWidth(title + summary + used) - 6;
+    if (cells >= 8) {
+      const n = Math.max(0, Math.min(cells, Math.round(cells * live.percent / 100)));
+      title += "  " + theme.bold(summary) + "  " + accent("█".repeat(n)) + dim("░".repeat(cells - n));
+      summary = used;
+    } else if (inner >= visibleWidth(summary + used) + 2) {
+      title = summary;
+      summary = used;
+    }
+  }
+  header.push(pair(title, summary, inner, live ? Math.min(visibleWidth(title), Math.max(0, inner - visibleWidth(summary) - 1)) : undefined));
   if (panel.banner) {
     const banner = tab === "Capture" ? warn("!  " + panel.banner) : muted(panel.banner);
     header.push(...wrapTextWithAnsi(banner, inner).slice(0, 2));
@@ -80,7 +93,7 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   if (!compact) header.push("");
 
   function rowLine({ item, depth }: Row, active: boolean) {
-    const tree = tab === "Startup" || tab === "Extensions" || (tab === "Instructions" && item.chars !== undefined);
+    const tree = tab === "Startup" || tab === "Extensions" || (live && !live.flat) || (tab === "Instructions" && item.chars !== undefined);
     const arrow = item.children?.length ? expanded.has(item.id) ? "▾ " : "▸ " : "  ";
     const indent = tree ? "  ".repeat(Math.min(depth, 6)) + arrow : "";
     let label = terminalSafe(item.label);
@@ -100,6 +113,13 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
     if (tab === "Extensions" || (tab === "Instructions" && item.chars !== undefined)) {
       const cost = item.chars === undefined ? "—" : tokens(item.chars);
       value = item.override && left < 50 ? cost + " " + value : cost + align(value, tab === "Instructions" ? 10 : left >= 50 ? 16 : 13);
+    } else if (live && item.liveTokens !== undefined) {
+      const cost = item.liveTokens;
+      const size = left >= 68 ? 16 : left >= 50 ? 9 : 0;
+      const n = cost && size ? Math.max(1, Math.round(size * cost / max)) : 0;
+      const bar = (depth ? muted : accent)("━".repeat(n)) + dim("·".repeat(size - n));
+      const share = live.total ? (100 * cost / live.total).toFixed(1) + "%" : "—";
+      value = bar + cost.toLocaleString("en-US").padStart(size ? 9 : 0) + (left >= 32 ? muted(share.padStart(8)) : "");
     } else if (item.chars !== undefined) {
       const size = tab === "Presets" ? 14 : 16;
       const n = item.chars ? Math.max(1, Math.round(size * item.chars / max)) : 0;
@@ -114,7 +134,7 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
       }
     }
     const width = left - 4; // cursor and trailing space
-    let reserve = item.chars === undefined ? undefined : 10;
+    let reserve = live ? Math.max(1, width - visibleWidth(value) - 1) : item.chars === undefined ? undefined : 10;
     if (item.override) {
       const gap = left >= 68 ? "   " : " ";
       const room = width - 1 - Math.min(18, visibleWidth(indent + label)) - visibleWidth(gap + value);
@@ -152,7 +172,7 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   }
   const enter = current?.children?.length ? expanded.has(current.id) ? "collapse" : "expand"
     : current?.enter ? current.enterLabel ?? "change" : current ? "read" : undefined;
-  shortcuts(["e", current?.description && "edit description"], ["Enter", enter], ["Space", current?.space && current.spaceLabel],
+  shortcuts(["s", live && current && (live.flat ? "group by source" : "largest first")], ["e", current?.description && "edit description"], ["Enter", enter], ["Space", current?.space && current.spaceLabel],
     ["Ctrl+S", panel.save && (panel.saveLabel ?? "save preset")], ["a", panel.actions && (panel.actionsLabel ?? "actions")]);
   shortcuts(["↑↓", "move"], ["Tab", "section"], ["p", split ? "hide preview" : "preview"],
     ["v", current && width >= 80 ? "full view" : undefined], ["Esc", panel.back ? panel.backLabel ?? "presets" : "close"]);
@@ -179,7 +199,8 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
     if (item.section) {
       if (body.length && separate) body.push("");
       const [name, columns] = item.section;
-      body.push(muted(pair("   " + theme.bold(name.toUpperCase()), (columns ?? "") + " ", left)));
+      const heading = live && left < 32 ? "≈ Tokens" : columns ?? "";
+      body.push(muted(pair("   " + theme.bold(name.toUpperCase()), heading + " ", left)));
     }
     if (index === at) cursor = body.length;
     body.push(at);

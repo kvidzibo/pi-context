@@ -126,6 +126,10 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       event.systemPromptOptions.forceSystemPrompt = filterStartup([{ role: "system", content: forcedOriginal }], active.disabled)[0].content;
     }
   });
+  function applyPreset<T extends StartupMessage>(input: T[]) {
+    const filtered = filterStartup(input, active?.disabled ?? [], snapshot);
+    return active?.descriptions?.length ? applyDescriptions(filtered, pi.getAllTools(), active.descriptions) : filtered;
+  }
   pi.on("context_with_system", async (event, ctx) => {
     const firstCapture = !snapshot;
     if (firstCapture) {
@@ -138,9 +142,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       pi.appendEntry(SNAPSHOT, snapshot);
     }
     // A later model selection or a failed footer projection must not change this request.
-    const filtered = filterStartup(event.messages, active?.disabled ?? [], snapshot);
-    const messages = active?.descriptions?.length
-      ? applyDescriptions(filtered, pi.getAllTools(), active.descriptions) : filtered;
+    const messages = applyPreset(event.messages);
     if (firstCapture) await recount(ctx).catch(error => warn(ctx, error));
     return { messages };
   });
@@ -256,7 +258,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     return result;
   }
   return {
-    panel, estimate, pending,
+    panel, estimate, pending, applyPreset,
     get showingSnapshot() { return showSnapshot && !!snapshot; },
     hideSnapshot() { showSnapshot = false; },
     get loadout() { return loadout; },

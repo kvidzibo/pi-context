@@ -2,7 +2,7 @@
 
 [npm](https://www.npmjs.com/package/@kvidzibo/pi-context) · [GitHub](https://github.com/kvidzibo/pi-context)
 
-Compare startup tokens, save named context presets, assign them to models, and capture provider requests with one command.
+Inspect live context, compare startup tokens, save named context presets, assign them to models, and capture provider requests with one command.
 
 ## Install
 
@@ -22,7 +22,7 @@ Requires Node.js 22.19+ and Pi 1.5.0+. Restart Pi after installing. After editin
 
 ## Usage
 
-Run **`/pi-context`** to open Presets. **Tab** and **Shift+Tab** switch sections. **↑/↓** move, **p** toggles the side preview (at least 80 columns; opens the reader on narrower terminals), **v** reads the full selection, and **Esc** goes back or closes. The side preview follows the selection across tabs.
+Run **`/pi-context`** to open Presets. **Tab** and **Shift+Tab** switch sections. **↑/↓** move, **p** toggles the side preview (at least 80 columns; opens the reader on narrower terminals), **v** reads the full selection, and **Esc** goes back or closes. The side preview follows the selection across tabs. Live has a separate preview, on by default.
 
 ### Startup breakdown
 
@@ -36,11 +36,18 @@ This is a projection before the first request (about four characters per token),
 | --- | --- |
 | Presets | Compare startup costs. Enter a preset to edit it, or a model to assign a preset. **a** opens preset actions. |
 | Startup | Expand sources with Enter. On named presets, **e** edits a tool description, Space excludes or restores a branch and **a** opens exclusion actions. Default is read-only. |
+| Live | Inspect the current session. Enter expands a source or reads an entry. **s** switches between groups and the largest individual entries. |
 | Instructions | Toggle bundled rules, select rule files and choose how to handle the global AGENTS.md. Default shows the original global file and shared folder settings. |
 | Extensions | Enter expands tool definitions. Space toggles user extensions for a preset, or asks to change Pi settings on Default. |
 | Capture | Enter toggles recording, cycles the format, edits the output directory or editor command, or opens the directory. |
 
 **Migrating from pi-model-rules and pi-extension-manager:** The standalone packages aren't required. Existing rule folders, `pi-model-rules.json`, Pi extension filters and `context-settings.json` are reused without importing or rewriting them. If the standalone `/pi-model-rules` command is present, that extension still applies the rules to avoid duplicate hooks. Disable the old packages and run `/reload` to use only the unified UI; otherwise their commands, footer or startup table can still appear. Installing pi-context does not disable them automatically.
+
+### Live context
+
+Run **`/pi-context`** and press **Tab** twice. Live reads the current branch when you enter the tab, accounting for compaction and context edits. It applies the active preset’s startup exclusions and description overrides, not unsaved edits. Expand a source to inspect individual messages or tool results. **s** ranks entries across sources. **p** toggles the side preview and **v** opens the reader. This tab is read-only and does not require recording.
+
+The window meter uses Pi’s context usage, which can be unknown after compaction. The table independently estimates the projected messages, including the current system prompt and tool declarations. Shares use the sum of those estimates; bars scale to the largest row. Images count toward their message and appear as placeholders, as do thinking blocks. Turn numbers count assistant messages in the retained context. Text and tool arguments may contain secrets. Live does not save them or run other extensions’ request hooks. Use Capture to inspect a future provider request.
 
 ### Presets
 
