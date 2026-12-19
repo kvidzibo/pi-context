@@ -57,6 +57,18 @@ test("model rules and replacement preview match injection, preserve project inst
   const custom = { ...structuredClone(options), customPrompt: "custom" };
   await start({ systemPromptOptions: custom }, ctx);
   assert.deepEqual(custom.sections, { model_rules: "- First\n- Second" });
+
+  // Pi renders a custom preamble without its default tools/rules sections,
+  // then adds cwd and the custom sections. Lifecycle events see just this text.
+  const customBase = "custom\n\n<cwd>\n/project\n</cwd>";
+  const event = { model: ctx.model, getSystemPrompt: () => customBase } as typeof ctx;
+  const command = { ...event, getSystemPromptOptions: () => ({ ...custom, cwd: dir }) };
+  const expected = customBase + "\n\n<model_rules>\n- First\n- Second\n</model_rules>";
+  assert.equal(provisionalPrompt(event, dir, p), expected);
+  assert.equal(provisionalPrompt(command, dir, p), expected);
+  const forced = { ...command, getSystemPromptOptions: () => ({ cwd: dir, forceSystemPrompt: "opaque" }) };
+  assert.equal(provisionalPrompt(forced, dir, p), "opaque");
+  assert.equal(provisionalPrompt({ ...event, getSystemPrompt: () => "opaque" }, dir, p), "opaque");
   legacy = true;
   const other = structuredClone(options);
   await start({ systemPromptOptions: other }, ctx);
