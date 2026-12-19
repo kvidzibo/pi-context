@@ -66,11 +66,6 @@ export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclu
 
 export function renderBreakdown(data: Breakdown, width: number, theme: Pick<Theme, "fg" | "bold">): string[] {
   if (width < 1) return [""];
-  // A replayed entry may be malformed or from a different schema.
-  const valid = (rows: Row[]) => Array.isArray(rows) && rows.every(row =>
-    typeof row?.label === "string" && Number.isSafeInteger(row.tokens) && row.tokens >= 0 &&
-    (row.tools === undefined || Number.isSafeInteger(row.tools)));
-  if (typeof data.preset !== "string" || !valid(data.extensions) || !valid(data.prompt)) return [];
   const margin = width >= 44 ? "  " : "";
   const inner = Math.min(116, width - 2 * margin.length);
   const wide = width >= 80;

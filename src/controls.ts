@@ -6,6 +6,7 @@ import { branches, filterStartup, flatten, exclusionKey, type Branch, type Start
 import { isExclusion, loadPreferences, savePreferences, type Preset, type Exclusion } from "./preferences.ts";
 import { real, currentLoadout } from "./reload.ts";
 import { modelRules, currentProfile, provisionalPrompt, replacementSource } from "./models.ts";
+import type { Profile } from "./profile.ts";
 import { renderBreakdown, startupCosts, type Breakdown } from "./breakdown.ts";
 import { startupPanel } from "./tree.ts";
 import type { Panel } from "./preview.ts";
@@ -75,14 +76,18 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     await recount(ctx);
   }
   let showStartup = false;
+  let table: { id: string | null; data: Breakdown | (() => Breakdown) } | undefined;
   pi.on("session_start", async (event, ctx) => {
+    table = undefined;
     showStartup = ctx.mode === "tui" && event.reason === "startup" && !pi.getSettings().quietStartup;
     loadout = currentLoadout();
     await restore(ctx);
   });
-  pi.registerEntryRenderer<Breakdown>(BREAKDOWN, (entry, _options, theme) => {
-    const data = entry.data;
-    if (data) return { render: width => renderBreakdown(data, width, theme), invalidate() {} };
+  pi.registerEntryRenderer(BREAKDOWN, (entry, _options, theme) => {
+    if (!table || entry.id !== table.id) return;
+    if (typeof table.data === "function") table.data = table.data();
+    const data = table.data;
+    return { render: width => renderBreakdown(data, width, theme), invalidate() {} };
   });
   // Wait for late session_start tool registrations. The standalone manager
   // already prints a table during migration; don't print a second one.
@@ -90,8 +95,16 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     if (!showStartup) return;
     showStartup = false;
     if (pi.getCommands().some(c => c.source === "extension" && c.name === "pi-extensions")) return;
-    const { extensions, prompt } = await estimate(ctx, active);
-    pi.appendEntry<Breakdown>(BREAKDOWN, { preset: active?.name ?? "Default", extensions, prompt, pending: pending() });
+    // Pi rebuilds its prompt with discovered skills *after* all discovery
+    // handlers finish, before rendering the initial transcript. Load files
+    // now, then take one synchronous projection at that point. Only an empty
+    // marker is persisted; replay never recalculates old tables.
+    const profile = await currentProfile(ctx, agentDir, active, base);
+    pi.appendEntry(BREAKDOWN);
+    table = { id: ctx.sessionManager.getLeafId(), data: () => {
+      const { extensions, prompt } = costs(ctx, profile, active);
+      return { preset: active?.name ?? "Default", extensions, prompt, pending: pending() };
+    } };
   });
   pi.on("session_tree", async (_event, ctx) => restore(ctx));
   pi.on("model_select", async (_event, ctx) => {
@@ -142,7 +155,9 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   // All alternatives use the same live project, prompt and tool inventory.
   // Never compare an old session snapshot against a new preset projection.
   async function project(ctx: ExtensionContext, preset?: Preset) {
-    const profile = await currentProfile(ctx, agentDir, preset, base);
+    return projection(ctx, await currentProfile(ctx, agentDir, preset, base), preset);
+  }
+  function projection(ctx: ExtensionContext, profile: Profile, preset?: Preset) {
     const prompt = provisionalPrompt(ctx, agentDir, profile, base);
     const names = new Set(pi.getActiveTools());
     const tools = [...pi.getAllTools().filter(t => names.has(t.name)), ...loadout.omitted]
@@ -152,10 +167,13 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       toolsAdded: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) }, ...custom]);
     return { profile, roots, tools };
   }
+  function costs(ctx: ExtensionContext, profile: Profile, preset?: Preset) {
+    const { roots, tools } = projection(ctx, profile, preset);
+    return startupCosts(roots, tools, preset?.disabled ?? sessionDisabled, agentDir, profile.replacement?.path);
+  }
   async function estimate(ctx: ExtensionContext, preset?: Preset) {
-    const { roots, profile, tools } = await project(ctx, preset);
-    const costs = startupCosts(roots, tools, preset?.disabled ?? sessionDisabled, agentDir, profile.replacement?.path);
-    return { ...costs, error: profile.rulesError || profile.agentsError };
+    const profile = await currentProfile(ctx, agentDir, preset, base);
+    return { ...costs(ctx, profile, preset), error: profile.rulesError || profile.agentsError };
   }
   async function recount(ctx: ExtensionContext) {
     if (active && ctx.mode === "tui") updateStatus(ctx, (await project(ctx, active)).roots);

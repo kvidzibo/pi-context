@@ -18,7 +18,7 @@ const theme = { fg: (_: string, s: string) => s, bg: (_: string, s: string) => s
 function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`), previous: any[] = []) {
   const handlers = new Map<string, Array<(event: any, ctx: any) => unknown>>();
   let command!: (args: string, ctx: ExtensionCommandContext) => Promise<void>;
-  let renderer: any;
+  const renderers = new Map<string, any>();
   const settings = { quietStartup: false };
   const commands: { name: string; source: string }[] = [];
   const tools: { name: string; description: string; sourceInfo: { path: string } }[] = [];
@@ -42,7 +42,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     getSettings: () => settings,
     sendUserMessage: (text: string) => requests.push(text),
     registerCommand(name: string, spec: { handler: typeof command }) { assert.equal(name, "pi-context"); command = spec.handler; },
-    registerEntryRenderer(_type: string, value: any) { renderer = value; },
+    registerEntryRenderer(type: string, value: any) { renderers.set(type, value); },
     appendEntry(type: string, data: { paths: string[] }) { entries.push({ type, data }); },
   } as unknown as ExtensionAPI);
   if (oldAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = oldAgentDir;
@@ -52,7 +52,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     isProjectTrusted: () => false,
     getSystemPrompt: () => "Startup rules\n",
     getSystemPromptOptions: () => ({ cwd: tmpdir() }),
-    sessionManager: { getBranch: () => entries.map(({ type, data }) => ({ type: "custom", customType: type, data })) },
+    sessionManager: { getLeafId: () => String(entries.length), getBranch: () => entries.map(({ type, data }) => ({ type: "custom", customType: type, data })) },
     ui: {
       theme: { fg: (_color: string, text: string) => text },
       setStatus(key: string, text?: string) {
@@ -110,7 +110,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
       return result;
     },
     command: (args = "") => command(args, ctx),
-    savedText: () => entries.map((entry) => renderer({ data: entry.data }, {}, { fg: (_color: string, text: string) => text }).render(200).join("\n")).join("\n"),
+    savedText: () => entries.map((entry, i) => renderers.get(entry.type)?.({ id: String(i + 1), data: entry.data }, {}, theme)?.render(200).join("\n")).join("\n"),
   };
 }
 
@@ -129,11 +129,31 @@ test("one interactive startup entry uses the assigned preset and late tool regis
   assert.equal(app.entries.length, 1);
   const { type, data } = app.entries[0];
   assert.equal(type, "pi-context:breakdown");
-  assert.equal(data.preset, "Lean");
-  assert.equal(data.pending, true);
-  assert.deepEqual(data.prompt, []);
-  assert.deepEqual(data.extensions, [{ label: "demo", tools: 1, tokens: Math.ceil(JSON.stringify({ name: "included", description: "secret" }).length / 4) }]);
-  assert.doesNotMatch(JSON.stringify(data), /private|secret|Startup rules/);
+  assert.equal(data, undefined);
+  const table = app.savedText();
+  const chars = JSON.stringify({ name: "included", description: "secret" }).length;
+  assert.match(table, /Startup.*Lean/);
+  assert.ok(table.includes("≈ " + Math.ceil(chars / 4) + " tokens"));
+  assert.match(table, /demo \(1\)/);
+  assert.match(table, /Prompt context +≈ 0/);
+  assert.match(table, /reload extensions/);
+  assert.doesNotMatch(table, /skip|private|secret|Startup rules/);
+});
+
+test("the first render includes newly discovered skills, then freezes the table and ignores old markers", async () => {
+  const app = setup(undefined, [{ type: "pi-context:breakdown" }]);
+  await app.emit("session_start", { reason: "startup" });
+  await app.emit("resources_discover");
+  const prompt = "Base\n<skills>\nDynamic resource\n</skills>";
+  app.ctx.getSystemPrompt = () => prompt;
+  const table = app.savedText();
+  assert.equal(table.match(/Startup/g)?.length, 1);
+  assert.ok(table.includes("≈ " + Math.ceil(prompt.length / 4) + " tokens"));
+  assert.match(table, /Skills/);
+  app.ctx.getSystemPrompt = () => "Changed";
+  assert.equal(app.savedText(), table);
+  await app.emit("session_start", { reason: "reload" });
+  assert.doesNotMatch(app.savedText(), /Startup/);
 });
 
 test("startup table stays out of replacement sessions, quiet startup, non-TUI and legacy manager runs", async () => {

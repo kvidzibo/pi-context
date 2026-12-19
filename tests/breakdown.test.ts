@@ -47,5 +47,4 @@ test("startup table shares a scale, stacks responsively and keeps the total for 
   const empty = renderBreakdown({ ...data, extensions: [], prompt: [], pending: true }, 96, theme).join("\n");
   assert.match(empty, /≈ 0 tokens/);
   assert.match(empty, /reload extensions/);
-  assert.deepEqual(renderBreakdown({ ...data, prompt: [null] } as unknown as Breakdown, 96, theme), []);
 });
