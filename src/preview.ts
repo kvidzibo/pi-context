@@ -16,7 +16,7 @@ function title(node: Branch): string {
   return terminalSafe(node.label === "system:" ? "System instructions" : node.label === "code: |" ? "Code block" : node.label.replace(/:$/, ""));
 }
 
-export async function preview(ctx: ExtensionCommandContext, roots: Branch[], disabled: Exclusion[], expanded: Set<string>, save: () => void, captured = false) {
+export async function preview(ctx: ExtensionCommandContext, roots: Branch[], disabled: Exclusion[], expanded: Set<string>, save: (exclusionsChanged: boolean) => void, captured = false) {
   await ctx.ui.custom<void>((tui, theme, keys, done) => {
     let selected: string | undefined = roots[0]?.id;
     let list: SelectList;
@@ -86,7 +86,7 @@ export async function preview(ctx: ExtensionCommandContext, roots: Branch[], dis
       const row = current();
       if (!row?.node.children.length) return;
       if (expanded.has(row.node.id)) expanded.delete(row.node.id); else expanded.add(row.node.id);
-      save(); rebuild();
+      save(false); rebuild();
     };
     rebuild();
     return {
@@ -157,7 +157,7 @@ export async function preview(ctx: ExtensionCommandContext, roots: Branch[], dis
           if (row && !row.inherited) {
             const at = disabled.findIndex((item) => exclusionKey(item) === exclusionKey(row.node.exclusion));
             if (at >= 0) disabled.splice(at, 1); else disabled.push(row.node.exclusion);
-            save(); rebuild();
+            save(true); rebuild();
           }
         } else if (matchesKey(data, "v")) openReader();
         else if (matchesKey(data, "left") || keys.matches(data, "app.tree.foldOrUp")) {

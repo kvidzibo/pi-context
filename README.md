@@ -40,6 +40,8 @@ Use the configured selection keys (normally ↑/↓ and Enter or Space); Esc clo
 
 ### Startup preview and exclusions
 
+When startup context is excluded, Pi’s extension status row shows a compact badge such as **󰈉 3 −1.7k tok**: three disabled branches and an estimated 1,700 fewer input tokens per request (about four characters per token, not billed usage). It counts matching branches in the preview, including tools, without counting descendants of an excluded parent twice. The badge disappears when nothing matches. The eye-off icon uses a Nerd Font.
+
 The source/section tree shows initial system instructions, tool declarations, and extension-message text before the first user message—not conversation history. **On / mixed / off** shows whether a branch is included, has disabled descendants, or is excluded. Parent exclusions cover descendants; enable the parent before changing an inherited exclusion. Tool declarations are selectable only as whole tools; their schemas are read-only. Fenced code blocks and indented examples do not create heading or source boundaries. If an unterminated fence contains source tags, or a fence crosses file-closing/opening tags, the range is labeled **Unsplit context (ambiguous source delimiters)**: it can be read or excluded as a whole, but granular exclusions are not applied to guessed file boundaries.
 
 - **Enter** expands/collapses a branch, or reads a leaf. **→** opens a branch or moves into it; **←** collapses it or moves to its parent. Configured Pi tree-fold keys also work.
