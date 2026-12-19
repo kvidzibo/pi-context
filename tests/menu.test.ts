@@ -184,7 +184,7 @@ test("bundled groups expand, toggle individually and save only the selected rule
   await app.emit("session_start");
   const down = "\x1b[B", up = "\x1b[A";
   // New preset → Startup → Instructions. Toggle one, fill the group, clear it, then enable one.
-  app.previewKeys(down, "\r", "\t", "\r", down, " ", up, " ", " ", down, " ", "p", "\x13");
+  app.previewKeys(down, "\r", "\t", "\r", down, " ", up, " ", " ", down, "\r", "p", "\x13");
   await app.command();
   const screens = app.menus.join("\n");
   assert.match(screens, /▸ Development +· +5 new +\d+ +0\/5/);

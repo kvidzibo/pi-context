@@ -154,7 +154,7 @@ test("automatic Git instructions require explicit consent, including group selec
   assert.match(prompts[0], /merge into main[\s\S]+automatically push/);
   assert.match(prompts[0], /Bump versions when needed/);
   const push = (await git()).children!.find(rule => rule.id === "rule:git/automatic-push-and-pr")!;
-  await push.space!();
+  await push.enter!();
   assert.equal(draft.bundledRules, undefined);
   assert.doesNotMatch(prompts[1], /merge into main/);
   assert.ok((await git()).children!.every(rule => rule.value === "new"));
