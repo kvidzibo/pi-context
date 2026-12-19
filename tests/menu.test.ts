@@ -25,6 +25,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   const prefills: string[] = [];
   let folder: string | undefined;
   let bar: any;
+  const statuses = new Map<string, string>();
   let whileOpen: (() => void) | undefined;
   const previewKeys: string[] = [];
   const requests: string[] = [];
@@ -48,6 +49,11 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     getSystemPromptOptions: () => ({ cwd: tmpdir() }),
     sessionManager: { getBranch: () => entries.map(({ type, data }) => ({ type: "custom", customType: type, data })) },
     ui: {
+      theme: { fg: (_color: string, text: string) => text },
+      setStatus(key: string, text?: string) {
+        if (text === undefined) statuses.delete(key);
+        else statuses.set(key, text);
+      },
       async confirm() { return confirm; },
       async editor(_title: string, prefill: string) { prefills.push(prefill); return folder; },
       notify(message: string) { notices.push(message); },
@@ -88,7 +94,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     },
   } as unknown as ExtensionCommandContext;
   return {
-    ctx, menus, notices, prefills, requests,
+    ctx, menus, notices, prefills, requests, statuses,
     bar: (width = 160) => bar && stripVTControlCharacters(bar.render(width)[0]) as string | undefined,
     whileOpen: (action: () => void) => { whileOpen = action; },
     click: (x: number) => bar.handleMouse({ type: "click", button: "left", x, y: 0 }),
@@ -107,6 +113,36 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     savedText: () => entries.map((entry) => renderer({ data: entry.data }, {}, { fg: (_color: string, text: string) => text }).render(200).join("\n")).join("\n"),
   };
 }
+
+test("the footer follows effective exclusions, not stale settings or nested duplicates", async () => {
+  const system = { role: "system", content: "keep\n# Rules\n- skip\n- ok\n", toolsAdded: [{ name: "read" }] };
+  const custom = { role: "custom", customType: "project", content: "x".repeat(6700) };
+  const messages = [system, custom];
+  const [root, tool, note] = branches(messages);
+  const rule = root.children[1];
+  const disabled = [rule.exclusion, rule.children[0].exclusion, tool.exclusion, note.exclusion];
+  const app = setup(undefined, [{ type: "context-controls", data: { disabled } }]);
+  app.statuses.set("other", "ready");
+  await app.emit("session_start");
+  assert.deepEqual([...app.statuses], [["other", "ready"]], "no matches in provisional context");
+  await app.emit("context_with_system", { messages });
+  assert.equal(app.statuses.get("pi-context"), "󰈉 3 −1.7k tok");
+  const resumed = setup(undefined, app.sessionEntries);
+  await resumed.emit("session_start");
+  assert.equal(resumed.statuses.get("pi-context"), "󰈉 3 −1.7k tok");
+
+  app.sessionEntries.push({ type: "context-controls", data: { disabled: [rule.exclusion, rule.children[0].exclusion] } });
+  await app.emit("session_tree");
+  assert.equal(app.statuses.get("pi-context"), "󰈉 1 −5 tok");
+  app.choose(5);
+  app.previewKeys("\x1b[C", "\x1b[B", "\x1b[B", " ");
+  await app.command();
+  assert.equal(app.statuses.get("pi-context"), "󰈉 1 −2 tok", "restoring the parent reveals its disabled child");
+  app.choose(5);
+  app.previewKeys("\x1b[B", "\x1b[B", "\x1b[C", "\x1b[B", " ");
+  await app.command();
+  assert.deepEqual([...app.statuses], [["other", "ready"]], "restoring the last exclusion removes only our status");
+});
 
 test("startup branches filter only exact source matches and persist across requests and sessions", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "pi-context-controls-"));

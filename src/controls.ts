@@ -2,7 +2,7 @@ import { stringify } from "yaml";
 import { type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text, type SettingItem } from "@earendil-works/pi-tui";
 import { terminalSafe } from "./capture.ts";
-import { branches, filterStartup, flatten, exclusionKey, type StartupMessage } from "./startup.ts";
+import { branches, filterStartup, flatten, exclusionKey, type Branch, type StartupMessage } from "./startup.ts";
 import { isExclusion, loadPreferences, savePreferences, type Exclusion } from "./preferences.ts";
 import { preview } from "./preview.ts";
 import { analyse, removalRequest } from "./provenance.ts";
@@ -38,6 +38,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string) {
       if (entry.customType === SNAPSHOT && Array.isArray(entry.data)) snapshot = structuredClone(entry.data);
     }
     if (!restored) persist();
+    updateStatus(ctx);
   }
   pi.on("session_start", async (_event, ctx) => restore(ctx));
   pi.on("session_tree", async (_event, ctx) => restore(ctx));
@@ -48,7 +49,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string) {
       event.systemPromptOptions.forceSystemPrompt = filterStartup([{ role: "system", content: forcedOriginal }], disabled)[0].content;
     }
   });
-  pi.on("context_with_system", (event) => {
+  pi.on("context_with_system", (event, ctx) => {
     if (!snapshot) {
       const first = event.messages.findIndex((message) => message.role === "user");
       snapshot = structuredClone(event.messages.slice(0, first < 0 ? undefined : first));
@@ -57,13 +58,14 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string) {
         delete snapshot[0].sections;
       }
       pi.appendEntry(SNAPSHOT, snapshot);
+      updateStatus(ctx);
     }
     return { messages: filterStartup(event.messages, disabled, snapshot) };
   });
   pi.registerEntryRenderer<{ report: string }>("context-analysis", (entry, _options, theme) =>
     new Text(theme.fg("dim", (entry.data?.report ?? "").split("\n").map(terminalSafe).join("\n")), 1, 0));
 
-  function initial(ctx: ExtensionCommandContext): StartupMessage[] {
+  function initial(ctx: ExtensionContext): StartupMessage[] {
     if (snapshot) return snapshot;
     const messages: StartupMessage[] = [];
     for (const entry of ctx.sessionManager.getBranch()) {
@@ -76,6 +78,26 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string) {
     return [{ role: "system", content: ctx.getSystemPrompt(), toolsAdded: pi.getAllTools().filter((tool) => active.has(tool.name))
       .map(({ name, description, parameters }) => ({ name, description, parameters })) }, ...messages];
   }
+  function updateStatus(ctx: ExtensionContext, roots?: Branch[]) {
+    if (ctx.mode !== "tui") return;
+    const off = new Set(disabled.map(exclusionKey));
+    let count = 0;
+    let chars = 0;
+    function visit(node: Branch) {
+      if (!off.has(exclusionKey(node.exclusion))) return node.children.forEach(visit);
+      // A disabled parent already includes its descendants. Unmatched settings never contribute.
+      count++;
+      chars += node.raw.length;
+    }
+    if (off.size) (roots ?? branches(initial(ctx))).forEach(visit);
+    if (!count) return ctx.ui.setStatus("pi-context", undefined);
+    // Pi's four-characters-per-token estimate, including serialized tool declarations.
+    const tokens = Math.ceil(chars / 4);
+    const saved = tokens < 1000 ? tokens : `${(tokens / 1000).toFixed(1)}k`;
+    const theme = ctx.ui.theme;
+    ctx.ui.setStatus("pi-context", theme.fg("warning", `󰈉 ${count}`) + " " + theme.fg("success", `−${saved} tok`));
+  }
+
   return {
     items(): SettingItem[] {
       return [
@@ -91,7 +113,10 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string) {
       try {
         const roots = branches(initial(ctx));
         if (action === "preview") {
-          await preview(ctx, roots, disabled, expanded, persist, snapshot !== undefined);
+          await preview(ctx, roots, disabled, expanded, (exclusionsChanged) => {
+            persist();
+            if (exclusionsChanged) updateStatus(ctx, roots);
+          }, snapshot !== undefined);
           return false;
         }
         if (!disabled.length) { ctx.ui.notify("No disabled branches.", "info"); return false; }
