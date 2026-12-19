@@ -36,7 +36,7 @@ This is a projection before the first request (about four characters per token),
 | --- | --- |
 | Presets | Compare startup costs. Enter a preset to edit it, or a model to assign a preset. **a** opens preset actions. |
 | Startup | Expand sources with Enter. On named presets, Space excludes or restores a branch and **a** opens exclusion actions. Default is read-only. |
-| Instructions | Choose extra rules and how to handle the global AGENTS.md. Default shows the original global file and shared folder settings. |
+| Instructions | Toggle bundled rules, select rule files and choose how to handle the global AGENTS.md. Default shows the original global file and shared folder settings. |
 | Extensions | Enter expands tool definitions. Space toggles user extensions for a preset, or asks to change Pi settings on Default. |
 | Capture | Enter toggles recording, cycles the format, edits the output directory or editor command, or opens the directory. |
 
@@ -82,12 +82,16 @@ On a named preset, press **a** for the following actions:
 
 ### Instructions
 
-On a named preset, **Additional rules** can match the model automatically, use selected files, or use none. Space on a rule file selects or excludes it, switching to an explicit list. **Global AGENTS.md** can match automatically, keep the original, be turned off, or use a specific file. Only a global file that Pi loaded can be replaced or removed. User filenames refer to the shared trusted folders; contents are read again on each run. Disable the standalone pi-model-rules extension before using these overrides.
+**Bundled rules** are off by default. Edit a named preset, open **Instructions** and press **Enter** to expand a [group](instructions/): Development, Reasoning, Communication, Verification, Git, Environment or Delegation. Press **Space** on a rule to toggle it, or on a group to enable all its rules (disable all if already full). **p** previews the text. The token estimate is for the entire row, even when off; the preset total reflects your selections. Enabling automatic Git merges or pushes asks for confirmation.
 
-**Global AGENTS.md** also offers two bundled examples from [pi-model-rules](https://github.com/kvidzibo/pi-model-rules/tree/ce76b8a2e8824e372600171949dcc18d44762a14/examples). They never participate in **Match model** and require no files in your replacements folder. Both replace the entire global file in memory. Press **v** on the selected row to review the instructions before saving.
+**Ctrl+S** saves individual rule IDs, so newly added rules stay off. Bundled rules work with any model, even without a global AGENTS.md. They supplement rule files and global instructions rather than replacing them. To use just a few rules instead of a full global profile, set **Global AGENTS.md** to **Off** and enable the rules you want. Project instructions stay in place.
 
-- [Example · GPT-6.3 Astra](examples/gpt-6.3-astra.md) includes Git and environment policies, including automatic push and PR creation after review.
-- [Example · Delegation only](examples/delegation.md) contains only rules for the `delegate` tool with `recon` and `implement` roles. To keep your global instructions and add these as rules instead, copy the file to the shared rule folder and select it under **Additional rules**.
+On a named preset, **Additional rule files** can match the model automatically, use selected files, or use none. Space on a rule file selects or excludes it, switching to an explicit list. **Global AGENTS.md** can match automatically, keep the original, be turned off, or use a specific file. Only a global file that Pi loaded can be replaced or removed. User filenames refer to the shared trusted folders; contents are read again on each run. Disable the standalone pi-model-rules extension before using these overrides.
+
+**Global AGENTS.md** also retains two complete profiles from [pi-model-rules](https://github.com/kvidzibo/pi-model-rules/tree/ce76b8a2e8824e372600171949dcc18d44762a14/examples). They never participate in **Match model** and require no files in your replacements folder. Both replace the entire global file in memory. Press **v** on the selected row to review the instructions before saving.
+
+- [Bundled · GPT-6.3 Astra](instructions/global/gpt-6.3-astra.md) includes Git and environment policies, including automatic push and PR creation after review.
+- [Bundled · Delegation only](instructions/global/delegation.md) contains rules for the `delegate` tool with `recon` and `implement` roles. To keep your global instructions, use the **Delegation** group instead.
 
 Named presets read their selected Markdown profiles from the agent directory on each run, including non-interactive runs. Put one `- ` or `* ` bullet per rule in `model-rules/`. Indented continuations join the preceding rule. With **Match model**, filenames match the model ID, with `*` as a wildcard; use `__` for a slash to match provider/ID. For example, `gpt-*.md` applies across providers and `openai__gpt-*.md` is provider-specific. All matching rules are combined least specific first. Invalid matching rules are reported, not partially applied. Custom prompts get a separate `model_rules` section. A forced prompt takes precedence.
 

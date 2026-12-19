@@ -183,6 +183,7 @@ export default function contextInspector(pi: ExtensionAPI) {
       try { await controls.refresh(ctx); } catch (error) { ctx.ui.notify(terminalSafe(String(error)), "error"); }
       const nav: Navigation = { tab: "Presets", selected: {}, split: false };
       const expanded = new Set<string>();
+      const instructionFolds = new Set<string>();
       let finished = false;
       const finish = () => { finished = true; };
       const editor = presetEditor(pi, ctx, controls, nav, finish);
@@ -190,7 +191,7 @@ export default function contextInspector(pi: ExtensionAPI) {
         try {
           const panel = nav.tab === "Presets" ? await editor.overview()
             : nav.tab === "Startup" ? await controls.panel(ctx, finish, editor.draft, editor.draft ? editor.folds : undefined)
-            : nav.tab === "Instructions" ? await modelPanel(ctx, agentDir, editor.draft)
+            : nav.tab === "Instructions" ? await modelPanel(ctx, agentDir, editor.draft, instructionFolds)
             : nav.tab === "Extensions" ? await extensionsPanel(pi, ctx, agentDir, expanded, editor.draft)
             : capturePanel(ctx);
           await editor.decorate(panel);

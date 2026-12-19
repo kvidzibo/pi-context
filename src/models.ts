@@ -1,12 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { agentExamples } from "./examples.ts";
+import { globalProfiles, instructionLibrary } from "./instructions.ts";
 import { defaultPreset, type Preset } from "./preferences.ts";
 import { terminalSafe } from "./capture.ts";
 import { defaultFolder, resolveRulesDir, saveFolders, type Folder } from "./config.ts";
 import { loadProfile, type Profile } from "./profile.ts";
-import type { Item, Panel } from "./preview.ts";
+import { confirmAction, type Item, type Panel } from "./preview.ts";
 import { flatten, type Branch } from "./startup.ts";
 
 const globalPath = (agentDir: string) => join(agentDir, "AGENTS.md");
@@ -40,7 +40,7 @@ export function modelRules(pi: ExtensionAPI, agentDir: string, active: () => Pre
 
 const bullets = (p: Profile) => p.bullets.map(rule => "- " + rule).join("\n");
 const errors = (p: Profile) => [
-  p.rulesError && "Rules not applied: " + p.rulesError,
+  p.rulesError && "Rule files not applied: " + p.rulesError,
   p.agentsError && "Global AGENTS.md unchanged: " + p.agentsError,
 ].filter(Boolean).join("; ");
 
@@ -110,7 +110,42 @@ export function replacementSource(agentDir: string, profile: Profile, roots: Bra
   return { original, path: file.path, content: file.content };
 }
 
-export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string, preset?: Preset): Promise<Panel> {
+function bundledItems(ctx: ExtensionCommandContext, preset: Preset): Item[] {
+  const selected = new Set(preset.bundledRules);
+  const { groups, rules } = instructionLibrary();
+  async function toggle(ids: string[], enable: boolean) {
+    const automation = rules.filter(rule => rule.confirm && ids.includes(rule.id) && !selected.has(rule.id));
+    if (enable && automation.length && !await confirmAction(ctx,
+      "Enable automatic Git actions in " + preset.name + "?\n" + automation.map(rule => rule.text).join("\n"),
+      "Enable automation")) return;
+    for (const id of ids) {
+      if (enable) selected.add(id); else selected.delete(id);
+    }
+    if (selected.size) preset.bundledRules = rules.filter(rule => selected.has(rule.id)).map(rule => rule.id);
+    else delete preset.bundledRules;
+  }
+
+  return groups.map((group, index) => {
+    const ids = group.rules.map(rule => rule.id);
+    const count = ids.filter(id => selected.has(id)).length;
+    const all = count === ids.length;
+    const raw = group.rules.map(rule => "- " + rule.text).join("\n");
+    return {
+      section: index === 0 ? ["Bundled rules", "≈ Tokens  Enabled"] : undefined,
+      id: "group:" + group.id, label: group.label, value: count + "/" + ids.length,
+      source: group.path, raw, chars: raw.length + 1,
+      spaceLabel: all ? "disable all" : "enable all", space: () => toggle(ids, !all),
+      children: group.rules.map(rule => {
+        const on = selected.has(rule.id);
+        return { id: "rule:" + rule.id, label: rule.label, value: on ? "on" : "off",
+          source: group.path, raw: rule.text, chars: rule.text.length + 3,
+          spaceLabel: on ? "disable" : "enable", space: () => toggle([rule.id], !on) };
+      }),
+    };
+  });
+}
+
+export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string, preset?: Preset, expanded = new Set<string>()): Promise<Panel> {
   // The shared folder editor lists available files even on Default.
   const p = await currentProfile(ctx, agentDir, preset ?? defaultPreset());
   const items: Item[] = [];
@@ -118,10 +153,10 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
   if (preset) {
     const selected = preset.rules;
     const mode = selected === "auto" ? "Match model" : selected.length ? "Selected files" : "None";
-    items.push({ id: "mode", label: "Additional rules", value: mode, enterLabel: "choose mode",
-      source: "Choose a mode or toggle individual files below", raw: p.bullets.join("\n"),
+    items.push({ id: "mode", label: "Additional rule files", value: mode, enterLabel: "choose mode",
+      source: "Choose a mode or toggle individual files below", raw: p.active.flatMap(entry => entry.rules).join("\n"),
       enter: async () => {
-        const prompt = `Additional rules  /  ${preset.name}\nCurrent: ${mode}   ·   Use Space on files to customize.`;
+        const prompt = `Additional rule files  /  ${preset.name}\nCurrent: ${mode}   ·   Use Space on files to customize.`;
         const answer = await ctx.ui.select(prompt, ["Match model", "Select files", "None"]);
         if (answer === "Match model") preset.rules = "auto";
         if (answer === "Select files") preset.rules = p.active.map(entry => entry.file);
@@ -137,12 +172,13 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
         } });
     }
   } else {
-    items.push({ id: "mode", label: "Additional rules", value: "None", source: "Default", raw: "No additional rules." });
+    items.push({ id: "mode", label: "Additional rule files", value: "None", source: "Default", raw: "No additional rules." });
   }
   items[0].section = ["Rule files", preset ? "" : "Read-only"];
+  if (preset) items.unshift(...bundledItems(ctx, preset));
   const choices = [
     { id: "auto", label: "Match model" }, { id: "original", label: "Original" }, { id: "off", label: "Off" },
-    ...agentExamples, ...p.agents.map(a => ({ id: a.file, label: a.file })),
+    ...globalProfiles, ...p.agents.map(a => ({ id: a.file, label: a.file })),
   ];
   const selected = choices.find(c => c.id === preset?.agents);
   const previewOnly = !global && selected && "path" in selected ? selected : undefined;
@@ -175,9 +211,9 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
       id: key, label, enterLabel: "edit path", value: p[key], source: p[key], enter: preset ? undefined : () => change(key),
       raw: (key === "rulesDir" ? p.rules : p.agents).map(rule => rule.file + "  ·  " + rule.pattern).join("\n") || "No instruction files." });
   }
-  return { title: "Default  ·  Original instructions", summary: ctx.model ? ctx.model.provider + "/" + ctx.model.id : "No model", items,
+  return { title: "Default  ·  Original instructions", summary: ctx.model ? ctx.model.provider + "/" + ctx.model.id : "No model", items, expanded,
     note: errors(p) || (ctx.getSystemPromptOptions().forceSystemPrompt !== undefined ? "Forced prompt overrides these rules."
       : previewOnly ? "Preview only · Pi did not load a global AGENTS.md to replace."
-      : preset ? "Select individual files with Space, or choose automatic model matching."
-      : "To choose rule files or replace global instructions, edit a preset.") };
+      : preset ? "Bundled rules add to your instructions. Space toggles a group, rule or file."
+      : "To choose rules or replace global instructions, edit a preset.") };
 }

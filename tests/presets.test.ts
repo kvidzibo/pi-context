@@ -27,6 +27,7 @@ test("preset writes retain global preferences and reject conflicting edits or un
   assert.deepEqual(await loadPreferences(path), { version: 1, editor: "vim", disabled: [ignored], presets: [preset()] });
   await assert.rejects(savePreferences(path, [], undefined, { previous: [], next: [] }), /another session/);
   for (const next of [[preset(), { ...preset(), name: "Another" }], [{ ...preset(), name: "default" }],
+    [{ ...preset(), bundledRules: ["git/unknown"] }], [{ ...preset(), bundledRules: ["git/independent-review", "git/independent-review"] }],
     [{ ...preset(), agents: "../outside.md" }], [{ ...preset(), agents: "example:unknown" }], [{ ...preset(), rules: ["/outside.md"] }]]) {
     await assert.rejects(savePreferences(path, [], undefined, { previous: [preset()], next }), /Invalid preset/);
   }
@@ -84,6 +85,62 @@ test("preset instruction choices control projection and injection without replac
   assert.match((await currentProfile(ctx, dir, draft)).rulesError!, /missing.md/);
 });
 
+test("bundled rules compose with file choices and custom prompts without a global file", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-library-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, "model-rules"));
+  const text = "Challenge assumptions against evidence, including your own.";
+  await writeFile(join(dir, "model-rules/model.md"), "- From file\n- " + text);
+  const draft = { ...preset(), bundledRules: ["reasoning/challenge-assumptions", "environment/isolated-ui-sessions"] };
+  const options = { customPrompt: "Base", sections: {}, promptGuidelines: [] };
+  const ctx = { model: { provider: "other", id: "model" }, getSystemPrompt: () => "Base",
+    getSystemPromptOptions: () => options } as unknown as ExtensionCommandContext;
+  const expected = "- From file\n- " + text + "\n- Use isolated sessions for UI testing.";
+  const p = await currentProfile(ctx, dir, draft);
+  assert.equal(provisionalPrompt(ctx, dir, p), "Base\n\n<model_rules>\n" + expected + "\n</model_rules>");
+  let inject!: (event: any, ctx: ExtensionCommandContext) => Promise<void>;
+  modelRules({ getCommands: () => [], on: (_: string, handler: typeof inject) => { inject = handler; } } as unknown as ExtensionAPI, dir, () => draft);
+  await inject({ systemPromptOptions: options }, ctx);
+  assert.deepEqual(options.sections, { model_rules: expected });
+  draft.rules = [];
+  assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, [text, "Use isolated sessions for UI testing."]);
+  draft.rules = ["missing.md"];
+  const missing = await currentProfile(ctx, dir, draft);
+  assert.match(missing.rulesError!, /missing.md/);
+  assert.deepEqual(missing.bullets, [text, "Use isolated sessions for UI testing."]);
+});
+
+test("automatic Git instructions require explicit consent, including group selection", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-bundled-git-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const draft = preset();
+  let accept = false;
+  const prompts: string[] = [];
+  const ctx = { getSystemPromptOptions: () => ({}), ui: {
+    select: async (prompt: string, choices: string[]) => {
+      prompts.push(prompt);
+      assert.deepEqual(choices, ["Cancel", "Enable automation"]);
+      return choices[accept ? 1 : 0];
+    },
+  } } as unknown as ExtensionCommandContext;
+  const git = async () => (await modelPanel(ctx, dir, draft)).items.find(row => row.id === "group:git")!;
+  await (await git()).space!();
+  assert.equal(draft.bundledRules, undefined);
+  assert.match(prompts[0], /merge into main[\s\S]+automatically push/);
+  const push = (await git()).children!.find(rule => rule.id === "rule:git/automatic-push-and-pr")!;
+  await push.space!();
+  assert.equal(draft.bundledRules, undefined);
+  assert.doesNotMatch(prompts[1], /merge into main/);
+  accept = true;
+  await push.space!();
+  assert.deepEqual(draft.bundledRules, ["git/automatic-push-and-pr"]);
+  await (await git()).space!();
+  assert.equal((await git()).value, "5/5");
+  await (await git()).space!();
+  assert.equal(draft.bundledRules, undefined);
+  assert.equal(prompts.length, 4);
+});
+
 // Saved presets reference these instructions by ID. Treat changes to their
 // policies as intentional updates: review the text and update the README pin.
 test("bundled policies match the pi-model-rules Git blobs at ce76b8a2e8824e372600171949dcc18d44762a14", async () => {
@@ -91,14 +148,14 @@ test("bundled policies match the pi-model-rules Git blobs at ce76b8a2e8824e37260
     ["delegation.md", "fd7c82024dc00b3f994988314bbd573dc1dc72d4"],
     ["gpt-6.3-astra.md", "a464134e6ab63a68931a1bed962054b2d63a88de"],
   ]) {
-    const content = (await readFile(new URL("../examples/" + file, import.meta.url), "utf8")).replaceAll("\r\n", "\n");
+    const content = (await readFile(new URL("../instructions/global/" + file, import.meta.url), "utf8")).replaceAll("\r\n", "\n");
     const header = "blob " + Buffer.byteLength(content) + "\0";
     assert.equal(createHash("sha1").update(header).update(content).digest("hex"), blob, file);
   }
 });
 
-test("bundled global examples are explicit, previewable and independent of same-named user files", async t => {
-  const dir = await mkdtemp(join(tmpdir(), "pi-examples-"));
+test("bundled global profiles are explicit, previewable and independent of same-named user files", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-profiles-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const global = { path: join(dir, "AGENTS.md"), content: "Original" };
   const project = { path: join(dir, "project", "AGENTS.md"), content: "Project" };
@@ -114,7 +171,7 @@ test("bundled global examples are explicit, previewable and independent of same-
   const draft = preset();
   const row = async () => (await modelPanel(ctx, dir, draft)).items.find(item => item.id === "global")!;
   assert.equal((await currentProfile(ctx, dir, draft)).replacement, undefined);
-  choice = "Example · GPT-6.3 Astra";
+  choice = "Bundled · GPT-6.3 Astra";
   await (await row()).enter!();
   assert.equal(draft.agents, "auto");
   confirm = true;
@@ -126,9 +183,9 @@ test("bundled global examples are explicit, previewable and independent of same-
   let inject!: (event: any, ctx: ExtensionCommandContext) => Promise<void>;
   modelRules({ getCommands: () => [], on: (_: string, handler: typeof inject) => { inject = handler; } } as unknown as ExtensionAPI, dir, () => draft);
   for (const [label, file] of [["GPT-6.3 Astra", "gpt-6.3-astra.md"], ["Delegation only", "delegation.md"]]) {
-    choice = "Example · " + label;
+    choice = "Bundled · " + label;
     await (await row()).enter!();
-    const content = await readFile(new URL("../examples/" + file, import.meta.url), "utf8");
+    const content = await readFile(new URL("../instructions/global/" + file, import.meta.url), "utf8");
     const profile = await currentProfile(ctx, dir, draft);
     const projected = provisionalPrompt(ctx, dir, profile);
     assert.equal(projected, prompt.replace("Original", () => content));

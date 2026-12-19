@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { agentExample } from "./examples.ts";
+import { globalProfile, instructionLibrary } from "./instructions.ts";
 import { defaultFolder, InvalidFolders, loadFolders, type Folders } from "./config.ts";
 import type { Preset } from "./preferences.ts";
 import { listRules, matches, rulesFor, type ModelRef, type Rule } from "./rules.ts";
@@ -23,7 +23,7 @@ export async function loadProfile(agentDir: string, model: ModelRef | undefined,
   let active: Awaited<ReturnType<typeof rulesFor>> = [];
   let replacement: { file: string; path: string; content: string } | undefined;
   const choice = preset?.agents ?? "original";
-  const example = agentExample(choice);
+  const bundledGlobal = globalProfile(choice);
   let rulesError = configError, agentsError = configError ? "Invalid folder configuration" : undefined;
   if (preset && !configError) {
     try {
@@ -42,12 +42,12 @@ export async function loadProfile(agentDir: string, model: ModelRef | undefined,
     catch (error) { agentsError = reason(error); }
   }
   // Explicit built-ins do not depend on the user's folder configuration.
-  if (example) agentsError = undefined;
+  if (bundledGlobal) agentsError = undefined;
   if (globalLoaded && !agentsError && choice !== "original" && choice !== "off") {
     try {
       const match = choice === "auto" ? model && agents.findLast(({ pattern }) => matches(pattern, model))
         : agents.find(entry => entry.file === choice);
-      const path = example?.path ?? (match && join(agentsDir, match.file));
+      const path = bundledGlobal?.path ?? (match && join(agentsDir, match.file));
       if (choice.endsWith(".md") && !path) throw new Error("Missing replacement: " + choice);
       if (path) {
         const content = (await readFile(path, "utf8")).replace(/^\uFEFF/, "");
@@ -58,9 +58,15 @@ export async function loadProfile(agentDir: string, model: ModelRef | undefined,
       agentsError = reason(error);
     }
   }
+  const bullets = active.flatMap(entry => entry.rules);
+  if (preset?.bundledRules?.length) {
+    for (const rule of instructionLibrary().rules) {
+      if (preset.bundledRules.includes(rule.id) && !bullets.includes(rule.text)) bullets.push(rule.text);
+    }
+  }
   return {
     folders, configError, rulesDir, agentsDir, rules, agents, active,
-    bullets: active.flatMap(entry => entry.rules), replacement, rulesError, agentsError, globalLoaded, omitGlobal: preset?.agents === "off",
+    bullets, replacement, rulesError, agentsError, globalLoaded, omitGlobal: preset?.agents === "off",
   };
 }
 
