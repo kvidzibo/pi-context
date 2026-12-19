@@ -92,6 +92,7 @@ export interface Preferences {
   bundledModels?: BundleModels;
   /** Opaque on purpose: unrelated writes must preserve malformed preset data. */
   invalidPresets?: unknown;
+  invalidBundledModels?: unknown;
   version: 1;
   disabled: Exclusion[];
   /** Shell command that opens the capture directory; absent means the default. */
@@ -140,14 +141,21 @@ export async function loadPreferences(path: string): Promise<Preferences> {
   }
   const presets = "presets" in value ? value.presets : undefined;
   const bundledModels = "bundledModels" in value ? value.bundledModels : undefined;
-  if (bundledModels !== undefined && !validBundles(bundledModels)) {
-    throw new Error(`Invalid bundled assignments at ${path}`);
+  const result: Preferences = { version: 1, disabled: value.disabled };
+  if ("editor" in value && isEditor(value.editor)) result.editor = value.editor;
+  if (presets !== undefined) {
+    if (validPresets(presets)) result.presets = presets;
+    else result.invalidPresets = presets;
   }
-  // An unusable editor falls back to the default rather than invalidating the exclusions.
-  return { version: 1, disabled: value.disabled,
-    ...(bundledModels ? { bundledModels: Object.fromEntries(Object.entries(bundledModels).filter(([, keys]) => keys.length)) } : {}),
-    ...(presets === undefined ? {} : validPresets(presets, bundledModels) ? { presets } : { invalidPresets: presets }),
-    ...("editor" in value && isEditor(value.editor) ? { editor: value.editor } : {}) };
+  // A newer install may know additional bundle IDs. Keep the whole assignment
+  // block intact without allowing unknown or conflicting keys to shadow locals.
+  if (bundledModels !== undefined) {
+    const assigned = new Set(result.presets?.flatMap(p => p.models));
+    if (validBundles(bundledModels, assigned)) {
+      result.bundledModels = Object.fromEntries(Object.entries(bundledModels).filter(([, keys]) => keys.length));
+    } else result.invalidBundledModels = bundledModels;
+  }
+  return result;
 }
 
 /** Merges exclusions into the file; `editor`, when given, replaces the saved editor command. */
@@ -173,14 +181,16 @@ export async function savePreferences(path: string, disabled: Exclusion[], edito
   });
   let temporaryPath: string | undefined;
   try {
-    const { invalidPresets, ...latest } = await loadPreferences(path);
+    const { invalidPresets, invalidBundledModels, ...latest } = await loadPreferences(path);
     if (change && invalidPresets !== undefined) throw new Error(`Repair invalid presets in ${path} before saving presets.`);
+    if (change && invalidBundledModels !== undefined) throw new Error(`Unknown or invalid bundled assignments in ${path}. Check your pi-context version before saving presets.`);
     const presets = invalidPresets !== undefined ? invalidPresets : change?.next ?? latest.presets;
     if (change && (!isDeepStrictEqual(latest.presets ?? [], change.previous) ||
         !isDeepStrictEqual(latest.bundledModels ?? {}, change.previousBundles ?? {}))) {
       throw new Error("Presets changed in another session. Reopen /pi-context and retry.");
     }
-    if (change) latest.bundledModels = change.nextBundles && Object.keys(change.nextBundles).length ? change.nextBundles : undefined;
+    const bundledModels = invalidBundledModels !== undefined ? invalidBundledModels : change === undefined ? latest.bundledModels
+      : change.nextBundles && Object.keys(change.nextBundles).length ? change.nextBundles : undefined;
     const seen = new Set<string>();
     const merged: Exclusion[] = [];
     for (const { source, text, occurrence, count } of [...latest.disabled, ...additions]) {
@@ -194,7 +204,7 @@ export async function savePreferences(path: string, disabled: Exclusion[], edito
     const temporary = await open(candidate, "wx", 0o600);
     temporaryPath = candidate;
     try {
-      await temporary.writeFile(`${JSON.stringify({ ...latest, disabled: merged, editor: editor ?? latest.editor, presets }, null, 2)}\n`, "utf8");
+      await temporary.writeFile(`${JSON.stringify({ ...latest, disabled: merged, editor: editor ?? latest.editor, presets, bundledModels }, null, 2)}\n`, "utf8");
       await temporary.sync();
     } finally {
       await temporary.close();

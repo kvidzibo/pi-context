@@ -63,6 +63,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       warn(ctx, `Bundled presets unavailable: ${error}`);
     }
     if (config.invalidPresets !== undefined) warn(ctx, "Invalid presets in " + settingsPath + ". Using Default until repaired.");
+    if (config.invalidBundledModels !== undefined) warn(ctx, "Unknown or invalid bundled assignments in " + settingsPath + ". Using local presets only.");
   }
   async function restore(ctx: ExtensionContext) {
     presets = [];

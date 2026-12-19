@@ -57,6 +57,26 @@ test("bundle assignments are locked with local assignments and survive unrelated
   assert.deepEqual((await loadPreferences(path)).bundledModels, nextBundles);
 });
 
+test("unknown, malformed or conflicting bundle assignments do not hide locals or break unrelated writes", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-unknown-bundle-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const exclusion = { source: "prompt", text: "keep", occurrence: 0, count: 1 };
+  for (const bundledModels of [null, { future: ["a/b"] }, { minimal: ["bad"] }, { minimal: ["one/model"] }]) {
+    const settings = { version: 1, disabled: [exclusion], editor: "vim", presets: [preset()], bundledModels };
+    await writeFile(path, JSON.stringify(settings));
+    const loaded = await loadPreferences(path);
+    assert.deepEqual(loaded.presets, settings.presets);
+    assert.equal(loaded.editor, "vim");
+    assert.equal(loaded.bundledModels, undefined);
+    assert.deepEqual(loaded.invalidBundledModels, bundledModels);
+    const extra = { ...exclusion, text: "second" };
+    await savePreferences(path, [extra], "code");
+    await assert.rejects(savePreferences(path, [], undefined, { previous: [preset()], next: [] }), /bundled assignments/);
+    assert.deepEqual(JSON.parse(await readFile(path, "utf8")), { ...settings, disabled: [exclusion, extra], editor: "code" });
+  }
+});
+
 test("preset writes retain global preferences and reject conflicting edits or unsafe files", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-presets-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
