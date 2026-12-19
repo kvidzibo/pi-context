@@ -68,9 +68,10 @@ test("the bundled rule footer follows selection and wraps without duplicating sp
   panel.note = "Forced prompt overrides these rules.";
   assert.match(footer(), /Forced prompt/);
   assert.ok(footer().includes(second.raw));
-  terminal.rows = 14;
+  terminal.rows = 16;
+  terminal.columns = 80;
   assert.match(render(), /› +Delegate implementation/);
-  assert.match(footer(), /….*Enter/);
+  assert.match(footer(), /… Enter to read.*Space enable.*Tab section.*Esc close/);
   terminal.rows = 32;
   terminal.columns = 120;
   menu.handleInput!("p");

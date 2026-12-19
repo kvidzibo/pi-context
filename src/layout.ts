@@ -114,27 +114,20 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
     : panel.note ?? current?.hint ?? panel.hint ?? (current ? shortPath(current.source) : "No entries.");
   const showRule = !split && tab === "Instructions" && current?.id.startsWith("rule:");
   const footer = showRule && !panel.note ? [] : wrapTextWithAnsi(muted(terminalSafe(note)), inner).slice(0, 2);
-  const footerLimit = Math.max(0, available - header.length - 2);
-  if (showRule) {
-    // Replace the generic hint, but keep any warning and leave the selected row visible.
-    const rule = wrapTextWithAnsi(terminalSafe(current.raw), inner);
-    const room = footerLimit - footer.length;
-    if (room > 0 && rule.length > room) rule.splice(room - 1, rule.length, accent("… Enter to read"));
-    footer.push(...rule);
-  }
   // Wrap between shortcuts, never between a key and its action.
+  const keys: string[] = [];
   function shortcuts(...pairs: [string, string | undefined][]) {
     let line = "";
     for (const [key, action] of pairs) {
       if (!action) continue;
       const hint = accent(theme.bold(key)) + " " + muted(action);
       if (line && visibleWidth(line) + visibleWidth(hint) + 4 > inner) {
-        footer.push(line);
+        keys.push(line);
         line = "";
       }
       line += (line ? "    " : "") + hint;
     }
-    if (line) footer.push(line);
+    if (line) keys.push(line);
   }
   const enter = current?.children?.length ? expanded.has(current.id) ? "collapse" : "expand"
     : current?.enter ? current.enterLabel ?? "change" : current ? "read" : undefined;
@@ -146,6 +139,15 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   // Section headings occupy screen lines, not keyboard positions. Compute the viewport
   // in screen lines so the selection stays visible even across several short groups.
   // On very short terminals, reserve a row for the selection before secondary hints.
+  const footerLimit = Math.max(0, available - header.length - 2);
+  if (showRule && footer.length < footerLimit) {
+    // Keep warnings and shortcuts, with at least one line for the reader hint.
+    const room = Math.max(1, footerLimit - footer.length - keys.length);
+    const rule = wrapTextWithAnsi(terminalSafe(current.raw), inner);
+    if (rule.length > room) rule.splice(room - 1, rule.length, accent("… Enter to read"));
+    footer.push(...rule);
+  }
+  footer.push(...keys);
   footer.splice(footerLimit);
   const height = Math.max(1, available - header.length - footer.length - 1);
   const sections = rows.filter(row => row.item.section).length;
