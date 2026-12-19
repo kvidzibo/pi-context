@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { agentExample } from "./examples.ts";
 import { modelKey, type startupControls } from "./controls.ts";
 import { validName, type Preset } from "./preferences.ts";
 import { tokens, type Item, type Navigation, type Panel } from "./preview.ts";
@@ -117,7 +118,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         source: "≈ " + tokens(chars) + " startup tokens · " + (p.models.length ? p.models.join(", ") : i ? "Unassigned" : "All other models"),
         raw: [error, "Instructions: ≈ " + tokens(instructions), "Tools: ≈ " + tokens(declarations),
           "Startup messages: ≈ " + tokens(messages), p.disabled.length + " exclusions", "Rules: " + (p.rules === "auto" ? "match model" : p.rules.join(", ") || "none"),
-          "Global AGENTS.md: " + p.agents, "Disabled extensions: " + (p.disabledExtensions.join(", ") || "none")].filter(Boolean).join("\n"),
+          "Global AGENTS.md: " + (agentExample(p.agents)?.label ?? p.agents), "Disabled extensions: " + (p.disabledExtensions.join(", ") || "none")].filter(Boolean).join("\n"),
         enter: () => edit(i ? p : undefined) });
     });
     items.push({ id: "new", label: "+ New preset", source: "Start from Default", raw: "Edit Startup, Instructions and Extensions, then Ctrl+S to save.", enter: () => edit(undefined, true) });

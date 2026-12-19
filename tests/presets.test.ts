@@ -7,7 +7,8 @@ import { DefaultResourceLoader, SettingsManager, type ExtensionAPI, type Extensi
 import { loadPreferences, savePreferences, type Preset } from "../src/preferences.ts";
 import { extensionsPanel } from "../src/extensions.ts";
 import { currentLoadout, reloadExtensions } from "../src/reload.ts";
-import { currentProfile, modelPanel, modelRules, provisionalPrompt } from "../src/models.ts";
+import { branches } from "../src/startup.ts";
+import { currentProfile, modelPanel, modelRules, provisionalPrompt, replacementSource } from "../src/models.ts";
 
 function preset(): Preset {
   return { name: "Coding", rules: "auto", agents: "auto", disabled: [], disabledExtensions: [], models: ["one/model", "two/model"] };
@@ -25,7 +26,7 @@ test("preset writes retain global preferences and reject conflicting edits or un
   assert.deepEqual(await loadPreferences(path), { version: 1, editor: "vim", disabled: [ignored], presets: [preset()] });
   await assert.rejects(savePreferences(path, [], undefined, { previous: [], next: [] }), /another session/);
   for (const next of [[preset(), { ...preset(), name: "Another" }], [{ ...preset(), name: "default" }],
-    [{ ...preset(), agents: "../outside.md" }], [{ ...preset(), rules: ["/outside.md"] }]]) {
+    [{ ...preset(), agents: "../outside.md" }], [{ ...preset(), agents: "example:unknown" }], [{ ...preset(), rules: ["/outside.md"] }]]) {
     await assert.rejects(savePreferences(path, [], undefined, { previous: [preset()], next }), /Invalid preset/);
   }
   assert.equal(await readFile(path, "utf8"), contents);
@@ -80,6 +81,62 @@ test("preset instruction choices control projection and injection without replac
   assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, []);
   draft.rules = ["missing.md"];
   assert.match((await currentProfile(ctx, dir, draft)).rulesError!, /missing.md/);
+});
+
+test("bundled global examples are explicit, previewable and independent of same-named user files", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-examples-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const global = { path: join(dir, "AGENTS.md"), content: "Original" };
+  const project = { path: join(dir, "project", "AGENTS.md"), content: "Project" };
+  const prompt = '<project_instructions path="' + global.path + '">\nOriginal\n</project_instructions>';
+  const settings = join(dir, "context-settings.json");
+  let choice = "", confirm = false, loaded = true;
+  const options = () => ({ cwd: dir, contextFiles: structuredClone(loaded ? [global, project] : [project]), promptGuidelines: [] });
+  const ctx = { model: { provider: "test", id: "gpt-6.3-astra" }, getSystemPrompt: () => loaded ? prompt : "",
+    getSystemPromptOptions: options, ui: {
+      select: async (_: string, choices: string[]) => { assert.ok(choices.includes(choice)); return choice; },
+      confirm: async () => confirm,
+    } } as unknown as ExtensionCommandContext;
+  const draft = preset();
+  const row = async () => (await modelPanel(ctx, dir, draft)).items.find(item => item.id === "global")!;
+  assert.equal((await currentProfile(ctx, dir, draft)).replacement, undefined);
+  choice = "Example · GPT-6.3 Astra";
+  await (await row()).enter!();
+  assert.equal(draft.agents, "auto");
+  confirm = true;
+  const folder = join(dir, "model-agents");
+  await mkdir(folder);
+  await writeFile(join(folder, "gpt-6.3-astra.md"), "User version");
+  assert.equal((await currentProfile(ctx, dir)).replacement?.content, "User version");
+  let inject!: (event: any, ctx: ExtensionCommandContext) => Promise<void>;
+  modelRules({ getCommands: () => [], on: (_: string, handler: typeof inject) => { inject = handler; } } as unknown as ExtensionAPI, dir, () => draft);
+  for (const [label, file] of [["GPT-6.3 Astra", "gpt-6.3-astra.md"], ["Delegation only", "delegation.md"]]) {
+    choice = "Example · " + label;
+    await (await row()).enter!();
+    const content = await readFile(new URL("../examples/" + file, import.meta.url), "utf8");
+    const profile = await currentProfile(ctx, dir, draft);
+    const projected = provisionalPrompt(ctx, dir, profile);
+    assert.equal(projected, prompt.replace("Original", () => content));
+    const source = replacementSource(dir, profile, branches([{ role: "system", content: projected }]));
+    assert.equal(source?.path, (await row()).source);
+    assert.notEqual(source?.path, join(folder, file));
+    const actual = options();
+    await inject({ systemPromptOptions: actual }, ctx);
+    assert.deepEqual(actual.contextFiles, [{ ...global, content }, project]);
+    const previous = (await loadPreferences(settings)).presets ?? [];
+    await savePreferences(settings, [], undefined, { previous, next: [draft] });
+    assert.deepEqual((await loadPreferences(settings)).presets, [draft]);
+    loaded = false;
+    assert.equal((await row()).raw, content);
+    assert.equal((await currentProfile(ctx, dir, draft)).replacement, undefined);
+    const withoutGlobal = options();
+    await inject({ systemPromptOptions: withoutGlobal }, ctx);
+    assert.deepEqual(withoutGlobal.contextFiles, [project]);
+    loaded = true;
+  }
+  choice = "gpt-6.3-astra.md";
+  await (await row()).enter!();
+  assert.equal((await row()).raw, "User version");
 });
 
 test("preset reload excludes whole factories, keeps other loaders unchanged, and restores after failure", async t => {

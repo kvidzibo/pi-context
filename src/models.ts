@@ -1,5 +1,7 @@
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { agentExamples } from "./examples.ts";
 import type { Preset } from "./preferences.ts";
 import { terminalSafe } from "./capture.ts";
 import { defaultFolder, resolveRulesDir, saveFolders, type Folder } from "./config.ts";
@@ -103,7 +105,7 @@ export function replacementSource(agentDir: string, profile: Profile, roots: Bra
   const original = globalPath(agentDir);
   const wrapper = `<project_instructions path="${original}">\n${file.content}\n</project_instructions>`;
   if (!flatten(roots).some(node => node.source === "file:" + original && node.raw === wrapper)) return;
-  return { original, path: join(profile.agentsDir, file.file), content: file.content };
+  return { original, path: file.path, content: file.content };
 }
 
 export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string, preset?: Preset): Promise<Panel> {
@@ -133,15 +135,25 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
     items.push({ id: "rule:" + active.file, label: active.file, value: active.rules.length + (active.rules.length === 1 ? " rule" : " rules"),
       source: join(p.rulesDir, active.file), raw: active.rules.map(rule => "- " + rule).join("\n") });
   }
-  items.push({ id: "global", label: "Global AGENTS.md", value: preset ? ({ auto: p.replacement?.file ? "Auto · " + p.replacement.file : "Match model", original: "Original", off: "Off" }[preset.agents] ?? preset.agents)
-      : p.replacement?.file ?? (global ? "original" : "not loaded"),
+  const choices = [
+    { id: "auto", label: "Match model" }, { id: "original", label: "Original" }, { id: "off", label: "Off" },
+    ...agentExamples, ...p.agents.map(a => ({ id: a.file, label: a.file })),
+  ];
+  const selected = choices.find(c => c.id === preset?.agents);
+  const previewOnly = !global && selected && "path" in selected ? selected : undefined;
+  const value = preset?.agents === "auto" && p.replacement ? "Auto · " + p.replacement.file : selected?.label ?? preset?.agents;
+  items.push({ id: "global", label: "Global AGENTS.md", value: value ?? p.replacement?.file ?? (global ? "original" : "not loaded"),
     enter: preset ? async () => {
-      const choices = ["Match model", "Original", "Off", ...p.agents.map(a => a.file)];
-      const choice = await ctx.ui.select("Global AGENTS.md · project files stay intact", choices);
-      if (choice) preset.agents = ["auto", "original", "off"][choices.indexOf(choice)] ?? choice;
+      const answer = await ctx.ui.select("Global AGENTS.md · project files stay intact", choices.map(c => c.label));
+      const choice = choices.find(c => c.label === answer);
+      if (!choice) return;
+      if ("note" in choice && !await ctx.ui.confirm("Replace all global instructions?",
+        choice.note + " After choosing, press v to review before saving. Your files stay unchanged.")) return;
+      preset.agents = choice.id;
     } : undefined,
-    source: p.replacement ? join(p.agentsDir, p.replacement.file) : globalPath(agentDir),
-    raw: p.omitGlobal ? "Global file excluded." : p.replacement?.content ?? global?.content ?? "Pi did not load a global AGENTS.md." });
+    source: previewOnly?.path ?? p.replacement?.path ?? globalPath(agentDir),
+    raw: previewOnly ? await readFile(previewOnly.path, "utf8").catch(error => String(error))
+      : p.omitGlobal ? "Global file excluded." : p.replacement?.content ?? global?.content ?? "Pi did not load a global AGENTS.md." });
   for (const key of ["rulesDir", "agentsDir"] as const) {
     const label = key === "rulesDir" ? "Rule files · shared folder" : "AGENTS.md replacements · shared folder";
     const change = async (key: Folder) => {
@@ -156,6 +168,7 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
   }
   return { title: "Instructions", summary: ctx.model ? ctx.model.provider + "/" + ctx.model.id : "No model", items,
     note: errors(p) || (ctx.getSystemPromptOptions().forceSystemPrompt !== undefined ? "Forced prompt overrides these rules."
+      : previewOnly ? "Preview only · Pi did not load a global AGENTS.md to replace."
       : preset ? "Space selects rule files · Only the global AGENTS.md can be replaced."
       : "Automatic model matching · Create a preset to choose files. Folders are shared.") };
 }

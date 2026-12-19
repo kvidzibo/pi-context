@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { agentExample } from "./examples.ts";
 import { defaultFolder, InvalidFolders, loadFolders, type Folders } from "./config.ts";
 import type { Preset } from "./preferences.ts";
 import { listRules, matches, rulesFor, type ModelRef, type Rule } from "./rules.ts";
@@ -20,7 +21,9 @@ export async function loadProfile(agentDir: string, model: ModelRef | undefined,
   const agentsDir = folders.agentsDir ?? defaultFolder(agentDir, "agentsDir");
   let rules: Rule[] = [], agents: Rule[] = [];
   let active: Awaited<ReturnType<typeof rulesFor>> = [];
-  let replacement: { file: string; content: string } | undefined;
+  let replacement: { file: string; path: string; content: string } | undefined;
+  const choice = preset?.agents ?? "auto";
+  const example = agentExample(choice);
   let rulesError = configError, agentsError = configError ? "Invalid folder configuration" : undefined;
   if (!configError) {
     try {
@@ -35,16 +38,21 @@ export async function loadProfile(agentDir: string, model: ModelRef | undefined,
       rulesError = reason(error);
     }
     // Independent of rule parsing: a failure in one folder must not disable the other.
+    try { agents = await listRules(agentsDir, !folders.agentsDir); }
+    catch (error) { agentsError = reason(error); }
+  }
+  // Explicit built-ins do not depend on the user's folder configuration.
+  if (example) agentsError = undefined;
+  if (globalLoaded && !agentsError) {
     try {
-      agents = await listRules(agentsDir, !folders.agentsDir);
-      const choice = preset?.agents ?? "auto";
-      const match = globalLoaded && (choice === "auto" ? model && agents.findLast(({ pattern }) => matches(pattern, model))
-        : agents.find(entry => entry.file === choice));
-      if (globalLoaded && choice.endsWith(".md") && !match) throw new Error("Missing replacement: " + choice);
-      if (match) {
-        const content = (await readFile(join(agentsDir, match.file), "utf8")).replace(/^\uFEFF/, "");
-        if (!content.trim()) throw new Error(`${match.file} is empty`);
-        replacement = { file: match.file, content };
+      const match = choice === "auto" ? model && agents.findLast(({ pattern }) => matches(pattern, model))
+        : agents.find(entry => entry.file === choice);
+      const path = example?.path ?? (match && join(agentsDir, match.file));
+      if (choice.endsWith(".md") && !path) throw new Error("Missing replacement: " + choice);
+      if (path) {
+        const content = (await readFile(path, "utf8")).replace(/^\uFEFF/, "");
+        if (!content.trim()) throw new Error(`${basename(path)} is empty`);
+        replacement = { file: basename(path), path, content };
       }
     } catch (error) {
       agentsError = reason(error);
