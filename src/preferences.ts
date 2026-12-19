@@ -27,6 +27,7 @@ export interface Preset {
   disabled: Exclusion[];
   rules: "auto" | string[];
   descriptions?: DescriptionOverride[];
+  codemode?: { maxOutputTokens: number };
   bundledRules?: string[];
   /** IDs that no longer show as New, including rules toggled back off. Absent on legacy presets. */
   knownBundledRules?: string[];
@@ -70,6 +71,7 @@ export function validPresets(value: unknown, bundledModels: BundleModels = {}): 
     Array.isArray(p.disabled) && p.disabled.every(isExclusion) &&
     (p.rules === "auto" || (Array.isArray(p.rules) && p.rules.every(file))) &&
     (p.descriptions === undefined || validOverrides(p.descriptions)) &&
+    (p.codemode === undefined || (Number.isSafeInteger(p.codemode?.maxOutputTokens) && p.codemode.maxOutputTokens > 0)) &&
     (p.bundledRules === undefined || validBundledRules(p.bundledRules)) &&
     (p.knownBundledRules === undefined || (Array.isArray(p.knownBundledRules) && p.knownBundledRules.every(isEditor))) &&
     (["auto", "original", "off"].includes(p.agents) || globalProfile(p.agents) !== undefined || file(p.agents)) &&

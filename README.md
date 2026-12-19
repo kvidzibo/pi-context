@@ -43,6 +43,14 @@ This is a projection before the first request (about four characters per token),
 
 **Migrating from pi-model-rules and pi-extension-manager:** The standalone packages aren't required. Existing rule folders, `pi-model-rules.json`, Pi extension filters and `context-settings.json` are reused without importing or rewriting them. If the standalone `/pi-model-rules` command is present, that extension still applies the rules to avoid duplicate hooks. Disable the old packages and run `/reload` to use only the unified UI; otherwise their commands, footer or startup table can still appear. Installing pi-context does not disable them automatically.
 
+### Codemode output limit
+
+In a local preset, open **Extensions → builtin:codemode → Output limit**. Press **Enter** to choose Pi default, 1,000, 2,000, 5,000 or a custom positive whole number of tokens. **Ctrl+S** saves the preset. No reload is needed for this setting.
+
+**Bundled · Minimal** uses 2,000 tokens per script (`"codemode": { "maxOutputTokens": 2000 }`). Duplicate the bundle to customize it. Default and existing presets without this setting inherit Pi’s default (currently 10,000). This does not enable Codemode.
+
+The limit applies to returned text, not images, individual nested calls or direct tools. Pi estimates four characters per token, keeps the start and end of long output, and saves the full text to a temporary file. The notice adds a few tokens. An explicit first-line `// @options: {"max_output_tokens": 5000}` overrides the preset; a timeout alone preserves the preset limit.
+
 ### Live context
 
 Run **`/pi-context`** and press **Tab** twice. Live reads the current branch when you enter the tab, accounting for compaction and context edits. It applies the active preset’s startup exclusions and description overrides, not unsaved edits. Expand a source to inspect individual messages or tool results. **s** ranks entries across sources. **p** toggles the side preview and **v** opens the reader. This tab is read-only and does not require recording.

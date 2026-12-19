@@ -2,7 +2,8 @@ import { real, selfPaths } from "./reload.ts";
 import type { Preset } from "./preferences.ts";
 import type { ExtensionAPI, ExtensionCommandContext, ResolvedResource, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { terminalSafe } from "./capture.ts";
-import { confirmAction, tokens, type Panel } from "./preview.ts";
+import { confirmAction, tokens, type Item, type Panel } from "./preview.ts";
+import { outputLimitItem } from "./codemode.ts";
 import { coreTool, extensionName } from "./tree.ts";
 import { loadToggles } from "./toggle.ts";
 
@@ -32,7 +33,7 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
   }
 
   const items: Panel["items"] = [...entries.values()].map(({ path, tools, resource }) => {
-    const children = tools.map(tool => {
+    const children: Item[] = tools.map(tool => {
       const raw = JSON.stringify({ name: tool.name, description: tool.description, parameters: tool.parameters });
       const chars = active.has(tool.name) && tool.exposure !== "hidden" ? raw.length : undefined;
       return { id: "tool:" + tool.name, label: tool.name, source: tool.sourceInfo.path, raw, chars, value: chars === undefined ? "not declared" : "Declared" };
@@ -41,7 +42,9 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
     const toolChars = declared.length ? declared.reduce((n, child) => n + child.chars!, 0) : undefined;
     const key = real(path);
     const off = preset?.disabledExtensions.includes(key);
-    const state = !resource ? "read-only" : preset && !resource.enabled ? "off in Pi" : resource.enabled && !off ? "on" : "off";
+    const codemode = path === "builtin:codemode" && tools.some(t => t.name === "codemode");
+    if (codemode) children.push(outputLimitItem(ctx, preset));
+    const state = codemode ? "built-in" : !resource ? "read-only" : preset && !resource.enabled ? "off in Pi" : resource.enabled && !off ? "on" : "off";
     const toggle = preset ? resource?.enabled ? () => {
       preset.disabledExtensions = off ? preset.disabledExtensions.filter(p => p !== key) : [...preset.disabledExtensions, key];
     } : undefined : resource && toggles ? async () => {
@@ -66,6 +69,6 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
   }
   if (items.length) items[0].section = ["Extension  /  Tool", "≈ Live tokens           State"];
   return { title: "Global Pi settings", summary: items.length + " sources", expanded, items,
-    banner: preset ? "Save, then reload from Presets when this preset is active."
+    banner: preset ? "Save to apply tool settings. Reload from Presets for extension changes."
       : "Applies globally after /reload. Edit a preset to limit the change." };
 }

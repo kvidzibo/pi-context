@@ -474,6 +474,15 @@ test("bundled Minimal coexists with local Minimal, requires consent and reapplie
   resumed.tools.push({ name: "codemode", description: "full", sourceInfo: { path: "builtin:codemode" } });
   await resumed.emit("session_start");
   assert.match(resumed.statuses.get("pi-context")!, /Bundled · Minimal/);
+  for (const options of ['{"max_output_tokens":0}', '{"timeout_ms":5000,"max_output_tokens":5000}', "bad", "[]", "null"]) {
+    const code = "// @options: " + options + "\nreturn 1";
+    const input = { code };
+    await resumed.emit("tool_call", { toolName: "codemode", input });
+    assert.equal(input.code, code);
+  }
+  const call = { toolName: "codemode", input: { code: "return 1" } };
+  await resumed.emit("tool_call", call);
+  assert.equal(call.input.code, '// @options: {"max_output_tokens":2000}\nreturn 1');
   const options = { contextFiles: [{ path: join(dir, "AGENTS.md"), content: "private" }], promptGuidelines: [] };
   await resumed.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: options });
   assert.deepEqual(options.contextFiles, []);
@@ -487,7 +496,48 @@ test("bundled Minimal coexists with local Minimal, requires consent and reapplie
   resumed.previewKeys(down, down, "\r");
   await resumed.command();
   assert.equal((await loadPreferences(path)).bundledModels, undefined);
+  call.input.code = "return 1";
+  await resumed.emit("tool_call", call);
+  assert.equal(call.input.code, "return 1");
   assert.deepEqual((await resumed.emit("context_with_system", { messages })).messages, messages);
+});
+
+test("Extensions saves a Codemode default for the assigned preset and restores Pi's default", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-limit-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const local = { name: "Local", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [local] }));
+  const app = setup(dir);
+  const sourceInfo = { path: "builtin:codemode" };
+  app.tools.push({ name: "codemode", description: "full", sourceInfo });
+  await app.emit("session_start");
+  async function configure(choice: string, custom?: string, save = true) {
+    app.ctx.ui.select = async (_title, choices) => {
+      if (choices.includes("Discard changes")) return "Discard changes";
+      assert.ok(choices.includes(choice));
+      return choice;
+    };
+    app.ctx.ui.input = async () => custom;
+    app.previewKeys("\t", "\t", "\t", "\t", "\r", "\x1b[B", "\x1b[B", "\r", ...(save ? ["\x13"] : []));
+    await app.command();
+    return (await loadPreferences(path)).presets![0].codemode;
+  }
+  assert.equal(await configure("Custom…", "1.5", false), undefined);
+  assert.match(app.notices.at(-1)!, /positive whole number/);
+  assert.equal(await configure("2,000 tokens", undefined, false), undefined);
+  assert.deepEqual(await configure("1,000 tokens"), { maxOutputTokens: 1000 });
+  assert.deepEqual(await configure("Custom…", "3250"), { maxOutputTokens: 3250 });
+  const call = { toolName: "codemode", input: { code: '  // @options: {"timeout_ms":1000}\r\nreturn 1' } };
+  await app.emit("tool_call", call);
+  assert.equal(call.input.code, '  // @options: {"max_output_tokens":3250,"timeout_ms":1000}\r\nreturn 1');
+  sourceInfo.path = "/other/codemode.ts";
+  call.input.code = "return 2";
+  await app.emit("tool_call", call);
+  assert.equal(call.input.code, "return 2");
+  sourceInfo.path = "builtin:codemode";
+  assert.equal(await configure("Pi default"), undefined);
+  assert.ok(app.menus.some(view => /Output limit.*3,250 tokens/.test(view)));
 });
 
 test("bundled tabs are read-only; duplicate and export a local copy without overwriting files", async t => {
@@ -513,6 +563,7 @@ test("bundled tabs are read-only; duplicate and export a local copy without over
   assert.equal(copy.name, "Copy");
   assert.deepEqual(copy.models, []);
   assert.equal(copy.descriptions![0].source, "builtin:codemode");
+  assert.deepEqual(copy.codemode, { maxOutputTokens: 2000 });
   app.ctx.ui.input = async () => output;
   let confirm = false;
   app.ctx.ui.select = async (prompt, choices) => {
@@ -529,6 +580,7 @@ test("bundled tabs are read-only; duplicate and export a local copy without over
   const data = JSON.parse(await readFile(output, "utf8"));
   assert.equal(data.models, undefined);
   assert.deepEqual(data.descriptions, copy.descriptions);
+  assert.deepEqual(data.codemode, copy.codemode);
   assert.equal((await stat(output)).mode & 0o777, 0o600);
   await writeFile(output, "keep");
   await run();
