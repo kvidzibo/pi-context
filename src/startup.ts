@@ -9,12 +9,14 @@ export interface StartupMessage {
   timestamp?: number;
   content?: unknown;
   sections?: Record<string, string | null>;
-  toolsAdded?: { name: string }[];
+  toolsAdded?: { name: string; description?: string }[];
 }
 export interface Branch {
   id: string;
   label: string;
   raw: string;
+  /** Projected declaration; raw and exclusion identity always retain the original. */
+  override?: { description: string; chars: number };
   source: string;
   exclusion: Exclusion;
   children: Branch[];
@@ -182,7 +184,7 @@ function customTrees(messages: StartupMessage[]): Map<StartupMessage, Branch> {
   return roots;
 }
 
-export function branches(messages: StartupMessage[]): Branch[] {
+export function branches(messages: StartupMessage[], descriptions?: Map<string, string>): Branch[] {
   const result: Branch[] = [];
   const custom = customTrees(messages);
   for (const message of messages) {
@@ -193,7 +195,10 @@ export function branches(messages: StartupMessage[]): Branch[] {
     for (const tool of message.toolsAdded ?? []) {
       const raw = JSON.stringify(tool);
       const exclusion = { source: `tool:${tool.name}`, text: raw, occurrence: 0, count: 1 };
-      result.push({ id: hash(exclusionKey(exclusion)), label: `tool: ${quote(tool.name)}`, raw, source: exclusion.source, exclusion, children: [] });
+      const node: Branch = { id: hash(exclusionKey(exclusion)), label: `tool: ${quote(tool.name)}`, raw, source: exclusion.source, exclusion, children: [] };
+      const description = descriptions?.get(tool.name);
+      if (description !== undefined) node.override = { description, chars: JSON.stringify({ ...tool, description }).length };
+      result.push(node);
     }
   }
   return result;

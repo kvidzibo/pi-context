@@ -46,10 +46,11 @@ export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclu
       const rows = core ? prompt : extensions;
       const key = core ? "Core tools" : tool.sourceInfo.path;
       const row = rows.get(key) ?? { label: core ? key : extensionName(key), chars: 0 };
-      row.chars += root.raw.length;
+      const size = root.override?.chars ?? root.raw.length;
+      row.chars += size;
       row.tools = (row.tools ?? 0) + 1;
       rows.set(key, row);
-      declarations += root.raw.length;
+      declarations += size;
     } else if (root.source.startsWith("message:")) messages += visit(root, "Startup messages");
     else instructions += visit(root, BASE);
   }

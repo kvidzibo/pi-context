@@ -121,6 +121,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       const delta = percent ?? difference;
       const details = [error, "Instructions: ≈ " + tokens(instructions), "Tools: ≈ " + tokens(declarations),
         "Startup messages: ≈ " + tokens(messages), p.disabled.length + " exclusions",
+        p.descriptions?.length && "Description overrides: " + p.descriptions.length,
         "Rule files: " + (p.rules === "auto" ? "match model" : p.rules.join(", ") || "none"),
         p.bundledRules?.length && "Bundled rules: " + p.bundledRules.length,
         "Global AGENTS.md: " + (globalProfile(p.agents)?.label ?? p.agents), "Disabled extensions: "];

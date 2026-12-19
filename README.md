@@ -35,7 +35,7 @@ This is a projection before the first request (about four characters per token),
 | Tab | Controls |
 | --- | --- |
 | Presets | Compare startup costs. Enter a preset to edit it, or a model to assign a preset. **a** opens preset actions. |
-| Startup | Expand sources with Enter. On named presets, Space excludes or restores a branch and **a** opens exclusion actions. Default is read-only. |
+| Startup | Expand sources with Enter. On named presets, **e** edits a tool description, Space excludes or restores a branch and **a** opens exclusion actions. Default is read-only. |
 | Instructions | Toggle bundled rules, select rule files and choose how to handle the global AGENTS.md. Default shows the original global file and shared folder settings. |
 | Extensions | Enter expands tool definitions. Space toggles user extensions for a preset, or asks to change Pi settings on Default. |
 | Capture | Enter toggles recording, cycles the format, edits the output directory or editor command, or opens the directory. |
@@ -79,6 +79,16 @@ On a named preset, press **a** for the following actions:
 **Analyse disabled lines** flags exclusions that no longer match the projected startup and prints loaded file paths and matching line numbers, symlink targets, changed-file warnings, tool provenance, and generated-file source headers where available. Built-in, CLI, and extension-generated text may have no exposed file origin; the report says so rather than guessing. It is a display-only session entry.
 
 **Ask model to edit source files** sends disabled text back as quoted evidence in a confirmed user request. Confirming closes the menu and discards unsaved changes. It asks the model to verify sources, edit authoritative files rather than generated outputs, regenerate and validate, and ask about ambiguous origins. The extension itself does not edit instruction files. Reload or a new session may be necessary after those edits.
+
+### Tool description overrides
+
+In a named preset’s **Startup** tab, expand a tool group, select an included tool and press **e**. Edit the description the model sees without changing the tool’s parameters, grammar or execution. **Tab** switches between editing and scrolling the original (one pane at a time below 80 columns). The estimates update as you type.
+
+- **Enter** inserts a line. **F3** clears the editor. **F4** restores the registered description, removing the override when saved.
+- **Ctrl+Enter** or **F2** applies the edit to the draft. **Ctrl+S** saves the entire preset. **Esc** cancels the current edit.
+- **Override** marks edited tools. **p** previews the replacement on wide terminals; **v** still reads the original declaration. Restoring an excluded tool retains its override.
+
+Overrides are stored in `context-settings.json` by tool name and registered source path. They apply after exact exclusions on normal requests, including tool follow-ups. Pi’s appended Codemode return hints and older inline nested tool catalog are preserved. Other dynamically rewritten descriptions, tool listings in the prompt and tool discovery results are not replaced. Projected counts use the registered declarations, not provider-specific metadata. Review overrides after tool updates: the same name and path keep the replacement even when the registered documentation changes.
 
 ### Instructions
 
