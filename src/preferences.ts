@@ -43,6 +43,8 @@ function validPresets(value: unknown): value is Preset[] {
 
 export interface Preferences {
   presets?: Preset[];
+  /** Opaque on purpose: unrelated writes must preserve malformed preset data. */
+  invalidPresets?: unknown;
   version: 1;
   disabled: Exclusion[];
   /** Shell command that opens the capture directory; absent means the default. */
@@ -90,10 +92,9 @@ export async function loadPreferences(path: string): Promise<Preferences> {
     throw new Error(`Invalid preferences at ${path}`);
   }
   const presets = "presets" in value ? value.presets : undefined;
-  if (presets !== undefined && !validPresets(presets)) throw new Error(`Invalid presets at ${path}`);
   // An unusable editor falls back to the default rather than invalidating the exclusions.
   return { version: 1, disabled: value.disabled,
-    ...(presets ? { presets } : {}),
+    ...(presets === undefined ? {} : validPresets(presets) ? { presets } : { invalidPresets: presets }),
     ...("editor" in value && isEditor(value.editor) ? { editor: value.editor } : {}) };
 }
 
@@ -120,7 +121,9 @@ export async function savePreferences(path: string, disabled: Exclusion[], edito
   });
   let temporaryPath: string | undefined;
   try {
-    const latest = await loadPreferences(path);
+    const { invalidPresets, ...latest } = await loadPreferences(path);
+    if (change && invalidPresets !== undefined) throw new Error(`Repair invalid presets in ${path} before saving presets.`);
+    const presets = invalidPresets !== undefined ? invalidPresets : change?.next ?? latest.presets;
     if (change && !isDeepStrictEqual(latest.presets ?? [], change.previous)) {
       throw new Error("Presets changed in another session. Reopen /pi-context and retry.");
     }
@@ -137,7 +140,7 @@ export async function savePreferences(path: string, disabled: Exclusion[], edito
     const temporary = await open(candidate, "wx", 0o600);
     temporaryPath = candidate;
     try {
-      await temporary.writeFile(`${JSON.stringify({ ...latest, disabled: merged, editor: editor ?? latest.editor, presets: change?.next ?? latest.presets }, null, 2)}\n`, "utf8");
+      await temporary.writeFile(`${JSON.stringify({ ...latest, disabled: merged, editor: editor ?? latest.editor, presets }, null, 2)}\n`, "utf8");
       await temporary.sync();
     } finally {
       await temporary.close();

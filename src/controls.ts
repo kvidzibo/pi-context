@@ -29,6 +29,12 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   const persist = () => pi.appendEntry(STATE, { disabled: structuredClone(sessionDisabled), expanded: [...expanded] });
   const warn = (ctx: ExtensionContext, error: unknown) => ctx.ui.notify(terminalSafe(String(error)), "error");
 
+  async function readSettings(ctx: ExtensionContext) {
+    const config = await loadPreferences(settingsPath);
+    presets = config.presets ?? [];
+    if (config.invalidPresets !== undefined) warn(ctx, "Invalid presets in " + settingsPath + ". Using Default until repaired.");
+    return config;
+  }
   async function restore(ctx: ExtensionContext) {
     sessionDisabled = [];
     presets = [];
@@ -36,11 +42,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     expanded = new Set();
     snapshot = undefined;
     forcedOriginal = undefined;
-    try {
-      const config = await loadPreferences(settingsPath);
-      sessionDisabled = config.disabled;
-      presets = config.presets ?? [];
-    }
+    try { sessionDisabled = (await readSettings(ctx)).disabled; }
     catch (error) { warn(ctx, error); }
     let restored = false;
     for (const entry of ctx.sessionManager.getBranch()) {
@@ -60,7 +62,8 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   }
   function pending() {
     const next = active?.disabledExtensions ?? [];
-    return next.length !== loadout.disabled.length || next.some(p => !loadout.disabled.includes(p));
+    return loadout.disabled.some(path => !next.includes(path)) ||
+      next.some(path => !loadout.disabled.includes(path) && !loadout.unavailable.includes(path));
   }
   async function select(ctx: ExtensionContext) {
     active = presets.find(p => p.models.includes(modelKey(ctx.model)));
@@ -76,7 +79,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     // pre-hook copy for comparisons but refresh Pi's model identity.
     const section = base && ctx.getSystemPrompt().match(modelSection)?.[0];
     if (base && section) base = base.replace(modelSection, () => section);
-    try { presets = (await loadPreferences(settingsPath)).presets ?? []; }
+    try { await readSettings(ctx); }
     catch (error) { warn(ctx, error); }
     await select(ctx);
   });
@@ -228,7 +231,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     get presets() { return presets; },
     get sessionDisabled() { return sessionDisabled; },
     async refresh(ctx: ExtensionContext) {
-      presets = (await loadPreferences(settingsPath)).presets ?? [];
+      await readSettings(ctx);
       await select(ctx);
     },
     async commit(ctx: ExtensionContext, next: Preset[]) {

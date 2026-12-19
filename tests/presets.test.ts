@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DefaultResourceLoader, SettingsManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { loadPreferences, savePreferences, type Preset } from "../src/preferences.ts";
+import { extensionsPanel } from "../src/extensions.ts";
 import { currentLoadout, reloadExtensions } from "../src/reload.ts";
 import { currentProfile, modelPanel, modelRules, provisionalPrompt } from "../src/models.ts";
 
@@ -28,6 +29,14 @@ test("preset writes retain global preferences and reject conflicting edits or un
     await assert.rejects(savePreferences(path, [], undefined, { previous: [preset()], next }), /Invalid preset/);
   }
   assert.equal(await readFile(path, "utf8"), contents);
+  const broken = [{ ...preset(), disabledExtensions: ["relative"] }];
+  await writeFile(path, JSON.stringify({ version: 1, presets: broken, disabled: [ignored], editor: "vim" }));
+  assert.deepEqual((await loadPreferences(path)).disabled, [ignored]);
+  await savePreferences(path, [{ ...ignored, text: "second" }], "code");
+  assert.deepEqual(JSON.parse(await readFile(path, "utf8")).presets, broken);
+  assert.equal((await loadPreferences(path)).editor, "code");
+  assert.equal((await loadPreferences(path)).disabled.length, 2);
+  await assert.rejects(savePreferences(path, [], undefined, { previous: [], next: [] }), /Repair invalid presets/);
 });
 
 test("preset instruction choices control projection and injection without replacing project files", async t => {
@@ -92,13 +101,19 @@ test("preset reload excludes whole factories, keeps other loaders unchanged, and
   await loader.reload();
   assert.ok(hasProbe(loader));
   const original = DefaultResourceLoader.prototype.reload;
-  const ctx = { reload: async () => {
+  const missing = join(extensions, "removed.ts");
+  const ctx = { cwd: dir, reload: async () => {
     await loader.reload();
     assert.deepEqual(currentLoadout().disabled, [probe]);
+    assert.deepEqual(currentLoadout().unavailable, [missing]);
     assert.ok(!hasProbe(loader));
     assert.ok(loader.getExtensions().extensions.some(e => e.commands.has("pi-context")));
   } } as ExtensionCommandContext;
-  const reload = reloadExtensions(ctx, pi, [self, probe], currentLoadout());
+  const draft = { ...preset(), disabledExtensions: [probe, missing] };
+  const panel = await extensionsPanel(pi, ctx, agentDir, new Set(), draft);
+  await panel.items.find(row => row.source === missing)!.space!();
+  assert.deepEqual(draft.disabledExtensions, [probe]);
+  const reload = reloadExtensions(ctx, pi, [self, probe, missing], currentLoadout());
   await Promise.all([reload, other.reload()]);
   assert.ok(hasProbe(other));
   assert.equal(DefaultResourceLoader.prototype.reload, original);

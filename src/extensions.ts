@@ -31,7 +31,7 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
     if (row) row.resource = resource;
   }
 
-  const items = [...entries.values()].map(({ path, tools, resource }) => {
+  const items: Panel["items"] = [...entries.values()].map(({ path, tools, resource }) => {
     const children = tools.map(tool => {
       const raw = JSON.stringify({ name: tool.name, description: tool.description, parameters: tool.parameters });
       const chars = active.has(tool.name) && tool.exposure !== "hidden" ? raw.length : undefined;
@@ -55,6 +55,15 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
       raw: children.map(child => child.label + "   " + (child.chars ? "≈ " + tokens(child.chars) : child.value)).join("\n") || "No registered tools.",
       space: toggle, spaceLabel: state === "on" ? "disable" : "enable" };
   });
+  // A removed package or changed symlink is no longer a toggle, but its
+  // saved exclusion must remain removable without editing JSON.
+  for (const path of preset?.disabledExtensions ?? []) {
+    if (entries.get(path)?.resource?.enabled) continue;
+    items.push({ id: "stale:" + path, label: extensionName(path) + " · saved exclusion", value: "unavailable",
+      source: path, raw: path, spaceLabel: "forget", space: () => {
+        if (preset) preset.disabledExtensions = preset.disabledExtensions.filter(p => p !== path);
+      } });
+  }
   return { title: "Extensions", summary: items.length + " sources", expanded, items,
     note: preset ? "Preset only · Reload from Presets to unload disabled extensions, including hooks and commands."
       : "Global Pi settings · Create a preset for isolated extension changes. Global changes need /reload." };

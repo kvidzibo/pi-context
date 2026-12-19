@@ -15,6 +15,7 @@ export function selfPaths(pi: ExtensionAPI) {
 
 export interface Loadout {
   disabled: string[];
+  unavailable: string[];
   // Keep only declaration metadata for comparisons, never extension callbacks.
   omitted: ToolInfo[];
 }
@@ -25,7 +26,7 @@ export interface Loadout {
 const handoff = Symbol.for("pi-context:reload");
 type ScopedReload = DefaultResourceLoader["reload"] & { [handoff]?: AsyncLocalStorage<Loadout> };
 export function currentLoadout(): Loadout {
-  return (DefaultResourceLoader.prototype.reload as ScopedReload)[handoff]?.getStore() ?? { disabled: [], omitted: [] };
+  return (DefaultResourceLoader.prototype.reload as ScopedReload)[handoff]?.getStore() ?? { disabled: [], unavailable: [], omitted: [] };
 }
 
 export async function reloadExtensions(ctx: ExtensionCommandContext, pi: ExtensionAPI, paths: string[], previous: Loadout) {
@@ -37,7 +38,7 @@ export async function reloadExtensions(ctx: ExtensionCommandContext, pi: Extensi
   const disabled = paths.filter(path => !self.has(real(path)));
   const active = new Set(pi.getActiveTools());
   const tools = [...previous.omitted, ...pi.getAllTools().filter(t => active.has(t.name))];
-  const loadout: Loadout = { disabled: [], omitted: [] };
+  const loadout: Loadout = { disabled: [], unavailable: [], omitted: [] };
   // Target only the resource loader reloading this command. A separate SDK
   // session or a resolver used by a shutdown hook must see normal discovery.
   const scoped: ScopedReload = async function(this: DefaultResourceLoader, ...args) {
@@ -62,7 +63,9 @@ export async function reloadExtensions(ctx: ExtensionCommandContext, pi: Extensi
     try {
       await original.apply(this, args);
       // Explicit -e paths can still win. Check the actual loaded set.
-      for (const e of this.getExtensions().extensions) suppressed.delete(real(e.resolvedPath));
+      const loaded = new Set(this.getExtensions().extensions.map(e => real(e.resolvedPath)));
+      for (const path of loaded) suppressed.delete(path);
+      loadout.unavailable = disabled.filter(path => !loaded.has(path) && !suppressed.has(path));
       loadout.disabled = [...suppressed];
       loadout.omitted = tools.filter(t => suppressed.has(real(t.sourceInfo.path)));
     } finally {
