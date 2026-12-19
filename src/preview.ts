@@ -1,5 +1,6 @@
 import { DynamicBorder, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { ScrollView, Text, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { ScrollView, Text, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
+import { renderList } from "./layout.ts";
 import { normalizedText } from "./startup.ts";
 import { terminalSafe } from "./capture.ts";
 
@@ -15,6 +16,11 @@ export interface Item {
   id: string;
   label: string;
   value?: string;
+  section?: [title: string, columns?: string];
+  badge?: "active" | "current" | "action" | "warning";
+  enterLabel?: string;
+  hint?: string;
+  preview?: string;
   source: string;
   raw: string;
   chars?: number;
@@ -30,21 +36,28 @@ export interface Panel {
   summary: string;
   items: Item[];
   note?: string;
+  banner?: string;
+  savings?: string;
+  unsaved?: boolean;
+  actionsLabel?: string;
+  saveLabel?: string;
+  backLabel?: string;
   expanded?: Set<string>;
   onExpand?: () => void;
   actions?: (id?: string) => void | Promise<void>;
   save?: Action;
   back?: Action;
 }
-export const tokens = (chars: number) => Math.ceil(chars / 4).toLocaleString("en-US");
+export { tokens } from "./layout.ts";
+
+// Native Yes/No dialogs initially highlight Yes. Put the safe action first for destructive operations.
+export async function confirmAction(ctx: ExtensionCommandContext, prompt: string, action: string, cancel = "Cancel") {
+  return await ctx.ui.select(prompt, [cancel, action]) === action;
+}
+
 const safeLines = (s: string) => s.split("\n").map(terminalSafe).join("\n");
 const fit = (s: string, n: number) => truncateToWidth(s, Math.max(1, n));
-const pair = (left: string, right: string, width: number) => {
-  const end = fit(right, Math.floor(width / 2));
-  const start = fit(left, width - visibleWidth(end) - 1);
-  return start + " ".repeat(Math.max(1, width - visibleWidth(start) - visibleWidth(end))) + end;
-};
-type Row = { item: Item; depth: number; parent?: Row };
+export type Row = { item: Item; depth: number; parent?: Row };
 
 // Actions that open dialogs or touch disk run only after the custom screen closes.
 export async function preview(ctx: ExtensionCommandContext, nav: Navigation, panel: Panel): Promise<Action | undefined> {
@@ -56,11 +69,10 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
     const accent = (s: string) => theme.fg("accent", s);
     const muted = (s: string) => theme.fg("muted", s);
     const startup = nav.tab === "Startup";
-    // Extensions have a textual on/off summary; only their tool children
-    // carry numeric costs. Include collapsed rows so expanding keeps the scale.
+    // Include collapsed rows so expanding keeps the scale.
     const scale = (items: Item[]): number => items.reduce((max, item) =>
       Math.max(max, item.chars ?? 0, item.children ? scale(item.children) : 0), 1);
-    const max = scale(panel.items);
+    const max = startup || nav.tab === "Presets" ? scale(panel.items) : 1;
     let rows: Row[] = [];
     let index = 0;
     let detail = false;
@@ -100,8 +112,9 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
       const header = [
         ...border.render(width),
         accent(" " + terminalSafe(path.join(" › "))),
-        muted(" Source: " + terminalSafe(row.item.source)),
-        ...(startup ? [accent(normalized ? " Original text  ·  [Normalized YAML]" : " [Original text]  ·  Normalized YAML")] : []),
+        muted(" Source: " + terminalSafe(row.item.source)) + (row.item.state === "off" ? theme.fg("warning", "   ·   Excluded from startup") : ""),
+        ...(startup ? [(normalized ? muted("  Original text   ") + accent(theme.bold("[Normalized YAML]"))
+          : accent(theme.bold(" [Original text]")) + muted("   Normalized YAML")) + muted("   ·   Tab to switch"), ""] : []),
       ];
       const lines = scroll.render(width);
       const viewport = Math.max(1, tui.terminal.rows - header.length - 8);
@@ -109,20 +122,7 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
       const start = scroll.scrollTop;
       return [...header, ...lines.slice(start, start + viewport),
         muted(` ${start + 1}–${Math.min(start + viewport, lines.length)}/${lines.length} · Read-only${startup ? "; exclusions not applied" : ""}`),
-        muted(" ↑↓ scroll · PgUp/PgDn page · " + (startup ? "Tab view · " : "") + "Esc back"), ...border.render(width)];
-    }
-    function renderRow({ item, depth }: Row, active: boolean, width: number, bars: boolean) {
-      const arrow = item.children?.length ? expanded.has(item.id) ? "▾ " : "▸ " : "  ";
-      const state = item.state && item.state !== "on" ? theme.fg("warning", `[${item.state}] `) : "";
-      const label = "  ".repeat(Math.min(depth, 6)) + arrow + state + terminalSafe(item.label);
-      let value = terminalSafe(item.value ?? "");
-      if (item.chars !== undefined) {
-        const n = item.chars ? Math.max(1, Math.round(16 * item.chars / max)) : 0;
-        const bar = bars ? theme.fg(depth ? "muted" : "accent", "━".repeat(n)) + theme.fg("dim", "·".repeat(16 - n)) : "";
-        value = bar + tokens(item.chars).padStart(bars ? 9 : 1) + (value ? "  " + value : "");
-      }
-      const line = pair(label, value, width - 4);
-      return active ? theme.bg("selectedBg", accent(" › " + line + " ")) : "   " + line;
+        muted(" ↑↓ scroll · PgUp/PgDn page · Esc back"), ...border.render(width)];
     }
     const activate = (action: Action) => {
       if ((startup || panel.save || nav.tab === "Presets") && !ctx.isIdle()) {
@@ -140,44 +140,11 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
       render(width: number) {
         const row = rows[index];
         if (detail && row) return reader(width, row).map(line => fit(line, width));
-        const current = row?.item;
-        const split = nav.split && width >= 80;
-        const inner = Math.max(1, width - 4);
-        const left = split ? Math.floor(inner * 0.46) : inner;
-        const right = inner - left - 5;
-        const lines: string[] = [...border.render(width)];
-        const add = (s: string) => lines.push("  " + s);
-        add(pair(accent(theme.bold("pi-context")) + muted("  /  ") + terminalSafe(panel.title), terminalSafe(panel.summary), inner));
-        add("");
-        add(tabs.map(tab => {
-          const name = width < 55 ? tab.split(" ")[0].slice(0, 4) : tab;
-          return tab === nav.tab ? accent(theme.bold("[" + name + "]")) : muted(name);
-        }).join(width < 55 ? " " : "   "));
-        add("");
-        const help = ["↑↓ move", "Tab section", split ? "p hide" : "p preview",
-          current?.children?.length ? "Enter fold/open" : current?.enter ? "Enter change" : "Enter read",
-          current?.space ? "Space " + current.spaceLabel : "", panel.actions ? "a actions" : "", panel.save ? "Ctrl+S save" : "", panel.back ? "Esc back" : "Esc close"];
-        const hints = wrapTextWithAnsi(muted(help.filter(Boolean).join(" · ")), inner);
-        const note = current?.inherited ? "Off — disabled by parent; enable the parent first."
-          : current?.state === "mixed" ? "Mixed — some descendants are disabled."
-          : panel.note ?? current?.source ?? "No entries.";
-        const footer = [...wrapTextWithAnsi(muted(terminalSafe(note)), inner).slice(0, 2), ...hints];
-        height = Math.max(1, Math.min(16, tui.terminal.rows - lines.length - footer.length - 6));
-        const start = Math.max(0, Math.min(index - Math.floor(height / 2), rows.length - height));
-        const info = split && current ? [
-          accent(theme.bold(terminalSafe(current.label))), muted(terminalSafe(current.source)), "",
-          ...wrapTextWithAnsi(safeLines(current.raw.slice(0, 4096)), right),
-        ] : [];
-        const count = Math.min(height, Math.max(1, rows.length, Math.min(info.length, 12)));
-        for (let i = 0; i < count; i++) {
-          const at = start + i;
-          const s = rows[at] ? renderRow(rows[at], at === index, left, !split && width >= 68) : "";
-          add(!split ? s : s + " ".repeat(Math.max(0, left - visibleWidth(s))) + muted("  │  ") + (info[i] ?? ""));
-        }
-        add("");
-        footer.forEach(add);
-        lines.push(...border.render(width));
-        return lines.map(line => fit(line, width));
+        const edges = border.render(width);
+        const list = renderList({ theme, nav, tabs, panel, rows, index, expanded, max, width,
+          available: tui.terminal.rows - 4 - 2 * edges.length });
+        height = list.height;
+        return [...edges, ...list.lines, ...edges].map(line => fit(line, width));
       },
       invalidate() { border.invalidate(); text.invalidate(); },
       handleMouse(event) {

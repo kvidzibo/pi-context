@@ -117,10 +117,12 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
   const global = ctx.getSystemPromptOptions().contextFiles?.find(file => file.path === globalPath(agentDir));
   if (preset) {
     const selected = preset.rules;
-    items.push({ id: "mode", label: "Additional rules", value: selected === "auto" ? "Match model" : selected.length ? "Selected files" : "None",
+    const mode = selected === "auto" ? "Match model" : selected.length ? "Selected files" : "None";
+    items.push({ id: "mode", label: "Additional rules", value: mode, enterLabel: "choose mode",
       source: "Choose a mode or toggle individual files below", raw: p.bullets.join("\n"),
       enter: async () => {
-        const answer = await ctx.ui.select("Additional rules", ["Match model", "Select files", "None"]);
+        const prompt = `Additional rules  /  ${preset.name}\nCurrent: ${mode}   ·   Use Space on files to customize.`;
+        const answer = await ctx.ui.select(prompt, ["Match model", "Select files", "None"]);
         if (answer === "Match model") preset.rules = "auto";
         if (answer === "Select files") preset.rules = p.active.map(entry => entry.file);
         if (answer === "None") preset.rules = [];
@@ -137,6 +139,7 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
   } else {
     items.push({ id: "mode", label: "Additional rules", value: "None", source: "Default", raw: "No additional rules." });
   }
+  items[0].section = ["Rule files", preset ? "" : "Read-only"];
   const choices = [
     { id: "auto", label: "Match model" }, { id: "original", label: "Original" }, { id: "off", label: "Off" },
     ...agentExamples, ...p.agents.map(a => ({ id: a.file, label: a.file })),
@@ -144,12 +147,14 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
   const selected = choices.find(c => c.id === preset?.agents);
   const previewOnly = !global && selected && "path" in selected ? selected : undefined;
   const value = preset?.agents === "auto" && p.replacement ? "Auto · " + p.replacement.file : selected?.label ?? preset?.agents;
-  items.push({ id: "global", label: "Global AGENTS.md", value: value ?? p.replacement?.file ?? (global ? "original" : "not loaded"),
+  items.push({ section: ["Global instructions", "Project files unchanged"], enterLabel: "choose file",
+    id: "global", label: "Global AGENTS.md", value: value ?? p.replacement?.file ?? (global ? "original" : "not loaded"),
     enter: preset ? async () => {
-      const answer = await ctx.ui.select("Global AGENTS.md · project files stay intact", choices.map(c => c.label));
-      const choice = choices.find(c => c.label === answer);
+      const answer = await ctx.ui.select(`Global AGENTS.md  /  ${preset.name}\nCurrent: ${terminalSafe(value ?? "Original")}   ·   Project instructions stay in place.`,
+        choices.map(c => terminalSafe(c.label)));
+      const choice = choices.find(c => terminalSafe(c.label) === answer);
       if (!choice) return;
-      if ("note" in choice && !await ctx.ui.confirm("Replace all global instructions?",
+      if ("note" in choice && !await ctx.ui.confirm(`Use ${choice.label} instead of global AGENTS.md?`,
         choice.note + " After choosing, press v to review before saving. Your files stay unchanged.")) return;
       preset.agents = choice.id;
     } : undefined,
@@ -157,20 +162,22 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
     raw: previewOnly ? await readFile(previewOnly.path, "utf8").catch(error => String(error))
       : p.omitGlobal ? "Global file excluded." : p.replacement?.content ?? global?.content ?? "Pi did not load a global AGENTS.md." });
   for (const key of ["rulesDir", "agentsDir"] as const) {
-    const label = key === "rulesDir" ? "Rule files · shared folder" : "AGENTS.md replacements · shared folder";
+    const label = key === "rulesDir" ? "Rule files" : "AGENTS.md replacements";
     const change = async (key: Folder) => {
-      const input = await ctx.ui.input(label + " — trusted absolute path; blank resets to default", terminalSafe(p[key]));
+      const input = await ctx.ui.input(`${label}  ·  Shared folder for all presets\nCurrent: ${terminalSafe(p[key])}\n` +
+        "Enter a trusted absolute path or ~/ path. Leave blank to reset.");
       if (input === undefined) return;
       const next = resolveRulesDir(input);
       if (input.trim() && !next) throw new Error("Use an absolute path or ~/ path.");
       await saveFolders(agentDir, { ...p.folders, [key]: next === defaultFolder(agentDir, key) ? undefined : next });
     };
-    items.push({ id: key, label, value: p[key], source: p[key], enter: preset ? undefined : () => change(key),
+    items.push({ section: key === "rulesDir" ? ["Shared folders", preset ? "Read-only in presets" : "All presets"] : undefined,
+      id: key, label, enterLabel: "edit path", value: p[key], source: p[key], enter: preset ? undefined : () => change(key),
       raw: (key === "rulesDir" ? p.rules : p.agents).map(rule => rule.file + "  ·  " + rule.pattern).join("\n") || "No instruction files." });
   }
-  return { title: "Instructions", summary: ctx.model ? ctx.model.provider + "/" + ctx.model.id : "No model", items,
+  return { title: "Default  ·  Original instructions", summary: ctx.model ? ctx.model.provider + "/" + ctx.model.id : "No model", items,
     note: errors(p) || (ctx.getSystemPromptOptions().forceSystemPrompt !== undefined ? "Forced prompt overrides these rules."
       : previewOnly ? "Preview only · Pi did not load a global AGENTS.md to replace."
-      : preset ? "Space selects rule files · Only the global AGENTS.md can be replaced."
-      : "Create a preset to match a model or choose files. Folders are shared.") };
+      : preset ? "Select individual files with Space, or choose automatic model matching."
+      : "To choose rule files or replace global instructions, edit a preset.") };
 }

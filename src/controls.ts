@@ -10,7 +10,7 @@ import { modelRules, currentProfile, provisionalPrompt, replacementSource } from
 import type { Profile } from "./profile.ts";
 import { renderBreakdown, startupCosts, type Breakdown } from "./breakdown.ts";
 import { startupPanel } from "./tree.ts";
-import type { Panel } from "./preview.ts";
+import { confirmAction, type Panel } from "./preview.ts";
 import { analyse, removalRequest } from "./provenance.ts";
 
 export const modelKey = (model: ExtensionContext["model"]) => model ? model.provider + "/" + model.id : "";
@@ -218,15 +218,17 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       if (!preset) persist();
     }, !!captured, replacement);
     if (!preset) {
-      result.note = captured ? "Session snapshot, not the Default baseline. Press a to return to Default."
-        : "Read-only baseline. Ctrl+S saves a named copy." + (snapshot ? " Press a to inspect the session snapshot." : "");
+      result.note = captured ? "Session snapshot, not the Default baseline."
+        : "Read-only baseline. Save a named copy to customize it.";
+      result.actionsLabel = captured ? "Default" : "snapshot";
       if (snapshot) result.actions = () => { showSnapshot = !showSnapshot; };
       return result;
     }
+    result.actionsLabel = "exclusions";
     const disabled = preset.disabled;
     result.actions = async () => {
-      const actions = ["Analyse disabled lines", "Ask model to remove"];
-      const action = await ctx.ui.select(`Exclusions · ${disabled.length} disabled`, actions);
+      const actions = ["Analyse disabled lines  ·  add a local report to this session", "Ask model to edit source files…"];
+      const action = await ctx.ui.select(`${preset.name}  /  Exclusions · ${disabled.length} disabled`, actions);
       if (!action) return;
       if (!disabled.length) { ctx.ui.notify("No disabled branches.", "info"); return; }
       const known = new Set(flatten(roots).map((node) => exclusionKey(node.exclusion)));
@@ -235,7 +237,8 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       }));
       if (action === actions[0]) {
         pi.appendEntry("context-analysis", { report: stringify(report, { lineWidth: 0 }) });
-      } else if (await ctx.ui.confirm("Ask model to remove?", "This closes the menu, discards unsaved changes and asks the model to edit authoritative source files using the disabled text as evidence. Continue?")) {
+      } else if (await confirmAction(ctx, "Send excluded text to the model?\n" +
+        "This closes the menu, discards unsaved changes and asks the model to edit the original files.", "Send and request edits")) {
         pi.sendUserMessage(removalRequest(report));
         finish();
       }

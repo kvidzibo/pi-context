@@ -3,8 +3,9 @@ import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-c
 import { agentExample } from "./examples.ts";
 import { modelKey, startupDelta, type startupControls } from "./controls.ts";
 import { defaultPreset, validName, type Preset } from "./preferences.ts";
-import { tokens, type Item, type Navigation, type Panel } from "./preview.ts";
+import { confirmAction, tokens, type Item, type Navigation, type Panel } from "./preview.ts";
 import { reloadExtensions } from "./reload.ts";
+import { extensionName } from "./tree.ts";
 import { terminalSafe } from "./capture.ts";
 
 type Controls = ReturnType<typeof startupControls>;
@@ -16,9 +17,10 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
   const folds = new Set<string>();
   const saved = () => controls.presets.find(p => p.name === draft?.name);
   const dirty = () => !!draft && !isDeepStrictEqual(draft, saved());
-  const discard = async () => !dirty() || await ctx.ui.confirm("Discard unsaved changes?", draft!.name);
-  async function askName() {
-    const name = (await ctx.ui.input("Preset name"))?.trim();
+  const discard = async () => !dirty() || await confirmAction(ctx,
+    `Discard changes to ${draft!.name}?\nThe saved settings will not change.`, "Discard changes", "Keep editing");
+  async function askName(title: string) {
+    const name = (await ctx.ui.input(title + "\nChoose a unique name other than Default."))?.trim();
     if (name === undefined) return;
     if (!validName(name) || controls.presets.some(p => p.name.toLowerCase() === name.toLowerCase())) {
       throw new Error("Enter a unique name other than Default.");
@@ -27,7 +29,8 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
   }
   async function edit(preset?: Preset, copy = false) {
     if (!copy && preset?.name === draft?.name) { nav.tab = "Startup"; return; }
-    const name = copy ? await askName() : undefined;
+    const name = copy ? await askName(preset ? `Duplicate ${preset.name} · model assignments stay with the original`
+      : "New preset · start from Default") : undefined;
     if ((copy && !name) || !await discard()) return;
     draft = name ? { ...structuredClone(preset ?? defaultPreset()), name, models: [] } : structuredClone(preset);
     folds.clear();
@@ -37,9 +40,10 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
   async function save() {
     const previous = saved();
     const value = draft ?? defaultPreset();
-    const name = draft?.name ?? await askName();
+    const name = draft?.name ?? await askName("Save a named copy · Default stays unchanged");
     if (!name) return;
-    if (previous?.models.length && !await ctx.ui.confirm("Update shared preset?", previous.models.join(", "))) return;
+    if (previous?.models.length && !await ctx.ui.confirm(`Save changes to ${previous.name}?`,
+      "Affects assigned models: " + previous.models.join(", "))) return;
     const next = structuredClone({ ...value, name });
     await controls.commit(ctx, previous ? controls.presets.map(p => p === previous ? next : p) : [...controls.presets, next]);
     draft = structuredClone(next);
@@ -49,7 +53,10 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
   }
   async function assign(key: string) {
     if (dirty()) throw new Error("Save or discard the draft before assigning a preset.");
-    const name = await ctx.ui.select("Assign preset · " + terminalSafe(key), ["Default", ...controls.presets.map(p => p.name)]);
+    const assigned = controls.presets.find(p => p.models.includes(key))?.name ?? "Default";
+    const choices = ["Default", ...controls.presets.map(p => p.name)];
+    const name = await ctx.ui.select(`Assign preset to ${terminalSafe(key)}\nCurrent: ${assigned}   ·   Enter saves immediately`,
+      [assigned, ...choices.filter(option => option !== assigned)]);
     if (!name) return;
     const next = controls.presets.map(p => ({ ...p, models: p.name === name ?
       [...new Set([...p.models, key])] : p.models.filter(m => m !== key) }));
@@ -62,7 +69,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     const p = controls.presets.find(item => "preset:" + item.name === id);
     const options = p ? ["Edit", "Duplicate", "Rename", "Delete"] : ["New from Default"];
     if (dirty()) options.push("Save draft", "Discard draft");
-    const choice = await ctx.ui.select(p?.name ?? "Presets", options);
+    const choice = await ctx.ui.select(p ? "Manage preset  /  " + p.name : "Presets", options);
     if (!choice) return;
     if (choice === "Save draft") return save();
     if (choice === "Discard draft") {
@@ -73,10 +80,11 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     if (!p || choice === "Duplicate") return edit(p, true);
     if (!await discard()) return;
     if (choice === "Delete") {
-      if (!await ctx.ui.confirm("Delete " + p.name + "?", "Assigned models return to Default.")) return;
+      const impact = p.models.length ? p.models.join(", ") + " will use Default." : "No assigned models.";
+      if (!await confirmAction(ctx, `Delete ${p.name}?\n${impact}`, "Delete preset")) return;
       await controls.commit(ctx, controls.presets.filter(item => item !== p));
     } else {
-      const name = await askName();
+      const name = await askName(`Rename ${p.name} · existing model assignments are kept`);
       if (!name) return;
       await controls.commit(ctx, controls.presets.map(item => item === p ? { ...item, name } : item));
       nav.selected.Presets = "preset:" + name;
@@ -88,18 +96,21 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     const active = controls.active?.name ?? "Default";
     const items: Item[] = [];
     if (controls.pending()) {
-      items.push({ id: "reload", label: "Apply extension changes", value: "Reload required", source: "Active preset · " + active,
+      items.push({ section: ["This session"], enterLabel: "reload", badge: "warning",
+        hint: "Reloading resets capture in this session. Other sessions stay unchanged.",
+        id: "reload", label: "Apply extension changes", value: "Reload required", source: "Active preset · " + active,
         raw: "Reload user extensions in this Pi session only. Capture resets. Global Pi settings stay unchanged.",
         enter: async () => {
-          if (!await discard() || !await ctx.ui.confirm("Reload extensions for " + active + "?",
-            "This reloads Pi resources and resets capture for this session. Other Pi sessions are unchanged.")) return;
+          const prompt = `Reload extensions for ${active}?\nCapture resets in this session. Other sessions stay unchanged.`;
+          if (!await discard() || !await confirmAction(ctx, prompt, "Reload this session")) return;
           finish();
           await reloadExtensions(ctx, pi, controls.active?.disabledExtensions ?? [], controls.loadout);
         } });
     }
+    const firstPreset = items.length;
     if (draft && dirty()) {
       const estimate = await controls.estimate(ctx, draft);
-      items.push({ id: "save", label: "Save draft · " + draft.name, chars: estimate.chars, value: "Ctrl+S",
+      items.push({ id: "save", enterLabel: "save", badge: "warning", label: "Save draft · " + draft.name, chars: estimate.chars, value: "Ctrl+S",
         source: "Unsaved changes", raw: "Save before assigning to a model.", enter: save });
     }
     const list = [defaultPreset(), ...controls.presets];
@@ -108,31 +119,40 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       const { chars, error, instructions, declarations, messages } = estimates[i];
       const { difference, percent } = startupDelta(chars, estimates[0].chars);
       const delta = percent ?? difference;
-      items.push({ id: "preset:" + p.name, label: p.name + (p.name === active ? "  ✓" : ""),
+      const details = [error, "Instructions: ≈ " + tokens(instructions), "Tools: ≈ " + tokens(declarations),
+        "Startup messages: ≈ " + tokens(messages), p.disabled.length + " exclusions",
+        "Rules: " + (p.rules === "auto" ? "match model" : p.rules.join(", ") || "none"),
+        "Global AGENTS.md: " + (agentExample(p.agents)?.label ?? p.agents), "Disabled extensions: "];
+      const describe = (extensions: string[]) => details.filter(Boolean).join("\n") + (extensions.join(", ") || "none");
+      items.push({ id: "preset:" + p.name, label: p.name, badge: p.name === active ? "active" : undefined,
+        enterLabel: i ? "edit preset" : "open startup",
+        hint: !i ? "Default applies to models without a preset assignment." : p.models.length ? "Assigned to: " + p.models.join(", ") : "Not assigned to any model.",
         chars, value: (i ? (delta > 0 ? "+" : "") + delta + (percent === undefined ? " tok" : "%") : "base") + (error ? " ⚠" : ""),
         source: "≈ " + tokens(chars) + " startup tokens · " + (p.models.length ? p.models.join(", ") : i ? "Unassigned" : "All other models"),
-        raw: [error, "Instructions: ≈ " + tokens(instructions), "Tools: ≈ " + tokens(declarations),
-          "Startup messages: ≈ " + tokens(messages), p.disabled.length + " exclusions", "Rules: " + (p.rules === "auto" ? "match model" : p.rules.join(", ") || "none"),
-          "Global AGENTS.md: " + (agentExample(p.agents)?.label ?? p.agents), "Disabled extensions: " + (p.disabledExtensions.join(", ") || "none")].filter(Boolean).join("\n"),
+        raw: describe(p.disabledExtensions), preview: describe(p.disabledExtensions.map(extensionName)),
         enter: () => edit(i ? p : undefined) });
     });
-    items.push({ id: "new", label: "+ New preset", source: "Start from Default", raw: "Edit Startup, Instructions and Extensions, then Ctrl+S to save.", enter: () => edit(undefined, true) });
+    items[firstPreset].section = ["Presets", "≈ Startup tokens  vs base"];
+    items.push({ id: "new", enterLabel: "create", badge: "action", label: "+ New preset", source: "Start from Default", raw: "Edit Startup, Instructions and Extensions, then Ctrl+S to save.", enter: () => edit(undefined, true) });
+    const firstModel = items.length;
     const assigned = controls.presets.flatMap(p => p.models);
     for (const key of new Set([current, ...assigned].filter(Boolean))) {
       const name = controls.presets.find(p => p.models.includes(key))?.name ?? "Default";
-      items.push({ id: "model:" + key, label: (key === current ? "Current model · " : "Model · ") + key, value: name,
+      items.push({ id: "model:" + key, label: key, value: name, badge: key === current ? "current" : undefined,
+        enterLabel: "assign", hint: "Choosing a preset saves the assignment immediately.",
         source: "Assign preset", raw: key + " → " + name, enter: () => assign(key) });
     }
-    items.push({ id: "assign", label: "+ Assign model", source: "All unassigned models use Default",
+    items.push({ id: "assign", enterLabel: "choose model", badge: "action", label: "+ Assign model", source: "All unassigned models use Default",
       raw: "Select an available provider/model, then choose its preset.", enter: async () => {
         const keys = [...new Set([current, ...ctx.modelRegistry.getAvailable().map(modelKey)].filter(Boolean))].sort();
         if (!keys.length) throw new Error("No available models.");
-        const key = await ctx.ui.select("Assign model", keys);
+        const key = await ctx.ui.select("Assign model  /  1 of 2   ·   Choose a model, then a preset",
+          current ? [current, ...keys.filter(k => k !== current)] : keys);
         if (key) await assign(key);
       } });
-    return { title: "Presets · " + active, summary: "≈ startup tokens", items, actions: manage,
-      save: dirty() ? save : undefined,
-      note: "✓ Active · Compare for " + (current || "this project") + " · Enter a preset to edit or a model to assign." };
+    items[firstModel].section = ["Model assignments", "Preset"];
+    return { title: "Active preset  " + active, summary: current || "This project", items, actions: manage,
+      save: dirty() ? save : undefined };
   }
   return {
     overview, discard, folds,
@@ -142,14 +162,19 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       if (nav.tab === "Presets" || nav.tab === "Capture") return;
       if (nav.tab === "Startup" && controls.showingSnapshot && !draft) {
         panel.back = controls.hideSnapshot;
+        panel.backLabel = "Default";
         return;
       }
-      panel.title = (draft?.name ?? "Default") + (dirty() ? " *" : "") + " / " + panel.title;
+      if (draft) {
+        panel.title = "Editing preset  " + draft.name;
+        panel.unsaved = dirty();
+      }
       if (nav.tab === "Instructions" && pi.getCommands().some(c => c.source === "extension" && c.name === "pi-model-rules")) {
         panel.note = "Standalone pi-model-rules controls injection. Disable it and reload to use pi-context settings.";
       }
-      if (draft && nav.tab !== "Startup") panel.summary = "≈ " + tokens((await controls.estimate(ctx, draft)).chars) + " tokens";
+      if (draft && nav.tab !== "Startup") panel.summary = "≈ " + tokens((await controls.estimate(ctx, draft)).chars) + " startup tokens";
       if (draft || nav.tab === "Startup") panel.save = save;
+      if (!draft && nav.tab === "Startup") panel.saveLabel = "save as preset";
       panel.back = () => { nav.tab = "Presets"; };
     },
   };
