@@ -19,7 +19,9 @@ function preset(): Preset {
 test("portable presets retain exact extension and Pi identities without local assignments or personal files", () => {
   const [{ preset: minimal }] = loadBundles("/agent", [{ ...preset(), name: "Bundled · Minimal" }]);
   assert.equal(minimal.name, "Bundled · Minimal (2)");
-  assert.equal(minimal.disabled.length, 8);
+  assert.equal(minimal.disabled.length, 7);
+  assert.ok(!minimal.disabled.some(d => d.source === "section:rules" && d.text.includes("Use codemode")));
+  assert.ok(minimal.descriptions?.some(d => d.name === "codemode" && d.source === "builtin:codemode"));
   assert.ok(minimal.disabled.some(d => d.text === `- Additional docs: ${getDocsPath()}\n`));
   const { preset: data, omitted } = portablePreset({ ...preset(), agents: "private.md", rules: ["private.md"],
     knownBundledRules: ["private"], disabledExtensions: ["/agent/extensions/foo.ts", "/private/foo.ts"],
