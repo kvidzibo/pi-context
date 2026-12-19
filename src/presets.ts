@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { agentExample } from "./examples.ts";
-import { modelKey, type startupControls } from "./controls.ts";
+import { modelKey, startupDelta, type startupControls } from "./controls.ts";
 import { validName, type Preset } from "./preferences.ts";
 import { tokens, type Item, type Navigation, type Panel } from "./preview.ts";
 import { reloadExtensions } from "./reload.ts";
@@ -108,13 +108,12 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     }
     const list = [defaults(), ...controls.presets];
     const estimates = await Promise.all(list.map(p => controls.estimate(ctx, p)));
-    const baseline = Math.ceil(estimates[0].chars / 4);
     list.forEach((p, i) => {
       const { chars, error, instructions, declarations, messages } = estimates[i];
-      const difference = Math.ceil(chars / 4) - baseline;
-      const delta = baseline ? Math.round(100 * difference / baseline) : difference;
+      const { difference, percent } = startupDelta(chars, estimates[0].chars);
+      const delta = percent ?? difference;
       items.push({ id: "preset:" + p.name, label: p.name + (p.name === active ? "  ✓" : ""),
-        chars, value: (i ? (delta > 0 ? "+" : "") + delta + (baseline ? "%" : " tok") : "base") + (error ? " ⚠" : ""),
+        chars, value: (i ? (delta > 0 ? "+" : "") + delta + (percent === undefined ? " tok" : "%") : "base") + (error ? " ⚠" : ""),
         source: "≈ " + tokens(chars) + " startup tokens · " + (p.models.length ? p.models.join(", ") : i ? "Unassigned" : "All other models"),
         raw: [error, "Instructions: ≈ " + tokens(instructions), "Tools: ≈ " + tokens(declarations),
           "Startup messages: ≈ " + tokens(messages), p.disabled.length + " exclusions", "Rules: " + (p.rules === "auto" ? "match model" : p.rules.join(", ") || "none"),

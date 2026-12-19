@@ -1,7 +1,8 @@
 import { stringify } from "yaml";
 import { type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
+import { allocateImageId, encodeKitty, getCapabilities, Text } from "@earendil-works/pi-tui";
 import { terminalSafe } from "./capture.ts";
+import { layersPng } from "./layers.ts";
 import { branches, filterStartup, flatten, exclusionKey, type Branch, type StartupMessage } from "./startup.ts";
 import { isExclusion, loadPreferences, savePreferences, type Preset, type Exclusion } from "./preferences.ts";
 import { real, currentLoadout } from "./reload.ts";
@@ -14,10 +15,19 @@ import { analyse, removalRequest } from "./provenance.ts";
 
 export const modelKey = (model: ExtensionContext["model"]) => model ? model.provider + "/" + model.id : "";
 
+// Round each projection before comparing, just as the Presets rows do.
+export function startupDelta(chars: number, defaultChars: number) {
+  const baseline = Math.ceil(defaultChars / 4);
+  const difference = Math.ceil(chars / 4) - baseline;
+  return { difference, percent: baseline ? Math.round(100 * difference / baseline) : undefined };
+}
+
 const STATE = "context-controls";
 const SNAPSHOT = "context-startup";
 const BREAKDOWN = "pi-context:breakdown";
 export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir: string) {
+  let layersImage: string | undefined;
+  let recountVersion = 0;
   let sessionDisabled: Exclusion[] = [];
   let presets: Preset[] = [];
   let active: Preset | undefined;
@@ -71,7 +81,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   async function select(ctx: ExtensionContext) {
     active = presets.find(p => p.models.includes(modelKey(ctx.model)));
     if (ctx.mode === "tui") {
-      ctx.ui.setStatus("pi-context-preset", pending() ? "⚠ /pi-context · reload extensions" : active?.name);
+      ctx.ui.setStatus("pi-context-preset", pending() ? "⚠ /pi-context · reload extensions" : undefined);
     } else if (pending()) console.error("pi-context: preset extension changes need an interactive preset reload.");
     await recount(ctx);
   }
@@ -123,8 +133,9 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       event.systemPromptOptions.forceSystemPrompt = filterStartup([{ role: "system", content: forcedOriginal }], exclusions())[0].content;
     }
   });
-  pi.on("context_with_system", (event, ctx) => {
-    if (!snapshot) {
+  pi.on("context_with_system", async (event, ctx) => {
+    const firstCapture = !snapshot;
+    if (firstCapture) {
       const first = event.messages.findIndex((message) => message.role === "user");
       snapshot = structuredClone(event.messages.slice(0, first < 0 ? undefined : first));
       if (forcedOriginal !== undefined && snapshot[0]) {
@@ -132,9 +143,11 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
         delete snapshot[0].sections;
       }
       pi.appendEntry(SNAPSHOT, snapshot);
-      updateStatus(ctx);
     }
-    return { messages: filterStartup(event.messages, exclusions(), snapshot) };
+    // A later model selection or a failed footer projection must not change this request.
+    const messages = filterStartup(event.messages, exclusions(), snapshot);
+    if (firstCapture) await recount(ctx).catch(error => warn(ctx, error));
+    return { messages };
   });
   pi.registerEntryRenderer<{ report: string }>("context-analysis", (entry, _options, theme) =>
     new Text(theme.fg("dim", (entry.data?.report ?? "").split("\n").map(terminalSafe).join("\n")), 1, 0));
@@ -175,31 +188,47 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     const profile = await currentProfile(ctx, agentDir, preset, base);
     return { ...costs(ctx, profile, preset), error: profile.rulesError || profile.agentsError };
   }
-  async function recount(ctx: ExtensionContext) {
-    if (active && ctx.mode === "tui") updateStatus(ctx, (await project(ctx, active)).roots);
-    else if (!snapshot && sessionDisabled.length && ctx.mode === "tui") {
-      const provisional = provisionalPrompt(ctx, agentDir, await currentProfile(ctx, agentDir, undefined, base), base);
-      updateStatus(ctx, branches(initial(ctx, provisional)));
-    } else updateStatus(ctx);
-  }
-  function updateStatus(ctx: ExtensionContext, roots?: Branch[]) {
+  async function recount(ctx: ExtensionContext, roots?: Branch[]) {
+    const version = ++recountVersion;
     if (ctx.mode !== "tui") return;
-    const off = new Set(exclusions().map(exclusionKey));
-    let count = 0;
-    let chars = 0;
-    function visit(node: Branch) {
-      if (!off.has(exclusionKey(node.exclusion))) return node.children.forEach(visit);
-      // A disabled parent already includes its descendants. Unmatched settings never contribute.
-      count++;
-      chars += node.raw.length;
+    const preset = active;
+    if (preset) {
+      const [current, baseline] = await Promise.all([estimate(ctx, preset), estimate(ctx)]);
+      if (version !== recountVersion) return;
+      return showDelta(ctx, preset.name, startupDelta(current.chars, baseline.chars));
     }
-    if (off.size) (roots ?? branches(initial(ctx))).forEach(visit);
-    if (!count) return ctx.ui.setStatus("pi-context", undefined);
-    // Pi's four-characters-per-token estimate, including serialized tool declarations.
-    const tokens = Math.ceil(chars / 4);
-    const saved = tokens < 1000 ? tokens : `${(tokens / 1000).toFixed(1)}k`;
+    if (!sessionDisabled.length) return ctx.ui.setStatus("pi-context", undefined);
+    if (!roots && !snapshot) {
+      const profile = await currentProfile(ctx, agentDir, undefined, base);
+      if (version !== recountVersion) return;
+      roots = branches(initial(ctx, provisionalPrompt(ctx, agentDir, profile, base)));
+    }
+    // Default has no preset to compare against. Show only effective session
+    // exclusions, relative to this same startup before filtering.
+    const startup = roots ?? branches(initial(ctx));
+    const original = startup.reduce((sum, root) => sum + root.raw.length, 0);
+    // Captured tools may no longer be registered, so count the snapshot directly.
+    const off = new Set(sessionDisabled.map(exclusionKey));
+    function removed(node: Branch): number {
+      return off.has(exclusionKey(node.exclusion)) ? node.raw.length : node.children.reduce((sum, child) => sum + removed(child), 0);
+    }
+    const saved = startup.reduce((sum, root) => sum + removed(root), 0);
+    if (!saved) return ctx.ui.setStatus("pi-context", undefined);
+    // Like the Startup tab, round the removed text once, not each side separately.
+    showDelta(ctx, "Default", { difference: -Math.ceil(saved / 4), percent: Math.round(-100 * saved / original) });
+  }
+  function showDelta(ctx: ExtensionContext, name: string, { difference, percent }: ReturnType<typeof startupDelta>) {
+    const signed = (n: number) => (n < 0 ? "−" : n > 0 ? "+" : "") + Math.abs(n).toLocaleString("en-US");
+    const value = signed(difference) + " tok" + (percent === undefined ? "" : " (" + signed(percent) + "%)");
     const theme = ctx.ui.theme;
-    ctx.ui.setStatus("pi-context", theme.fg("warning", `󰈉 ${count}`) + " " + theme.fg("success", `−${saved} tok`));
+    const color = difference < 0 ? "success" : difference > 0 ? "warning" : "muted";
+    let icon = theme.fg("warning", "󰌨");
+    if (getCapabilities().images === "kitty") {
+      // Reserve two cells without moving the cursor twice. Pi folds ordinary spaces in statuses.
+      layersImage ??= encodeKitty(layersPng, { columns: 2, rows: 1, imageId: allocateImageId(), moveCursor: false });
+      icon = layersImage + "\u00a0\u00a0";
+    }
+    ctx.ui.setStatus("pi-context", icon + " " + name + " " + theme.fg(color, value));
   }
 
   async function sessionView(ctx: ExtensionCommandContext) {
@@ -212,7 +241,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     const layout = folds ?? expanded;
     const { profile, roots, tools } = preset ? await project(ctx, preset) : await sessionView(ctx);
     const replacement = replacementSource(agentDir, profile, roots);
-    if (!preset && !active) updateStatus(ctx, roots);
+    if (!preset) await recount(ctx, roots);
     // Start with Pi's structured sections visible, but remember an explicit fold.
     if (!layout.has("initial-layout")) {
       layout.add("initial-layout");
@@ -220,10 +249,8 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
         if (root.source === "prompt" && root.children.some(child => child.source === "section:tools")) layout.add(root.id);
       }
     }
-    const result = startupPanel(roots, tools, disabled, layout, (changed) => {
-      if (preset) return;
-      persist();
-      if (changed && !active) updateStatus(ctx, roots);
+    const result = startupPanel(roots, tools, disabled, layout, () => {
+      if (!preset) persist();
     }, !preset && !!snapshot, replacement);
     if (preset) return result;
     result.actions = async () => {

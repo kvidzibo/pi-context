@@ -51,11 +51,13 @@ This is a projection before the first request (about four characters per token),
 
 **Default** means existing behavior, not an empty context. No assignment is needed. Named presets store a separate exclusion list, instruction filenames and disabled user-extension paths in `context-settings.json`. Assignments are resolved at session start, model selection and when opening the menu. The active preset has a check mark. Capture is independent of presets.
 
+The footer shows the active preset and its estimated change from this session's Default, e.g. **Minimal −266 tok (−12%)**. Green means smaller, amber means larger. If Default is zero tokens, only the token difference is defined. Pi uses the [custom Layers icon](src/layers.svg) at the full height of one row (two columns) with Kitty graphics, or the Nerd Font Layers glyph in text mode.
+
 Each estimate projects startup for the **same current model and project**, including Default. **p** shows instructions, tool declarations, startup messages and settings. Percentages are relative to Default. A warning marks instruction files that couldn't be applied. Estimates use the live prompt and known declarations, including declarations remembered across a preset reload. They don't execute extension hooks, predict dynamic tool loadouts or count conversation history. They are not billed usage. Named preset previews are projections, not edits to the recorded startup snapshot.
 
 ### Startup preview and exclusions
 
-When startup context is excluded, Pi’s extension status row shows a compact badge such as **󰈉 3 −1.7k tok**: three disabled branches and an estimated 1,700 fewer input tokens per request (about four characters per token, not billed usage). It counts matching branches in the preview, including tools, without counting descendants of an excluded parent twice. The badge disappears when nothing matches. The eye-off icon uses a Nerd Font.
+On Default, the footer only appears for matching exclusions. It compares the filtered startup with the same startup before exclusions, counting each disabled subtree once.
 
 The total estimates remaining text and serialized declarations at roughly four characters per token, not billed usage. Each bar is relative to the largest top-level source. Parent totals include descendants and markup. Tool declarations are grouped by their current registered source (matched by name, not historical provenance). Space on a tool group changes exact exclusions for the listed declarations, **not** whether the extension loads.
 
