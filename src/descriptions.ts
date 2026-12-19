@@ -29,11 +29,12 @@ export function applyDescriptions<T extends StartupMessage>(messages: T[], tools
       if (!tool || typeof declaration.description !== "string") return declaration;
       const text = descriptionFor(tool, entries);
       if (text === undefined) return declaration;
-      // Pi appends a script return type to some direct tools. Keep it, and leave
-      // unrelated dynamic loadouts or earlier versions of the declaration alone.
-      const base = tool.description.trim();
       if (declaration.description === tool.description) return { ...declaration, description: text };
-      if (declaration.description.startsWith(base + "\n\nCodemode: ")) {
+      // Pi adds return hints to direct tools. Older Pi also appends its tool
+      // catalog to codemode itself. Don't erase either or rewrite other loadouts.
+      const base = tool.description.trim();
+      if (declaration.description.startsWith(base + "\n\nCodemode: ") ||
+          (tool.name === "codemode" && declaration.description.startsWith(base + "\n\nNested tools:"))) {
         return { ...declaration, description: text + declaration.description.slice(base.length) };
       }
       return declaration;

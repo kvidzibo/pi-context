@@ -88,7 +88,7 @@ In a named preset’s **Startup** tab, expand a tool group, select an included t
 - **Ctrl+Enter** or **F2** applies the edit to the draft. **Ctrl+S** saves the entire preset. **Esc** cancels the current edit.
 - **Override** marks edited tools. **p** previews the replacement on wide terminals; **v** still reads the original declaration. Restoring an excluded tool retains its override.
 
-Overrides are stored in `context-settings.json` by tool name and registered source path. They apply after exact exclusions on normal requests, including tool follow-ups. Pi’s appended Codemode return hints are preserved. Other dynamically rewritten descriptions, tool listings in the prompt and tool discovery results are not replaced. Projected counts use the registered declarations, not provider-specific metadata. Review overrides after tool updates: the same name and path keep the replacement even when the registered documentation changes.
+Overrides are stored in `context-settings.json` by tool name and registered source path. They apply after exact exclusions on normal requests, including tool follow-ups. Pi’s appended Codemode return hints and older inline nested tool catalog are preserved. Other dynamically rewritten descriptions, tool listings in the prompt and tool discovery results are not replaced. Projected counts use the registered declarations, not provider-specific metadata. Review overrides after tool updates: the same name and path keep the replacement even when the registered documentation changes.
 
 ### Instructions
 

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
-import { initTheme, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { createCodemodeExtension, createReadToolDefinition, initTheme, type ExtensionAPI, type ExtensionCommandContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import contextInspector from "../src/index.ts";
 import { parse } from "yaml";
 import { stripVTControlCharacters } from "node:util";
@@ -507,7 +507,7 @@ test("edit a preset tool description, project its cost and override only matchin
   app.tools.push(tool);
   await app.emit("session_start");
   const open = ["\r", "\x1b[F", "\r", "\x1b[B", "e"];
-  app.previewKeys(...open, "\x1bOR", "\x13", "JS", "\r", "only", "\x1bOQ", "p", "\x13");
+  app.previewKeys(...open, "\x1bOR", "\x13", "JS", "\r", "only", "\x1b[13;5u", "p", "\x13");
   await app.command();
   const text = "JS\nonly";
   const projected = JSON.stringify({ ...original, description: text }).length;
@@ -549,6 +549,45 @@ test("edit a preset tool description, project its cost and override only matchin
   await resumed.command();
   assert.deepEqual((await loadPreferences(path)).presets, [preset]);
   assert.deepEqual(await run(), messages);
+});
+
+test("Pi's Codemode loadout keeps its return hints and nested tool catalog after overrides", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-description-loadout-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let code!: ToolDefinition;
+  await createCodemodeExtension({ mode: "on", inlineBudget: 500 })({
+    registerTool(tool: ToolDefinition) { code = tool; },
+  } as ExtensionAPI);
+  const execute = async () => { throw new Error("Loadout must not execute tools"); };
+  const read = { ...createReadToolDefinition(dir), execute };
+  const other = { ...read, name: "other" };
+  const declared = [read, { ...code, execute }];
+  const loadout = code.prepareLoadout!({
+    declared, callable: [read, other], registered: [...declared, other],
+    getExposure: name => name === "other" ? "codemode" : "direct",
+    getNamespace: () => undefined, getPromptGuidelines: () => [],
+  })!;
+  const app = setup(dir);
+  const descriptions = [read, code].map(tool => {
+    const source = "builtin:" + tool.name;
+    app.tools.push({ ...tool, sourceInfo: { path: source } });
+    return { name: tool.name, source, text: "Short " + tool.name };
+  });
+  const preset = { name: "Small", models: ["test/model"], agents: "off", rules: [], disabled: [], disabledExtensions: [], descriptions };
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  await app.emit("session_start");
+  const toolsAdded = [read, code].map(tool => ({
+    name: tool.name, description: loadout.descriptions![tool.name], parameters: tool.parameters,
+  }));
+  const messages = [{ role: "system", content: "", toolsAdded }];
+  const result = (await app.emit("context_with_system", { messages })).messages[0].toolsAdded;
+  assert.match(toolsAdded[0].description, /\n\nCodemode: /);
+  assert.match(toolsAdded[1].description, /\n\nNested tools:/);
+  for (const [i, tool] of [read, code].entries()) {
+    const expected = toolsAdded[i].description.replace(tool.description.trim(), descriptions[i].text);
+    assert.ok(expected.startsWith(descriptions[i].text));
+    assert.deepEqual(result[i], { ...toolsAdded[i], description: expected });
+  }
 });
 
 test("a failed first-request preset projection cannot bypass filtering", async t => {
