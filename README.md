@@ -82,7 +82,7 @@ On a named preset, press **a** for the following actions:
 
 ### Instructions
 
-**Bundled rules** are off by default. Edit a named preset, open **Instructions** and press **Enter** to expand a [group](instructions/): Development, Reasoning, Communication, Verification, Git, Environment, [Security](instructions/security.md) or Delegation. Press **Space** on a rule to toggle it, or on a group to enable all its rules (disable all if already full). Highlight a rule to read its text below the list. **Enter** opens the full text if space is tight. **p** toggles a side preview on wide terminals. The token estimate is for the entire row, even when off; the preset total reflects your selections. Enabling automatic Git merges or pushes asks for confirmation.
+**Bundled rules** are off by default. Edit a named preset, open **Instructions** and press **Enter** to expand a [group](instructions/): Development, Reasoning, Communication, Verification, Git, Environment, [Security](instructions/security.md) or Delegation. Press **Space** on a rule to toggle it, or on a group to enable all its rules (disable all if already full). Highlight a rule to read its text below the list. **Enter** opens the full text if space is tight. **p** toggles a side preview on wide terminals. The token estimate is for the entire row, even when off; the preset total reflects your selections. Enabling automatic merges, pushes, or version bumps asks for confirmation.
 
 **New** means disabled and not yet toggled in this preset. Groups show how many rules are new. Once you toggle a rule, individually or with its group, it switches only between **On** and **Off**. **Ctrl+S** saves these states per preset. Existing presets keep their On/Off choices; newly added rules start as New.
 
