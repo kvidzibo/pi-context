@@ -2,7 +2,7 @@ import { basename, dirname } from "node:path";
 import type { SourceInfo, ToolInfo } from "@earendil-works/pi-coding-agent";
 import type { Exclusion, Preset } from "./preferences.ts";
 import { tokens, type Item, type Panel } from "./preview.ts";
-import { exclusionKey, type Branch } from "./startup.ts";
+import { exclusionKey, overrideCost, type Branch } from "./startup.ts";
 
 export function extensionName(path: string) {
   const file = basename(path);
@@ -73,8 +73,9 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
     const group = coreTool(tool.name, source) ? "builtin:" : source.path;
     item.source = source.path;
     if (preset && item.state !== "off") {
-      item.description = { preset, tool, overridden: !!root.override };
+      item.description = { preset, tool };
       if (root.override) {
+        item.override = overrideCost(root.override.chars, root.raw.length);
         item.preview = "Override · " + tokens(root.raw.length) + " → " + tokens(root.override.chars) + " tokens\n\n" + root.override.description;
         item.hint = "Description overridden. v reads the original.";
       }
@@ -85,13 +86,20 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
   }
   for (const [path, children] of groups) {
     const core = path === "builtin:";
-    const restore = children.every(child => child.state === "off");
+    const included = children.filter(child => child.state !== "off");
+    const restore = !included.length;
+    const chars = included.reduce((sum, child) => sum + child.chars!, 0);
+    const overrides = included.filter(child => child.override);
+    // Compare the same included tools, rounding only after grouping.
+    const originalChars = included.reduce((sum, child) => sum + child.raw.length, 0);
     items.push({
       id: "tools:" + path, label: core ? "Core tools" : extensionName(path),
       source: core ? "Built-in Pi tool declarations" : path,
       raw: children.map(child => child.raw).join("\n"), children,
-      chars: children.reduce((n, child) => n + child.chars!, 0),
-      state: restore ? "off" : children.some(child => child.state === "off") ? "mixed" : "on",
+      chars, state: restore ? "off" : included.length < children.length ? "mixed" : "on",
+      override: overrides.length ? overrideCost(chars, originalChars) : undefined,
+      preview: overrides.length ? overrides.map(child => child.label + " · " + child.preview).join("\n\n") : undefined,
+      hint: overrides.length ? "Description overrides. Expand to inspect tools. v reads the originals." : undefined,
       spaceLabel: restore ? "restore tools" : "exclude tools",
       space: disabled && (() => {
         for (const child of children) {

@@ -82,6 +82,8 @@ On a named preset, press **a** for the following actions:
 
 ### Tool description overrides
 
+**Override** marks presets, tool groups and tools with a description override in the current projection. The startup table and Startup tab show the estimated token change beside the badge when space permits. Group changes compare the same included tools, so exclusions don’t count as description savings. Press **p** on a collapsed Startup group to preview replacements on wide terminals. **v** still shows the originals. In a preset’s Extensions tab, the badge refers to Startup; live token counts still describe the registered tools.
+
 In a named preset’s **Startup** tab, expand a tool group, select an included tool and press **e**. Edit the description the model sees without changing the tool’s parameters, grammar or execution. **Tab** switches between editing and scrolling the original (one pane at a time below 80 columns). The estimates update as you type.
 
 - **Enter** inserts a line. **F3** clears the editor. **F4** restores the registered description, removing the override when saved.

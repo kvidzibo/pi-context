@@ -6,6 +6,11 @@ import { terminalSafe } from "./capture.ts";
 import type { Navigation, Panel, Row, Tab } from "./preview.ts";
 
 export const tokens = (chars: number) => Math.ceil(chars / 4).toLocaleString("en-US");
+export function overrideBadge(theme: Pick<Theme, "fg">, delta: number | undefined, room: number) {
+  const label = delta ? "Override " + (delta < 0 ? "−" : "+") + Math.abs(delta).toLocaleString("en-US") : "Override";
+  return theme.fg(delta && delta > 0 ? "warning" : "success", label.length <= room ? label : "Override");
+}
+
 const home = homedir() + sep;
 const shortPath = (path: string) => path.startsWith(home) ? "~" + sep + path.slice(home.length) : path;
 const fit = (s: string, width: number) => truncateToWidth(s, Math.max(1, width), "…");
@@ -14,8 +19,8 @@ const align = (s: string, width: number) => spaces(width - visibleWidth(s)) + s;
 
 // Let long values (especially output paths) use the space left by short labels.
 // For costs, truncate the label before the number: a partial count is misleading.
-function pair(label: string, value: string, width: number, keepCost = false) {
-  const reserve = Math.min(visibleWidth(label), keepCost ? 10 : Math.max(10, Math.floor(width / 2)));
+function pair(label: string, value: string, width: number, reserveLabel = Math.max(10, Math.floor(width / 2))) {
+  const reserve = Math.min(visibleWidth(label), reserveLabel);
   const right = fit(value, width - reserve - 1);
   const left = fit(label, width - visibleWidth(right) - 1);
   return left + align(right, width - visibleWidth(left));
@@ -94,7 +99,7 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
     else if (item.badge === "warning") value = warn(value);
     if (tab === "Extensions" || (tab === "Instructions" && item.chars !== undefined)) {
       const cost = item.chars === undefined ? "—" : tokens(item.chars);
-      value = cost + align(value, tab === "Instructions" ? 10 : left >= 50 ? 16 : 13);
+      value = item.override && left < 50 ? cost + " " + value : cost + align(value, tab === "Instructions" ? 10 : left >= 50 ? 16 : 13);
     } else if (item.chars !== undefined) {
       const size = tab === "Presets" ? 14 : 16;
       const n = item.chars ? Math.max(1, Math.round(size * item.chars / max)) : 0;
@@ -102,15 +107,25 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
       const cost = bar + tokens(item.chars).padStart(bar ? 8 : 4);
       if (tab === "Presets") {
         const delta = value.startsWith("-") ? good(value) : value.startsWith("+") ? warn(value) : muted(value);
-        value = cost + align(delta, 9);
+        value = item.override && left < 42 ? cost + " " + delta : cost + align(delta, 9);
       } else {
         const state = item.inherited ? "Inherited" : item.state === "off" ? "Excluded" : item.state === "mixed" ? "Partial" : "";
-        const badge = state ? warn(state) : item.description?.overridden ? good("Override") : "";
-        value = (badge ? badge + (bar ? "   " : " ") : "") + cost;
+        value = (state ? warn(state) + (bar ? "   " : " ") : "") + cost;
       }
     }
+    const width = left - 4; // cursor and trailing space
+    let reserve = item.chars === undefined ? undefined : 10;
+    if (item.override) {
+      const gap = left >= 68 ? "   " : " ";
+      const room = width - 1 - Math.min(18, visibleWidth(indent + label)) - visibleWidth(gap + value);
+      value = overrideBadge(theme, item.override.delta, room) + gap + value;
+      if (visibleWidth(value) > width - 5 && item.chars !== undefined) {
+        value = overrideBadge(theme, undefined, 8) + " " + tokens(item.chars);
+      }
+      reserve = Math.max(2, Math.min(10, width - visibleWidth(value) - 1));
+    }
     if (tab === "Capture" && (item.id === "open" || item.id === "capture")) value = accent(value);
-    const line = (active ? accent(" › ") : "   ") + pair(indent + label, value, left - 4, item.chars !== undefined) + " ";
+    const line = (active ? accent(" › ") : "   ") + pair(indent + label, value, width, reserve) + " ";
     return active ? theme.bg("selectedBg", line) : line;
   }
 
@@ -181,7 +196,8 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
     const entry = body[start + i];
     const line = typeof entry === "number" ? rowLine(rows[entry], entry === index) : entry ?? "";
     const more = i === count - 1 && (info.length > count || preview.length > 4096);
-    const fullView = current?.description?.overridden ? "…  e full override" : "…  v full view";
+    const fullView = tab !== "Startup" || !current?.override ? "…  v full view"
+      : current.description ? "…  e full override" : "…  Expand for tool details";
     lines.push(!split ? line : line + spaces(left - visibleWidth(line)) + dim("  │  ") + (more ? accent(fullView) : info[i] ?? ""));
   }
   const position = body.length > height ? `  ${index + 1} of ${rows.length}` : "";

@@ -27,6 +27,16 @@ test("startup costs partition the preset estimate across retained instructions, 
   assert.equal([...costs.prompt, ...costs.extensions].reduce((sum, row) => sum + row.tokens, 0), Math.ceil(costs.chars / 4));
 });
 
+test("startup overrides retain their label at compact widths, including longer core descriptions", () => {
+  const tools = [{ name: "read", sourceInfo: { path: "builtin:read" } }] as ToolInfo[];
+  const roots = branches([{ role: "system", toolsAdded: [{ name: "read", description: "file" }] }], new Map([["read", "read a file!"]]));
+  const data = { preset: "Test", pending: false, ...startupCosts(roots, tools, [], "/agent") };
+  const render = (width: number) => stripVTControlCharacters(renderBreakdown(data, width, theme).join("\n"));
+  assert.match(render(112), /Core tools \(1\) +Override \+2 +\d+/);
+  assert.match(render(28), /Core tools \(1\) +Override +\d+/);
+  assert.equal(startupCosts(roots, tools, [roots[0].exclusion], "/agent").overridden.size, 0);
+});
+
 test("startup table shares a scale, stacks responsively and keeps the total for omitted rows", () => {
   const data: Breakdown = { preset: "試験\x1b\n", pending: false,
     extensions: Array.from({ length: 10 }, (_, n) => ({ label: `ext-${n}\x1b\n`, tokens: 100, tools: 3 })),

@@ -35,7 +35,7 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
     const children = tools.map(tool => {
       const raw = JSON.stringify({ name: tool.name, description: tool.description, parameters: tool.parameters });
       const chars = active.has(tool.name) && tool.exposure !== "hidden" ? raw.length : undefined;
-      return { id: "tool:" + tool.name, label: tool.name, source: path, raw, chars, value: chars === undefined ? "not declared" : "Declared" };
+      return { id: "tool:" + tool.name, label: tool.name, source: tool.sourceInfo.path, raw, chars, value: chars === undefined ? "not declared" : "Declared" };
     });
     const declared = children.filter(child => child.chars !== undefined);
     const toolChars = declared.length ? declared.reduce((n, child) => n + child.chars!, 0) : undefined;
