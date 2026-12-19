@@ -72,7 +72,7 @@ Exclusions and expansion state persist in the active session branch across `/rel
 
 On a named preset, **Additional rules** can match the model automatically, use selected files, or use none. Space on a rule file selects or excludes it, switching to an explicit list. **Global AGENTS.md** can match automatically, keep the original, be turned off, or use a specific file. Only a global file that Pi loaded can be replaced or removed. User filenames refer to the shared trusted folders; contents are read again on each run. Disable the standalone pi-model-rules extension before using these overrides.
 
-**Global AGENTS.md** also offers two bundled examples from [pi-model-rules](https://github.com/kvidzibo/pi-model-rules/tree/main/examples). They never participate in **Match model** and require no files in your replacements folder. Both replace the entire global file in memory. Press **v** on the selected row to review the instructions before saving.
+**Global AGENTS.md** also offers two bundled examples from [pi-model-rules](https://github.com/kvidzibo/pi-model-rules/tree/ce76b8a2e8824e372600171949dcc18d44762a14/examples). They never participate in **Match model** and require no files in your replacements folder. Both replace the entire global file in memory. Press **v** on the selected row to review the instructions before saving.
 
 - [Example · GPT-6.3 Astra](examples/gpt-6.3-astra.md) includes Git and environment policies, including automatic push and PR creation after review.
 - [Example · Delegation only](examples/delegation.md) contains only rules for the `delegate` tool with `recon` and `implement` roles. To keep your global instructions and add these as rules instead, copy the file to the shared rule folder and select it under **Additional rules**.

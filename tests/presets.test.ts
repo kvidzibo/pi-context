@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -81,6 +82,19 @@ test("preset instruction choices control projection and injection without replac
   assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, []);
   draft.rules = ["missing.md"];
   assert.match((await currentProfile(ctx, dir, draft)).rulesError!, /missing.md/);
+});
+
+// Saved presets reference these instructions by ID. Treat changes to their
+// policies as intentional updates: review the text and update the README pin.
+test("bundled policies match the pi-model-rules Git blobs at ce76b8a2e8824e372600171949dcc18d44762a14", async () => {
+  for (const [file, blob] of [
+    ["delegation.md", "fd7c82024dc00b3f994988314bbd573dc1dc72d4"],
+    ["gpt-6.3-astra.md", "a464134e6ab63a68931a1bed962054b2d63a88de"],
+  ]) {
+    const content = (await readFile(new URL("../examples/" + file, import.meta.url), "utf8")).replaceAll("\r\n", "\n");
+    const header = "blob " + Buffer.byteLength(content) + "\0";
+    assert.equal(createHash("sha1").update(header).update(content).digest("hex"), blob, file);
+  }
 });
 
 test("bundled global examples are explicit, previewable and independent of same-named user files", async t => {
