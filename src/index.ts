@@ -5,7 +5,8 @@ import { basename, join, resolve } from "node:path";
 import { getAgentDir, SettingsManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { extensionsPanel } from "./extensions.ts";
-import { modelPanel, modelRules } from "./models.ts";
+import { presetEditor } from "./presets.ts";
+import { modelPanel } from "./models.ts";
 import { preview, type Navigation, type Panel } from "./preview.ts";
 import { captureBar } from "./bar.ts";
 import { openDirectory, saveRequest, terminalSafe, type SaveFormat } from "./capture.ts";
@@ -17,7 +18,6 @@ const BAR = "pi-context-capture";
 export default function contextInspector(pi: ExtensionAPI) {
   const agentDir = getAgentDir();
   const settingsPath = join(agentDir, "context-settings.json");
-  modelRules(pi, agentDir);
   const controls = startupControls(pi, settingsPath, agentDir);
   let capturing = false;
   let editor = DEFAULT_EDITOR;
@@ -172,21 +172,26 @@ export default function contextInspector(pi: ExtensionAPI) {
   }
 
   pi.registerCommand("pi-context", {
-    description: "Inspect startup tokens, manage model rules and extensions, or capture requests",
+    description: "Manage context presets, model assignments, startup tokens and request capture",
     handler: async (args, ctx) => {
       if (args.trim()) return ctx.ui.notify("Usage: /pi-context", "warning");
       if (ctx.mode !== "tui") return ctx.ui.notify("The context menu requires TUI mode.", "warning");
-      const nav: Navigation = { tab: "Startup", selected: {}, split: false };
+      try { await controls.refresh(ctx); } catch (error) { ctx.ui.notify(terminalSafe(String(error)), "error"); }
+      const nav: Navigation = { tab: "Presets", selected: {}, split: false };
       const expanded = new Set<string>();
       let finished = false;
+      const finish = () => { finished = true; };
+      const editor = presetEditor(pi, ctx, controls, nav, finish);
       while (!finished) {
         try {
-          const panel = nav.tab === "Startup" ? await controls(ctx, () => { finished = true; })
-            : nav.tab === "Model rules" ? await modelPanel(ctx, agentDir)
-            : nav.tab === "Extensions" ? await extensionsPanel(pi, ctx, agentDir, expanded)
+          const panel = nav.tab === "Presets" ? await editor.overview()
+            : nav.tab === "Startup" ? await controls.panel(ctx, finish, editor.draft, editor.draft ? editor.folds : undefined)
+            : nav.tab === "Instructions" ? await modelPanel(ctx, agentDir, editor.draft)
+            : nav.tab === "Extensions" ? await extensionsPanel(pi, ctx, agentDir, expanded, editor.draft)
             : capturePanel(ctx);
+          await editor.decorate(panel);
           const action = await preview(ctx, nav, panel);
-          if (!action) return;
+          if (!action) { if (await editor.discard()) return; continue; }
           try { await action(); }
           catch (error) { ctx.ui.notify(terminalSafe(String(error)), "error"); }
         } finally {
