@@ -91,9 +91,9 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     get entries() { return entries.filter((entry) => entry.type !== "context-controls"); },
     previewKeys: (...keys: string[]) => previewKeys.push(...keys),
     confirm: (value: boolean) => { confirm = value; },
-    action: (choice: number) => { action = choice; previewKeys.push("a"); },
+    action: (choice: number) => { action = choice; previewKeys.push("\t", "a"); },
     choose: (...choices: Array<number | undefined>) => {
-      previewKeys.push("\x1b[Z"); // Shift+Tab: Startup → Capture
+      previewKeys.push("\x1b[Z"); // Shift+Tab: Presets → Capture
       for (const choice of choices) {
         if (choice === undefined) break;
         previewKeys.push("\x1b[H", ...Array(choice).fill("\x1b[B"), "\r");
@@ -155,10 +155,10 @@ test("the footer follows effective exclusions, not stale settings or nested dupl
   app.sessionEntries.push({ type: "context-controls", data: { disabled: [rule.exclusion, rule.children[0].exclusion] } });
   await app.emit("session_tree");
   assert.equal(app.statuses.get("pi-context"), "󰈉 1 −5 tok");
-  app.previewKeys("\x1b[C", "\x1b[B", "\x1b[B", " ");
+  app.previewKeys("\t", "\x1b[C", "\x1b[B", "\x1b[B", " ");
   await app.command();
   assert.equal(app.statuses.get("pi-context"), "󰈉 1 −2 tok", "restoring the parent reveals its disabled child");
-  app.previewKeys("\x1b[B", "\x1b[B", "\x1b[C", "\x1b[B", " ");
+  app.previewKeys("\t", "\x1b[B", "\x1b[B", "\x1b[C", "\x1b[B", " ");
   await app.command();
   assert.deepEqual([...app.statuses], [["other", "ready"]], "restoring the last exclusion removes only our status");
 });
@@ -210,7 +210,7 @@ test("startup branches filter only exact source matches and persist across reque
   const app = setup(directory);
   await app.emit("session_start");
   await app.emit("context_with_system", { messages });
-  app.previewKeys("\r", "\x1b[32u", "\x1b[118u", "\x1b");
+  app.previewKeys("\t", "\r", "\x1b[32u", "\x1b[118u", "\x1b");
   await app.command();
   assert.match(app.menus.join("\n"), /\[off\]/);
   assert.equal((await app.emit("context_with_system", { messages })).messages[0].sections.project_context, "");
@@ -224,7 +224,7 @@ test("startup branches filter only exact source matches and persist across reque
   const next = setup(directory);
   await next.emit("session_start");
   assert.equal((await next.emit("context_with_system", { messages })).messages[0].sections.project_context, "");
-  next.previewKeys(" ", "\x1b");
+  next.previewKeys("\t", " ", "\x1b");
   await next.command();
   assert.deepEqual((await next.emit("context_with_system", { messages })).messages, messages, "session can re-enable a global exclusion");
 
@@ -266,18 +266,54 @@ test("startup branches filter only exact source matches and persist across reque
   assert.match(resumed.requests[0], /authoritative sources/);
 });
 
-test("the breakdown opens first and split preview and tab navigation share selection", async t => {
+test("edit and assign a preset, compare with Default and switch models after a captured request", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-presets-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const app = setup(dir);
+  await app.emit("session_start");
+  const messages = [{ role: "system", content: app.ctx.getSystemPrompt() }];
+  await app.emit("context_with_system", { messages });
+  app.ctx.ui.input = async () => "Light";
+  app.previewKeys("\x1b[B", "\r", " ", "\x13");
+  await app.command();
+  assert.match(app.menus.at(-1)!, /Light.*0  -100%/);
+  assert.match(app.menus.at(-1)!, /Default.*4  base/);
+  const settings = join(dir, "context-settings.json");
+  assert.deepEqual((await loadPreferences(settings)).presets![0].models, []);
+  assert.deepEqual((await app.emit("context_with_system", { messages })).messages, messages);
+  app.ctx.ui.select = async () => "Light";
+  app.previewKeys("\x1b[B", "\x1b[B", "\x1b[B", "\r");
+  await app.command();
+  assert.deepEqual((await loadPreferences(settings)).presets![0].models, ["test/model"]);
+  assert.equal((await app.emit("context_with_system", { messages })).messages[0].content, "");
+  Object.assign(app.ctx, { model: { provider: "other", id: "model" } });
+  await app.emit("model_select");
+  assert.deepEqual((await app.emit("context_with_system", { messages })).messages, messages);
+  const resumed = setup(dir, app.sessionEntries);
+  await resumed.emit("session_start");
+  assert.equal((await resumed.emit("context_with_system", { messages })).messages[0].content, "");
+  resumed.previewKeys("\t", " ", "\x1b", "\x1b");
+  await resumed.command();
+  assert.equal((await resumed.emit("context_with_system", { messages })).messages[0].content, "", "discarding a draft does not change filtering");
+  resumed.previewKeys("\t", " ", "\x13");
+  await resumed.command();
+  assert.deepEqual((await resumed.emit("context_with_system", { messages })).messages, messages, "save replaces the exclusion list");
+});
+
+test("presets open first and split preview and tab navigation share selection", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-tabs-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const app = setup(dir);
-  app.previewKeys("p", "\t", "\t", "\t", "\t", "p");
+  app.previewKeys("\t", "p", "\t", "\t", "\t", "\t", "\t", "p");
   await app.command();
-  const [startup, split, model, extensions, capture, back, full] = app.menus;
-  assert.match(startup, /\[Startup\].*Model rules.*Extensions.*Capture/);
+  const [presets, startup, split, model, extensions, capture, , back, full] = app.menus;
+  assert.match(presets, /\[Presets\].*Startup.*Instructions/);
+  assert.match(presets, /Default.*4  base/);
+  assert.match(startup, /\[Startup\].*Instructions.*Extensions.*Capture/);
   assert.match(startup, /≈ 4 tokens/);
   assert.match(startup, /━━/);
   assert.match(split, /│.*Startup rules/);
-  assert.match(model, /\[Model rules\]/);
+  assert.match(model, /\[Instructions\]/);
   assert.match(extensions, /\[Extensions\]/);
   assert.match(capture, /\[Capture\]/);
   assert.equal(back, split);

@@ -23,7 +23,7 @@ function title(node: Branch): string {
   }
   const names: Record<string, string> = {
     "system:": "System instructions", "code: |": "Code block", "project_context:": "Project instructions",
-    "docs:": "Documentation", "model:": "Model", "cwd:": "Working directory", "skills:": "Skills", "model_rules:": "Model rules", "rules:": "Rules", "tools:": "Tool descriptions",
+    "docs:": "Documentation", "model:": "Model", "cwd:": "Working directory", "skills:": "Skills", "model_rules:": "Additional rules", "rules:": "Rules", "tools:": "Tool descriptions",
   };
   return names[node.label] ?? node.label.replace(/:$/, "");
 }

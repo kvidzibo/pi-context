@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { Preset } from "./preferences.ts";
 import { terminalSafe } from "./capture.ts";
 import { defaultFolder, resolveRulesDir, saveFolders, type Folder } from "./config.ts";
 import { loadProfile, type Profile } from "./profile.ts";
@@ -8,21 +9,24 @@ import { flatten, type Branch } from "./startup.ts";
 
 const globalPath = (agentDir: string) => join(agentDir, "AGENTS.md");
 
-export function modelRules(pi: ExtensionAPI, agentDir: string) {
+export function modelRules(pi: ExtensionAPI, agentDir: string, active?: () => Preset | undefined,
+  basePrompt?: (prompt: string) => void) {
   let reported: string | undefined;
   pi.on("before_agent_start", async (event, ctx) => {
     // During migration the standalone extension still owns this hook.
     if (pi.getCommands().some(command => command.source === "extension" && command.name === "pi-model-rules")) return;
     const options = event.systemPromptOptions;
     const global = options.contextFiles?.find(file => file.path === globalPath(agentDir));
-    const profile = await loadProfile(agentDir, ctx.model, !!global);
+    basePrompt?.(event.systemPrompt);
+    const profile = await loadProfile(agentDir, ctx.model, !!global, active?.());
     const issues = errors(profile);
     if (issues && issues !== reported) {
       const warning = "pi-context: " + terminalSafe(issues);
       if (ctx.hasUI) ctx.ui.notify(warning, "warning"); else console.error(warning);
     }
     reported = issues;
-    if (global && profile.replacement) global.content = profile.replacement.content;
+    if (global && profile.omitGlobal) options.contextFiles.splice(options.contextFiles.indexOf(global), 1);
+    else if (global && profile.replacement) global.content = profile.replacement.content;
     if (profile.bullets.length) {
       if (options.customPrompt) options.sections.model_rules = bullets(profile);
       else options.promptGuidelines.push(...profile.bullets);
@@ -41,17 +45,17 @@ const errors = (p: Profile) => [
 type PromptContext = ExtensionContext & Partial<Pick<ExtensionCommandContext, "getSystemPromptOptions">>;
 const globalOpen = (agentDir: string) => `<project_instructions path="${globalPath(agentDir)}">\n`;
 
-export function currentProfile(ctx: PromptContext, agentDir: string) {
+export function currentProfile(ctx: PromptContext, agentDir: string, preset?: Preset, base?: string) {
   const options = ctx.getSystemPromptOptions?.();
   const global = options ? options.contextFiles?.some(file => file.path === globalPath(agentDir))
-    : ctx.getSystemPrompt().includes(globalOpen(agentDir));
-  return loadProfile(agentDir, ctx.model, !!global);
+    : (base ?? ctx.getSystemPrompt()).includes(globalOpen(agentDir));
+  return loadProfile(agentDir, ctx.model, !!global, preset);
 }
 
 // Before the first request Pi exposes base prompt inputs but not the prompt
 // builder. Project only known changes onto the rendered copy; never replay hooks.
-export function provisionalPrompt(ctx: PromptContext, agentDir: string, profile: Profile) {
-  let text = ctx.getSystemPrompt();
+export function provisionalPrompt(ctx: PromptContext, agentDir: string, profile: Profile, base?: string) {
+  let text = base ?? ctx.getSystemPrompt();
   const options = ctx.getSystemPromptOptions?.();
   if (options?.forceSystemPrompt !== undefined) return options.forceSystemPrompt;
   if (profile.bullets.length) {
@@ -70,7 +74,7 @@ export function provisionalPrompt(ctx: PromptContext, agentDir: string, profile:
         });
     }
   }
-  if (profile.replacement) {
+  if (profile.replacement || profile.omitGlobal) {
     const open = globalOpen(agentDir);
     const close = "\n</project_instructions>";
     const start = text.indexOf(open);
@@ -79,7 +83,13 @@ export function provisionalPrompt(ctx: PromptContext, agentDir: string, profile:
     const content = options?.contextFiles?.find(file => file.path === globalPath(agentDir))?.content;
     const end = content !== undefined ? at + content.length : text.indexOf(close, at);
     if (end >= at && text.startsWith(close, end) && (content === undefined || text.startsWith(content, at))) {
-      text = text.slice(0, at) + profile.replacement.content + text.slice(end);
+      if (profile.replacement) text = text.slice(0, at) + profile.replacement.content + text.slice(end);
+      else {
+        const wrapper = text.slice(start, end + close.length);
+        const section = "<project_context>\nProject-specific instructions and guidelines:\n\n" + wrapper + "\n</project_context>";
+        text = text.includes(section) ? text.replace("\n\n" + section, "").replace(section, "")
+          : text.replace("\n\n" + wrapper, "").replace(wrapper, "");
+      }
     }
   }
   return text;
@@ -96,19 +106,44 @@ export function replacementSource(agentDir: string, profile: Profile, roots: Bra
   return { original, path: join(profile.agentsDir, file.file), content: file.content };
 }
 
-export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string): Promise<Panel> {
-  const p = await currentProfile(ctx, agentDir);
+export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string, preset?: Preset): Promise<Panel> {
+  const p = await currentProfile(ctx, agentDir, preset);
   const items: Item[] = [];
   const global = ctx.getSystemPromptOptions().contextFiles?.find(file => file.path === globalPath(agentDir));
-  for (const active of p.active) {
+  if (preset) {
+    const selected = preset.rules;
+    items.push({ id: "mode", label: "Additional rules", value: selected === "auto" ? "Match model" : selected.length ? "Selected files" : "None",
+      source: "Choose a mode or toggle individual files below", raw: p.bullets.join("\n"),
+      enter: async () => {
+        const answer = await ctx.ui.select("Additional rules", ["Match model", "Select files", "None"]);
+        if (answer === "Match model") preset.rules = "auto";
+        if (answer === "Select files") preset.rules = p.active.map(entry => entry.file);
+        if (answer === "None") preset.rules = [];
+      } });
+    const files = selected === "auto" ? p.active.map(r => r.file) : selected;
+    for (const rule of p.rules) {
+      const on = files.includes(rule.file);
+      items.push({ id: "file:" + rule.file, label: "  " + rule.file, value: on ? "on" : "off",
+        raw: p.active.find(a => a.file === rule.file)?.rules.join("\n") ?? rule.pattern, source: join(p.rulesDir, rule.file),
+        spaceLabel: on ? "exclude" : "include", space: () => {
+          preset.rules = on ? files.filter(file => file !== rule.file) : [...files, rule.file];
+        } });
+    }
+  } else for (const active of p.active) {
     items.push({ id: "rule:" + active.file, label: active.file, value: active.rules.length + (active.rules.length === 1 ? " rule" : " rules"),
       source: join(p.rulesDir, active.file), raw: active.rules.map(rule => "- " + rule).join("\n") });
   }
-  items.push({ id: "global", label: "Global AGENTS.md", value: p.replacement?.file ?? (global ? "default" : "not loaded"),
+  items.push({ id: "global", label: "Global AGENTS.md", value: preset ? ({ auto: p.replacement?.file ? "Auto · " + p.replacement.file : "Match model", original: "Original", off: "Off" }[preset.agents] ?? preset.agents)
+      : p.replacement?.file ?? (global ? "original" : "not loaded"),
+    enter: preset ? async () => {
+      const choices = ["Match model", "Original", "Off", ...p.agents.map(a => a.file)];
+      const choice = await ctx.ui.select("Global AGENTS.md · project files stay intact", choices);
+      if (choice) preset.agents = ["auto", "original", "off"][choices.indexOf(choice)] ?? choice;
+    } : undefined,
     source: p.replacement ? join(p.agentsDir, p.replacement.file) : globalPath(agentDir),
-    raw: p.replacement?.content ?? global?.content ?? "Pi did not load a global AGENTS.md." });
+    raw: p.omitGlobal ? "Global file excluded." : p.replacement?.content ?? global?.content ?? "Pi did not load a global AGENTS.md." });
   for (const key of ["rulesDir", "agentsDir"] as const) {
-    const label = key === "rulesDir" ? "Rules folder" : "Agents folder";
+    const label = key === "rulesDir" ? "Rule files · shared folder" : "AGENTS.md replacements · shared folder";
     const change = async (key: Folder) => {
       const input = await ctx.ui.input(label + " — trusted absolute path; blank resets to default", terminalSafe(p[key]));
       if (input === undefined) return;
@@ -116,10 +151,11 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string)
       if (input.trim() && !next) throw new Error("Use an absolute path or ~/ path.");
       await saveFolders(agentDir, { ...p.folders, [key]: next === defaultFolder(agentDir, key) ? undefined : next });
     };
-    items.push({ id: key, label, value: p[key], source: p[key], enter: () => change(key),
-      raw: (key === "rulesDir" ? p.rules : p.agents).map(rule => rule.file + "  ·  " + rule.pattern).join("\n") || "No profiles." });
+    items.push({ id: key, label, value: p[key], source: p[key], enter: preset ? undefined : () => change(key),
+      raw: (key === "rulesDir" ? p.rules : p.agents).map(rule => rule.file + "  ·  " + rule.pattern).join("\n") || "No instruction files." });
   }
-  return { title: "Model rules", summary: ctx.model ? ctx.model.provider + "/" + ctx.model.id : "No model", items,
+  return { title: "Instructions", summary: ctx.model ? ctx.model.provider + "/" + ctx.model.id : "No model", items,
     note: errors(p) || (ctx.getSystemPromptOptions().forceSystemPrompt !== undefined ? "Forced prompt overrides these rules."
-      : "Current matches · only global AGENTS.md can be replaced. Project files stay intact.") };
+      : preset ? "Space selects rule files · Only the global AGENTS.md can be replaced."
+      : "Automatic model matching · Create a preset to choose files. Folders are shared.") };
 }

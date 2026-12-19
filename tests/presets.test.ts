@@ -1,0 +1,111 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DefaultResourceLoader, SettingsManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { loadPreferences, savePreferences, type Preset } from "../src/preferences.ts";
+import { currentLoadout, reloadExtensions } from "../src/reload.ts";
+import { currentProfile, modelPanel, modelRules, provisionalPrompt } from "../src/models.ts";
+
+function preset(): Preset {
+  return { name: "Coding", rules: "auto", agents: "auto", disabled: [], disabledExtensions: [], models: ["one/model", "two/model"] };
+}
+
+test("preset writes retain global preferences and reject conflicting edits or unsafe files", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-presets-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const ignored = { source: "prompt", text: "keep", occurrence: 0, count: 1 };
+  await savePreferences(path, [ignored], "code");
+  await savePreferences(path, [], undefined, { previous: [], next: [preset()] });
+  await savePreferences(path, [], "vim");
+  const contents = await readFile(path, "utf8");
+  assert.deepEqual(await loadPreferences(path), { version: 1, editor: "vim", disabled: [ignored], presets: [preset()] });
+  await assert.rejects(savePreferences(path, [], undefined, { previous: [], next: [] }), /another session/);
+  for (const next of [[preset(), { ...preset(), name: "Another" }], [{ ...preset(), name: "default" }],
+    [{ ...preset(), agents: "../outside.md" }], [{ ...preset(), rules: ["/outside.md"] }]]) {
+    await assert.rejects(savePreferences(path, [], undefined, { previous: [preset()], next }), /Invalid preset/);
+  }
+  assert.equal(await readFile(path, "utf8"), contents);
+});
+
+test("preset instruction choices control projection and injection without replacing project files", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-instructions-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const folder of ["model-rules", "model-agents"]) await mkdir(join(dir, folder));
+  await writeFile(join(dir, "model-rules", "model.md"), "- Automatic");
+  await writeFile(join(dir, "model-rules", "other.md"), "- Manual");
+  await writeFile(join(dir, "model-agents", "model.md"), "Auto global");
+  await writeFile(join(dir, "model-agents", "other.md"), "Manual global");
+  const global = { path: join(dir, "AGENTS.md"), content: "Original" };
+  const local = { path: join(dir, "project/AGENTS.md"), content: "Local" };
+  const prompt = "<tools>\n</tools>\n\n<rules>\n- Base\n</rules>\n\n<docs>\n</docs>\n\n" +
+    [global, local].map(f => '<project_instructions path="' + f.path + '">\n' + f.content + '\n</project_instructions>').join("\n\n");
+  const options = () => ({ cwd: dir, contextFiles: structuredClone([global, local]), promptGuidelines: [] });
+  let choice = "";
+  const ctx = { model: { provider: "one", id: "model" }, getSystemPrompt: () => prompt, getSystemPromptOptions: options,
+    ui: { select: async () => choice } } as unknown as ExtensionCommandContext;
+  const draft = preset();
+  let inject!: (event: any, ctx: ExtensionCommandContext) => Promise<void>;
+  modelRules({ getCommands: () => [], on: (_: string, handler: typeof inject) => { inject = handler; } } as unknown as ExtensionAPI, dir, () => draft);
+  const panel = async () => (await modelPanel(ctx, dir, draft)).items;
+  choice = "None";
+  await (await panel()).find(row => row.id === "mode")!.enter!();
+  await (await panel()).find(row => row.label.includes("other.md"))!.space!();
+  choice = "other.md";
+  await (await panel()).find(row => row.id === "global")!.enter!();
+  for (const [mode, expected] of [["other.md", "Manual global"], ["original", "Original"], ["off", ""], ["auto", "Auto global"]]) {
+    draft.agents = mode;
+    const actual = options();
+    await inject({ systemPromptOptions: actual }, ctx);
+    assert.deepEqual(actual.promptGuidelines, ["Manual"]);
+    assert.deepEqual(actual.contextFiles, expected ? [{ ...global, content: expected }, local] : [local]);
+    const preview = provisionalPrompt(ctx, dir, await currentProfile(ctx, dir, draft));
+    assert.match(preview, /- Manual/);
+    assert.match(preview, /Local/);
+    if (expected) assert.ok(preview.includes(expected));
+    else assert.ok(!preview.includes(global.path));
+  }
+  draft.rules = [];
+  assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, []);
+  draft.rules = ["missing.md"];
+  assert.match((await currentProfile(ctx, dir, draft)).rulesError!, /missing.md/);
+});
+
+test("preset reload excludes whole factories, keeps other loaders unchanged, and restores after failure", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-reload-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const agentDir = join(dir, "agent");
+  const extensions = join(agentDir, "extensions");
+  await mkdir(extensions, { recursive: true });
+  const self = join(extensions, "self.ts");
+  const probe = join(extensions, "probe.ts");
+  for (const [path, name] of [[self, "pi-context"], [probe, "probe"]]) {
+    await writeFile(path, 'export default pi => { pi.registerCommand("' + name + '", {handler() {}}); pi.on("session_start", () => {}); }');
+  }
+  const create = () => new DefaultResourceLoader({ cwd: dir, agentDir, settingsManager: SettingsManager.inMemory({}) });
+  const loader = create(), other = create();
+  const hasProbe = (l: DefaultResourceLoader) => l.getExtensions().extensions.some(e => e.commands.has("probe") && e.handlers.has("session_start"));
+  const pi = { getActiveTools: () => [], getAllTools: () => [], getCommands: () =>
+    [{ source: "extension", name: "pi-context", sourceInfo: { path: self } }] } as unknown as ExtensionAPI;
+  await loader.reload();
+  assert.ok(hasProbe(loader));
+  const original = DefaultResourceLoader.prototype.reload;
+  const ctx = { reload: async () => {
+    await loader.reload();
+    assert.deepEqual(currentLoadout().disabled, [probe]);
+    assert.ok(!hasProbe(loader));
+    assert.ok(loader.getExtensions().extensions.some(e => e.commands.has("pi-context")));
+  } } as ExtensionCommandContext;
+  const reload = reloadExtensions(ctx, pi, [self, probe], currentLoadout());
+  await Promise.all([reload, other.reload()]);
+  assert.ok(hasProbe(other));
+  assert.equal(DefaultResourceLoader.prototype.reload, original);
+  assert.deepEqual(currentLoadout().disabled, []);
+  await loader.reload();
+  assert.ok(hasProbe(loader));
+  ctx.reload = async () => { throw new Error("failed"); };
+  await assert.rejects(reloadExtensions(ctx, pi, [probe], currentLoadout()), /failed/);
+  assert.equal(DefaultResourceLoader.prototype.reload, original);
+});

@@ -1,21 +1,16 @@
-import { realpathSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { real, selfPaths } from "./reload.ts";
+import type { Preset } from "./preferences.ts";
 import type { ExtensionAPI, ExtensionCommandContext, ResolvedResource, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { terminalSafe } from "./capture.ts";
 import { tokens, type Panel } from "./preview.ts";
 import { coreTool, extensionName } from "./tree.ts";
 import { loadToggles } from "./toggle.ts";
 
-function real(path: string) {
-  try { return realpathSync(path); } catch { return path; }
-}
-
-export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandContext, agentDir: string, expanded: Set<string>): Promise<Panel> {
+export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandContext, agentDir: string, expanded: Set<string>, preset?: Preset): Promise<Panel> {
   const tools = pi.getAllTools();
   const active = new Set(pi.getActiveTools());
   const commands = pi.getCommands().filter(c => c.source === "extension");
-  const self = new Set(["../index.ts", "./index.ts"].map(path => real(fileURLToPath(new URL(path, import.meta.url)))));
-  for (const c of commands) if (c.name === "pi-context") self.add(real(c.sourceInfo.path));
+  const self = selfPaths(pi);
 
   const entries = new Map<string, { path: string; tools: ToolInfo[]; resource?: ResolvedResource }>();
   function entry(path: string) {
@@ -44,8 +39,12 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
     });
     const declared = children.filter(child => child.chars !== undefined);
     const estimate = declared.length ? "≈ " + tokens(declared.reduce((n, child) => n + child.chars!, 0)) : "—";
-    const state = resource ? resource.enabled ? "on" : "off" : "read-only";
-    const toggle = resource && toggles ? async () => {
+    const key = real(path);
+    const off = preset?.disabledExtensions.includes(key);
+    const state = !resource ? "read-only" : preset && !resource.enabled ? "off in Pi" : resource.enabled && !off ? "on" : "off";
+    const toggle = preset ? resource?.enabled ? () => {
+      preset.disabledExtensions = off ? preset.disabledExtensions.filter(p => p !== key) : [...preset.disabledExtensions, key];
+    } : undefined : resource && toggles ? async () => {
       const verb = resource.enabled ? "Disable" : "Enable";
       if (!await ctx.ui.confirm(verb + " " + terminalSafe(extensionName(path)) + "?",
         "Change user settings for " + terminalSafe(resource.path) + "? Applies after /reload.")) return;
@@ -54,8 +53,9 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
     } : undefined;
     return { id: path, label: extensionName(path), source: path, value: estimate + "   " + state, children,
       raw: children.map(child => child.label + "   " + (child.chars ? "≈ " + tokens(child.chars) : child.value)).join("\n") || "No registered tools.",
-      space: toggle, spaceLabel: resource?.enabled ? "disable" : "enable" };
+      space: toggle, spaceLabel: state === "on" ? "disable" : "enable" };
   });
   return { title: "Extensions", summary: items.length + " sources", expanded, items,
-    note: "Current tool definitions · ≈ tokens before loadout. User settings apply after /reload." };
+    note: preset ? "Preset only · Reload from Presets to unload disabled extensions, including hooks and commands."
+      : "Global Pi settings · Create a preset for isolated extension changes. Global changes need /reload." };
 }

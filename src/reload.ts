@@ -1,0 +1,80 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { DefaultPackageManager, DefaultResourceLoader, type ExtensionAPI, type ExtensionCommandContext, type ToolInfo } from "@earendil-works/pi-coding-agent";
+
+export function real(path: string) {
+  try { return realpathSync(path); } catch { return path; }
+}
+
+export function selfPaths(pi: ExtensionAPI) {
+  const paths = new Set(["../index.ts", "./index.ts"].map(path => real(fileURLToPath(new URL(path, import.meta.url)))));
+  for (const c of pi.getCommands()) if (c.source === "extension" && c.name === "pi-context") paths.add(real(c.sourceInfo.path));
+  return paths;
+}
+
+export interface Loadout {
+  disabled: string[];
+  // Keep only declaration metadata for comparisons, never extension callbacks.
+  omitted: ToolInfo[];
+}
+
+// Pi doesn't expose a per-reload filter. Interpose only at discovery, before
+// factories register hooks, commands or tools. Never write settings or elevate
+// resources. The freshly loaded copy reads the handoff during session_start.
+const handoff = Symbol.for("pi-context:reload");
+type ScopedReload = DefaultResourceLoader["reload"] & { [handoff]?: AsyncLocalStorage<Loadout> };
+export function currentLoadout(): Loadout {
+  return (DefaultResourceLoader.prototype.reload as ScopedReload)[handoff]?.getStore() ?? { disabled: [], omitted: [] };
+}
+
+export async function reloadExtensions(ctx: ExtensionCommandContext, pi: ExtensionAPI, paths: string[], previous: Loadout) {
+  const prototype = DefaultResourceLoader.prototype;
+  const original: ScopedReload = prototype.reload;
+  if (original[handoff]) throw new Error("Another preset reload is in progress.");
+  const scope = new AsyncLocalStorage<Loadout>();
+  const self = selfPaths(pi);
+  const disabled = paths.filter(path => !self.has(real(path)));
+  const active = new Set(pi.getActiveTools());
+  const tools = [...previous.omitted, ...pi.getAllTools().filter(t => active.has(t.name))];
+  const loadout: Loadout = { disabled: [], omitted: [] };
+  // Target only the resource loader reloading this command. A separate SDK
+  // session or a resolver used by a shutdown hook must see normal discovery.
+  const scoped: ScopedReload = async function(this: DefaultResourceLoader, ...args) {
+    if (scope.getStore() !== loadout || !this.getExtensions().extensions.some(e =>
+      e.commands.has("pi-context") && self.has(real(e.resolvedPath)))) return original.apply(this, args);
+
+    // This instance field is Pi-specific. If it moves, do a normal reload
+    // and keep showing "Reload required" instead of claiming success.
+    const manager: unknown = Reflect.get(this, "packageManager");
+    if (!(manager instanceof DefaultPackageManager) || Object.hasOwn(manager, "resolve")) return original.apply(this, args);
+    const resolve = manager.resolve.bind(manager);
+    const suppressed = new Set<string>();
+    manager.resolve = async (...params) => {
+      const result = await resolve(...params);
+      return { ...result, extensions: result.extensions.filter(resource => {
+        const path = real(resource.path);
+        if (resource.metadata.scope !== "user" || !disabled.includes(path)) return true;
+        suppressed.add(path);
+        return false;
+      }) };
+    };
+    try {
+      await original.apply(this, args);
+      // Explicit -e paths can still win. Check the actual loaded set.
+      for (const e of this.getExtensions().extensions) suppressed.delete(real(e.resolvedPath));
+      loadout.disabled = [...suppressed];
+      loadout.omitted = tools.filter(t => suppressed.has(real(t.sourceInfo.path)));
+    } finally {
+      Reflect.deleteProperty(manager, "resolve");
+    }
+  };
+  scoped[handoff] = scope;
+  prototype.reload = scoped;
+  try {
+    await scope.run(loadout, () => ctx.reload());
+  } finally {
+    if (prototype.reload === scoped) prototype.reload = original;
+    scope.disable();
+  }
+}

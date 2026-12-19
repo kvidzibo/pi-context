@@ -85,10 +85,10 @@ export function parseRules(text: string, file: string): string[] {
 }
 
 /** Rules of the rule files matching the model; files without rules are left out. */
-export async function rulesFor(dir: string, model: ModelRef, entries: Rule[]) {
+export async function rulesFor(dir: string, model: ModelRef | undefined, entries: Rule[]) {
   const files: { file: string; rules: string[] }[] = [];
   for (const rule of entries) {
-    if (!matches(rule.pattern, model)) continue;
+    if (model && !matches(rule.pattern, model)) continue;
     const parsed = parseRules(await readFile(join(dir, rule.file), "utf8"), rule.file);
     if (!parsed.length) continue;
     files.push({ file: rule.file, rules: parsed });

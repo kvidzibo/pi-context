@@ -3,28 +3,44 @@ import { type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext 
 import { Text } from "@earendil-works/pi-tui";
 import { terminalSafe } from "./capture.ts";
 import { branches, filterStartup, flatten, exclusionKey, type Branch, type StartupMessage } from "./startup.ts";
-import { isExclusion, loadPreferences, savePreferences, type Exclusion } from "./preferences.ts";
-import { currentProfile, provisionalPrompt, replacementSource } from "./models.ts";
+import { isExclusion, loadPreferences, savePreferences, type Preset, type Exclusion } from "./preferences.ts";
+import { real, currentLoadout } from "./reload.ts";
+import { modelRules, currentProfile, provisionalPrompt, replacementSource } from "./models.ts";
 import { startupPanel } from "./tree.ts";
 import type { Panel } from "./preview.ts";
 import { analyse, removalRequest } from "./provenance.ts";
 
+export const modelKey = (model: ExtensionContext["model"]) => model ? model.provider + "/" + model.id : "";
+
 const STATE = "context-controls";
 const SNAPSHOT = "context-startup";
 export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir: string) {
-  let disabled: Exclusion[] = [];
+  let sessionDisabled: Exclusion[] = [];
+  let presets: Preset[] = [];
+  let active: Preset | undefined;
+  let base: string | undefined;
+  const modelSection = /<model>\n[\s\S]*?\n<\/model>/;
+  let loadout = currentLoadout();
+  const exclusions = () => active?.disabled ?? sessionDisabled;
+  modelRules(pi, agentDir, () => active, prompt => { base = prompt; });
   let expanded = new Set<string>();
   let snapshot: StartupMessage[] | undefined;
   let forcedOriginal: string | undefined;
-  const persist = () => pi.appendEntry(STATE, { disabled: structuredClone(disabled), expanded: [...expanded] });
+  const persist = () => pi.appendEntry(STATE, { disabled: structuredClone(sessionDisabled), expanded: [...expanded] });
   const warn = (ctx: ExtensionContext, error: unknown) => ctx.ui.notify(terminalSafe(String(error)), "error");
 
   async function restore(ctx: ExtensionContext) {
-    disabled = [];
+    sessionDisabled = [];
+    presets = [];
+    base = undefined;
     expanded = new Set();
     snapshot = undefined;
     forcedOriginal = undefined;
-    try { disabled = (await loadPreferences(settingsPath)).disabled; }
+    try {
+      const config = await loadPreferences(settingsPath);
+      sessionDisabled = config.disabled;
+      presets = config.presets ?? [];
+    }
     catch (error) { warn(ctx, error); }
     let restored = false;
     for (const entry of ctx.sessionManager.getBranch()) {
@@ -32,7 +48,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       if (entry.customType === STATE) {
         const data = entry.data as { disabled?: unknown; expanded?: unknown } | undefined;
         if (Array.isArray(data?.disabled) && data.disabled.every(isExclusion)) {
-          disabled = structuredClone(data.disabled);
+          sessionDisabled = structuredClone(data.disabled);
           restored = true;
         }
         if (Array.isArray(data?.expanded) && data.expanded.every((value) => typeof value === "string")) expanded = new Set(data.expanded);
@@ -40,16 +56,35 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       if (entry.customType === SNAPSHOT && Array.isArray(entry.data)) snapshot = structuredClone(entry.data);
     }
     if (!restored) persist();
+    await select(ctx);
+  }
+  function pending() {
+    const next = active?.disabledExtensions ?? [];
+    return next.length !== loadout.disabled.length || next.some(p => !loadout.disabled.includes(p));
+  }
+  async function select(ctx: ExtensionContext) {
+    active = presets.find(p => p.models.includes(modelKey(ctx.model)));
+    if (ctx.mode === "tui") {
+      ctx.ui.setStatus("pi-context-preset", pending() ? "⚠ /pi-context · reload extensions" : active?.name);
+    } else if (pending()) console.error("pi-context: preset extension changes need an interactive preset reload.");
     await recount(ctx);
   }
-  pi.on("session_start", async (_event, ctx) => restore(ctx));
+  pi.on("session_start", async (_event, ctx) => { loadout = currentLoadout(); await restore(ctx); });
   pi.on("session_tree", async (_event, ctx) => restore(ctx));
-  pi.on("model_select", async (_event, ctx) => { if (!snapshot) await recount(ctx); });
+  pi.on("model_select", async (_event, ctx) => {
+    // getSystemPrompt() can still include the last run's preset. Keep the
+    // pre-hook copy for comparisons but refresh Pi's model identity.
+    const section = base && ctx.getSystemPrompt().match(modelSection)?.[0];
+    if (base && section) base = base.replace(modelSection, () => section);
+    try { presets = (await loadPreferences(settingsPath)).presets ?? []; }
+    catch (error) { warn(ctx, error); }
+    await select(ctx);
+  });
   pi.on("before_agent_start", (event) => {
     // Pi reapplies forced prompts after context_with_system, so filter the override too.
     forcedOriginal = event.systemPromptOptions.forceSystemPrompt;
     if (forcedOriginal !== undefined) {
-      event.systemPromptOptions.forceSystemPrompt = filterStartup([{ role: "system", content: forcedOriginal }], disabled)[0].content;
+      event.systemPromptOptions.forceSystemPrompt = filterStartup([{ role: "system", content: forcedOriginal }], exclusions())[0].content;
     }
   });
   pi.on("context_with_system", (event, ctx) => {
@@ -63,7 +98,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       pi.appendEntry(SNAPSHOT, snapshot);
       updateStatus(ctx);
     }
-    return { messages: filterStartup(event.messages, disabled, snapshot) };
+    return { messages: filterStartup(event.messages, exclusions(), snapshot) };
   });
   pi.registerEntryRenderer<{ report: string }>("context-analysis", (entry, _options, theme) =>
     new Text(theme.fg("dim", (entry.data?.report ?? "").split("\n").map(terminalSafe).join("\n")), 1, 0));
@@ -81,15 +116,45 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     return [{ role: "system", content: provisional ?? ctx.getSystemPrompt(), toolsAdded: pi.getAllTools().filter((tool) => active.has(tool.name) && tool.exposure !== "hidden")
       .map(({ name, description, parameters }) => ({ name, description, parameters })) }, ...messages];
   }
+  // All alternatives use the same live project, prompt and tool inventory.
+  // Never compare an old session snapshot against a new preset projection.
+  async function project(ctx: ExtensionContext, preset?: Preset) {
+    const profile = await currentProfile(ctx, agentDir, preset, base);
+    const prompt = provisionalPrompt(ctx, agentDir, profile, base);
+    const names = new Set(pi.getActiveTools());
+    const tools = [...pi.getAllTools().filter(t => names.has(t.name)), ...loadout.omitted]
+      .filter(t => t.exposure !== "hidden" && (!preset?.disabledExtensions.length || !preset.disabledExtensions.includes(real(t.sourceInfo.path))));
+    const custom = initial(ctx, prompt).filter(m => m.role === "custom");
+    const roots = branches([{ role: "system", content: prompt,
+      toolsAdded: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) }, ...custom]);
+    return { profile, roots, tools };
+  }
+  async function estimate(ctx: ExtensionContext, preset?: Preset) {
+    const { roots, profile } = await project(ctx, preset);
+    const off = new Set((preset?.disabled ?? sessionDisabled).map(exclusionKey));
+    function removed(node: Branch): number {
+      return off.has(exclusionKey(node.exclusion)) ? node.raw.length : node.children.reduce((sum, child) => sum + removed(child), 0);
+    }
+    let instructions = 0, declarations = 0, messages = 0;
+    for (const root of roots) {
+      const size = root.raw.length - removed(root);
+      if (root.source.startsWith("tool:")) declarations += size;
+      else if (root.source.startsWith("message:")) messages += size;
+      else instructions += size;
+    }
+    return { chars: instructions + declarations + messages, instructions, declarations, messages,
+      error: profile.rulesError || profile.agentsError };
+  }
   async function recount(ctx: ExtensionContext) {
-    if (!snapshot && disabled.length && ctx.mode === "tui") {
-      const provisional = provisionalPrompt(ctx, agentDir, await currentProfile(ctx, agentDir));
+    if (active && ctx.mode === "tui") updateStatus(ctx, (await project(ctx, active)).roots);
+    else if (!snapshot && sessionDisabled.length && ctx.mode === "tui") {
+      const provisional = provisionalPrompt(ctx, agentDir, await currentProfile(ctx, agentDir, undefined, base), base);
       updateStatus(ctx, branches(initial(ctx, provisional)));
     } else updateStatus(ctx);
   }
   function updateStatus(ctx: ExtensionContext, roots?: Branch[]) {
     if (ctx.mode !== "tui") return;
-    const off = new Set(disabled.map(exclusionKey));
+    const off = new Set(exclusions().map(exclusionKey));
     let count = 0;
     let chars = 0;
     function visit(node: Branch) {
@@ -107,30 +172,37 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     ctx.ui.setStatus("pi-context", theme.fg("warning", `󰈉 ${count}`) + " " + theme.fg("success", `−${saved} tok`));
   }
 
-  return async function panel(ctx: ExtensionCommandContext, finish: () => void): Promise<Panel> {
+  async function sessionView(ctx: ExtensionCommandContext) {
     const profile = await currentProfile(ctx, agentDir);
-    const provisional = snapshot ? undefined : provisionalPrompt(ctx, agentDir, profile);
-    const roots = branches(initial(ctx, provisional));
+    const prompt = snapshot ? undefined : provisionalPrompt(ctx, agentDir, profile, base);
+    return { profile, roots: branches(initial(ctx, prompt)), tools: pi.getAllTools() };
+  }
+  async function panel(ctx: ExtensionCommandContext, finish: () => void, preset?: Preset, folds?: Set<string>): Promise<Panel> {
+    const disabled = preset?.disabled ?? sessionDisabled;
+    const layout = folds ?? expanded;
+    const { profile, roots, tools } = preset ? await project(ctx, preset) : await sessionView(ctx);
     const replacement = replacementSource(agentDir, profile, roots);
-    updateStatus(ctx, roots);
+    if (!preset && !active) updateStatus(ctx, roots);
     // Start with Pi's structured sections visible, but remember an explicit fold.
-    if (!expanded.has("initial-layout")) {
-      expanded.add("initial-layout");
+    if (!layout.has("initial-layout")) {
+      layout.add("initial-layout");
       for (const root of roots) {
-        if (root.source === "prompt" && root.children.some(child => child.source === "section:tools")) expanded.add(root.id);
+        if (root.source === "prompt" && root.children.some(child => child.source === "section:tools")) layout.add(root.id);
       }
     }
-    const result = startupPanel(roots, pi.getAllTools(), disabled, expanded, (changed) => {
+    const result = startupPanel(roots, tools, disabled, layout, (changed) => {
+      if (preset) return;
       persist();
-      if (changed) updateStatus(ctx, roots);
-    }, !!snapshot, replacement);
+      if (changed && !active) updateStatus(ctx, roots);
+    }, !preset && !!snapshot, replacement);
+    if (preset) return result;
     result.actions = async () => {
-      const actions = ["Disable permanently", "Analyse disabled lines", "Ask model to remove"];
+      const actions = ["Save exclusions for Default", "Analyse disabled lines", "Ask model to remove"];
       const action = await ctx.ui.select(`Exclusions · ${disabled.length} disabled`, actions);
       if (!action) return;
       if (!disabled.length) { ctx.ui.notify("No disabled branches.", "info"); return; }
       if (action === actions[0]) {
-        if (await ctx.ui.confirm("Disable permanently?", `Save ${disabled.length} exact exclusions to ${settingsPath}? New sessions will reuse them. Source files are not edited.`)) {
+        if (await ctx.ui.confirm("Save exclusions for Default?", `Save ${disabled.length} exact exclusions to ${settingsPath}? New sessions will reuse them. Source files are not edited.`)) {
           await savePreferences(settingsPath, disabled);
           ctx.ui.notify("Disabled context saved for new sessions.", "info");
         }
@@ -148,5 +220,21 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       }
     };
     return result;
+  }
+  return {
+    panel, estimate, pending,
+    get loadout() { return loadout; },
+    get active() { return active; },
+    get presets() { return presets; },
+    get sessionDisabled() { return sessionDisabled; },
+    async refresh(ctx: ExtensionContext) {
+      presets = (await loadPreferences(settingsPath)).presets ?? [];
+      await select(ctx);
+    },
+    async commit(ctx: ExtensionContext, next: Preset[]) {
+      await savePreferences(settingsPath, [], undefined, { previous: presets, next });
+      presets = next;
+      await select(ctx);
+    },
   };
 }

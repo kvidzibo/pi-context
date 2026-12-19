@@ -3,7 +3,7 @@ import { ScrollView, Text, matchesKey, truncateToWidth, visibleWidth, wrapTextWi
 import { normalizedText } from "./startup.ts";
 import { terminalSafe } from "./capture.ts";
 
-export const tabs = ["Startup", "Model rules", "Extensions", "Capture"] as const;
+export const tabs = ["Presets", "Startup", "Instructions", "Extensions", "Capture"] as const;
 export type Tab = typeof tabs[number];
 export interface Navigation {
   tab: Tab;
@@ -32,7 +32,9 @@ export interface Panel {
   note?: string;
   expanded?: Set<string>;
   onExpand?: () => void;
-  actions?: Action;
+  actions?: (id?: string) => void | Promise<void>;
+  save?: Action;
+  back?: Action;
 }
 export const tokens = (chars: number) => Math.ceil(chars / 4).toLocaleString("en-US");
 const safeLines = (s: string) => s.split("\n").map(terminalSafe).join("\n");
@@ -117,13 +119,13 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
       if (item.chars !== undefined) {
         const n = item.chars ? Math.max(1, Math.round(16 * item.chars / max)) : 0;
         const bar = bars ? theme.fg(depth ? "muted" : "accent", "━".repeat(n)) + theme.fg("dim", "·".repeat(16 - n)) : "";
-        value = bar + tokens(item.chars).padStart(bars ? 9 : 1);
+        value = bar + tokens(item.chars).padStart(bars ? 9 : 1) + (value ? "  " + value : "");
       }
       const line = pair(label, value, width - 4);
       return active ? theme.bg("selectedBg", accent(" › " + line + " ")) : "   " + line;
     }
     const activate = (action: Action) => {
-      if (startup && !ctx.isIdle()) {
+      if ((startup || panel.save || nav.tab === "Presets") && !ctx.isIdle()) {
         ctx.ui.notify("Wait for the current response before changing context.", "warning");
         return;
       }
@@ -154,7 +156,7 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
         add("");
         const help = ["↑↓ move", "Tab section", split ? "p hide" : "p preview",
           current?.children?.length ? "Enter fold/open" : current?.enter ? "Enter change" : "Enter read",
-          current?.space ? "Space " + current.spaceLabel : "", panel.actions ? "a actions" : "", "Esc close"];
+          current?.space ? "Space " + current.spaceLabel : "", panel.actions ? "a actions" : "", panel.save ? "Ctrl+S save" : "", panel.back ? "Esc back" : "Esc close"];
         const hints = wrapTextWithAnsi(muted(help.filter(Boolean).join(" · ")), inner);
         const note = current?.inherited ? "Off — disabled by parent; enable the parent first."
           : current?.state === "mixed" ? "Mixed — some descendants are disabled."
@@ -189,7 +191,7 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
         const row = rows[index];
         const item = row?.item;
         if (keys.matches(data, "tui.select.cancel")) {
-          if (detail) detail = false; else return done(undefined);
+          if (detail) detail = false; else return done(panel.back);
         } else if (detail) {
           if (startup && keys.matches(data, "tui.input.tab")) read(item, !normalized);
           else if (keys.matches(data, "tui.select.up")) scroll.scrollBy(-1);
@@ -203,7 +205,8 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
         else if (matchesKey(data, "p")) {
           if (tui.terminal.columns < 80 && item) read(item);
           else nav.split = !nav.split;
-        } else if (matchesKey(data, "a") && panel.actions) return activate(panel.actions);
+        } else if (matchesKey(data, "a") && panel.actions) return activate(() => panel.actions!(item?.id));
+        else if (matchesKey(data, "ctrl+s") && panel.save) return activate(panel.save);
         else if (keys.matches(data, "tui.select.up")) select(index - 1);
         else if (keys.matches(data, "tui.select.down")) select(index + 1);
         else if (keys.matches(data, "tui.select.pageUp")) select(index - height);
@@ -222,7 +225,7 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
             } else read(item);
           } else if (keys.matches(data, "tui.select.confirm")) {
             if (item.children?.length) fold(item);
-            else if (item.enter) return done(item.enter);
+            else if (item.enter) return activate(item.enter);
             else read(item);
           }
         }

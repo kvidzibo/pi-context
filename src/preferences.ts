@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, isAbsolute } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 export interface Exclusion {
   source: string;
@@ -9,7 +10,39 @@ export interface Exclusion {
   count: number;
 }
 
+export interface Preset {
+  name: string;
+  models: string[];
+  disabled: Exclusion[];
+  rules: "auto" | string[];
+  /** "auto", "original", "off", or a Markdown filename. */
+  agents: string;
+  disabledExtensions: string[];
+}
+
+export function validName(name: unknown): name is string {
+  return isEditor(name) && name.trim() === name && name.toLowerCase() !== "default";
+}
+
+function validPresets(value: unknown): value is Preset[] {
+  const names = new Set<string>(), models = new Set<string>();
+  function unique(set: Set<string>, key: string) {
+    if (set.has(key)) return false;
+    set.add(key);
+    return true;
+  }
+  const file = (v: unknown) => isEditor(v) && !/[\\/]/.test(v) && !v.startsWith(".") && v.endsWith(".md");
+  return Array.isArray(value) && value.every(p =>
+    p && validName(p.name) && unique(names, p.name.toLowerCase()) &&
+    Array.isArray(p.models) && p.models.every((m: unknown) => isEditor(m) && m.includes("/") && unique(models, m)) &&
+    Array.isArray(p.disabled) && p.disabled.every(isExclusion) &&
+    (p.rules === "auto" || (Array.isArray(p.rules) && p.rules.every(file))) &&
+    (["auto", "original", "off"].includes(p.agents) || file(p.agents)) &&
+    Array.isArray(p.disabledExtensions) && p.disabledExtensions.every((v: unknown) => isEditor(v) && isAbsolute(v)));
+}
+
 export interface Preferences {
+  presets?: Preset[];
   version: 1;
   disabled: Exclusion[];
   /** Shell command that opens the capture directory; absent means the default. */
@@ -56,12 +89,21 @@ export async function loadPreferences(path: string): Promise<Preferences> {
   ) {
     throw new Error(`Invalid preferences at ${path}`);
   }
+  const presets = "presets" in value ? value.presets : undefined;
+  if (presets !== undefined && !validPresets(presets)) throw new Error(`Invalid presets at ${path}`);
   // An unusable editor falls back to the default rather than invalidating the exclusions.
-  return { version: 1, disabled: value.disabled, ...("editor" in value && isEditor(value.editor) ? { editor: value.editor } : {}) };
+  return { version: 1, disabled: value.disabled,
+    ...(presets ? { presets } : {}),
+    ...("editor" in value && isEditor(value.editor) ? { editor: value.editor } : {}) };
 }
 
 /** Merges exclusions into the file; `editor`, when given, replaces the saved editor command. */
-export async function savePreferences(path: string, disabled: Exclusion[], editor?: string): Promise<void> {
+export async function savePreferences(path: string, disabled: Exclusion[], editor?: string,
+  change?: { previous: Preset[]; next: Preset[] }): Promise<void> {
+  if (change) {
+    change = structuredClone(change);
+    if (!validPresets(change.next)) throw new Error("Invalid preset or duplicate name or assignment");
+  }
   if (!Array.isArray(disabled) || !disabled.every(isExclusion)) {
     throw new Error("Invalid exclusions: refusing to save preferences");
   }
@@ -79,6 +121,9 @@ export async function savePreferences(path: string, disabled: Exclusion[], edito
   let temporaryPath: string | undefined;
   try {
     const latest = await loadPreferences(path);
+    if (change && !isDeepStrictEqual(latest.presets ?? [], change.previous)) {
+      throw new Error("Presets changed in another session. Reopen /pi-context and retry.");
+    }
     const seen = new Set<string>();
     const merged: Exclusion[] = [];
     for (const { source, text, occurrence, count } of [...latest.disabled, ...additions]) {
@@ -92,7 +137,7 @@ export async function savePreferences(path: string, disabled: Exclusion[], edito
     const temporary = await open(candidate, "wx", 0o600);
     temporaryPath = candidate;
     try {
-      await temporary.writeFile(`${JSON.stringify({ version: 1, disabled: merged, editor: editor ?? latest.editor }, null, 2)}\n`, "utf8");
+      await temporary.writeFile(`${JSON.stringify({ ...latest, disabled: merged, editor: editor ?? latest.editor, presets: change?.next ?? latest.presets }, null, 2)}\n`, "utf8");
       await temporary.sync();
     } finally {
       await temporary.close();
