@@ -54,7 +54,11 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
     const accent = (s: string) => theme.fg("accent", s);
     const muted = (s: string) => theme.fg("muted", s);
     const startup = nav.tab === "Startup";
-    const max = Math.max(1, ...panel.items.map(item => item.chars ?? 0));
+    // Extensions have a textual on/off summary; only their tool children
+    // carry numeric costs. Include collapsed rows so expanding keeps the scale.
+    const scale = (items: Item[]): number => items.reduce((max, item) =>
+      Math.max(max, item.chars ?? 0, item.children ? scale(item.children) : 0), 1);
+    const max = scale(panel.items);
     let rows: Row[] = [];
     let index = 0;
     let detail = false;

@@ -10,6 +10,30 @@ import { branches, flatten } from "../src/startup.ts";
 initTheme("dark");
 const theme = { fg: (_: string, s: string) => s, bg: (_: string, s: string) => s, bold: (s: string) => s };
 
+test("expanding an extension scales the bars to its active tool definitions", async () => {
+  const nav: Navigation = { tab: "Extensions", selected: {}, split: false };
+  let menu!: Component;
+  const ctx = { ui: { custom: async (factory: any) => {
+    menu = factory({ terminal: { columns: 96, rows: 30 }, requestRender() {} }, theme, getKeybindings(), () => {});
+  } } } as unknown as ExtensionCommandContext;
+  await preview(ctx, nav, {
+    title: "Extensions", summary: "1 source", items: [{
+      id: "extension", label: "Example", value: "≈ 150   on", source: "fixture", raw: "two tools",
+      children: [
+        { id: "one", label: "first", chars: 400, raw: "one", source: "fixture" },
+        { id: "two", label: "second", chars: 200, raw: "two", source: "fixture" },
+      ],
+    }],
+  });
+  menu.handleInput!("\r");
+  const render = (width: number) => stripVTControlCharacters(menu.render(width).join("\n"));
+  assert.match(render(96), /first +━{16} +100/);
+  assert.match(render(96), /second +━{8}·{8} +50/);
+  assert.match(render(48), /second +50/);
+  menu.handleInput!("p");
+  assert.match(render(96), /│.*two tools/);
+});
+
 test("preview exposes mixed/inherited states and reads full branches without changing exclusions", async () => {
   const roots = branches([{ role: "system", content: `<project_instructions path="/example/AGENTS.md">\n# Rules\n- keep\n- omit\n${Array.from({ length: 45 }, (_, i) => `- Instruction ${i}`).join("\n")}\n</project_instructions>\n` }]);
   const nodes = flatten(roots);
