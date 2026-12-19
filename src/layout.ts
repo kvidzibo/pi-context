@@ -85,6 +85,7 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
     const toggle = tab === "Extensions" || (tab === "Instructions" && item.space);
     if (toggle && value === "on") value = good("● On");
     else if (toggle && value === "off") value = muted("○ Off");
+    else if (toggle && value === "new") value = accent("○ New");
     else if (tab === "Instructions") value = shortPath(value);
     else if (item.badge === "warning") value = warn(value);
     if (tab === "Extensions" || (tab === "Instructions" && item.chars !== undefined)) {

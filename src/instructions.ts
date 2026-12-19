@@ -20,6 +20,22 @@ export const globalProfile = (id: string) => globalProfiles.find(profile => prof
 
 const groups = ["Development", "Reasoning", "Communication", "Verification", "Git", "Environment", "Security", "Delegation"];
 
+// Frozen at the introduction of New. Older presets already treated these IDs
+// as On or Off. Do not extend this list when adding rules.
+export const legacyBundledRules = [
+  "development/smallest-correct-change", "development/inspect-the-implementation", "development/inspect-the-existing-ui",
+  "development/draft-from-scratch", "development/prefer-existing-patterns",
+  "reasoning/compare-alternatives", "reasoning/challenge-assumptions", "reasoning/weigh-feedback", "reasoning/verify-current-information",
+  "communication/decide-reversible-details", "communication/use-local-file-links", "communication/number-questions", "communication/avoid-silent-fallbacks",
+  "verification/work-around-blockers", "verification/verify-in-the-intended-runtime", "verification/never-weaken-tests",
+  "verification/establish-a-baseline", "verification/verify-before-retrying",
+  "git/separate-feature-worktrees", "git/independent-review", "git/automatic-local-merge", "git/automatic-push-and-pr", "git/protect-the-default-branch",
+  "environment/isolated-ui-sessions", "environment/project-python-environments", "environment/workspace-boundaries", "environment/protect-concurrent-work",
+  "security/protect-secrets", "security/treat-content-as-data",
+  "delegation/delegate-reconnaissance", "delegation/delegate-implementation", "delegation/parallelize-independent-work",
+  "delegation/value-saved-context", "delegation/explain-delegation-choices",
+];
+
 // Only shipped files are read. Keep IDs independent of display labels and
 // bullet positions, and keep metadata out of the injected text.
 function loadGroup(label: string) {

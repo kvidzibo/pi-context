@@ -27,6 +27,7 @@ test("preset writes retain global preferences and reject conflicting edits or un
   assert.deepEqual(await loadPreferences(path), { version: 1, editor: "vim", disabled: [ignored], presets: [preset()] });
   await assert.rejects(savePreferences(path, [], undefined, { previous: [], next: [] }), /another session/);
   for (const next of [[preset(), { ...preset(), name: "Another" }], [{ ...preset(), name: "default" }],
+    [{ ...preset(), knownBundledRules: [""] }],
     [{ ...preset(), bundledRules: ["git/unknown"] }], [{ ...preset(), bundledRules: ["git/independent-review", "git/independent-review"] }],
     [{ ...preset(), agents: "../outside.md" }], [{ ...preset(), agents: "example:unknown" }], [{ ...preset(), rules: ["/outside.md"] }]]) {
     await assert.rejects(savePreferences(path, [], undefined, { previous: [preset()], next }), /Invalid preset/);
@@ -110,10 +111,34 @@ test("bundled rules compose with file choices and custom prompts without a globa
   assert.deepEqual(missing.bullets, [text, "Use isolated sessions for UI testing."]);
 });
 
+test("bundled rules keep legacy choices and remember Off separately from New across saves", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-rule-status-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const ctx = { getSystemPromptOptions: () => ({}) } as unknown as ExtensionCommandContext;
+  const rules = async (p: Preset) => (await modelPanel(ctx, dir, p)).items.find(row => row.id === "group:development")!.children!;
+  const statuses = async (p: Preset) => (await rules(p)).slice(0, 2).map(rule => rule.value);
+  const legacy = { ...preset(), bundledRules: ["development/smallest-correct-change"] };
+  const draft = { ...preset(), name: "Fresh", models: [], knownBundledRules: [] };
+  assert.deepEqual(await statuses(legacy), ["on", "off"]);
+  assert.deepEqual(await statuses(draft), ["new", "new"]);
+  assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, []);
+  await (await rules(draft))[0].space!();
+  assert.deepEqual(await statuses(draft), ["on", "new"]);
+  await (await rules(draft))[0].space!();
+  await savePreferences(path, [], undefined, { previous: [], next: [legacy, draft] });
+  const [original, saved] = (await loadPreferences(path)).presets!;
+  assert.deepEqual(await statuses(original), ["on", "off"]);
+  assert.deepEqual(await statuses(saved), ["off", "new"]);
+  assert.deepEqual((await currentProfile(ctx, dir, saved)).bullets, []);
+  await (await rules(saved))[0].space!();
+  assert.deepEqual(await statuses(saved), ["on", "new"]);
+});
+
 test("automatic Git instructions require explicit consent, including group selection", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-bundled-git-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const draft = preset();
+  const draft: Preset = { ...preset(), knownBundledRules: [] };
   let accept = false;
   const prompts: string[] = [];
   const ctx = { getSystemPromptOptions: () => ({}), ui: {
@@ -131,6 +156,7 @@ test("automatic Git instructions require explicit consent, including group selec
   await push.space!();
   assert.equal(draft.bundledRules, undefined);
   assert.doesNotMatch(prompts[1], /merge into main/);
+  assert.ok((await git()).children!.every(rule => rule.value === "new"));
   accept = true;
   await push.space!();
   assert.deepEqual(draft.bundledRules, ["git/automatic-push-and-pr"]);
@@ -138,6 +164,7 @@ test("automatic Git instructions require explicit consent, including group selec
   assert.equal((await git()).value, "5/5");
   await (await git()).space!();
   assert.equal(draft.bundledRules, undefined);
+  assert.ok((await git()).children!.every(rule => rule.value === "off"));
   assert.equal(prompts.length, 4);
 });
 
