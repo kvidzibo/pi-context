@@ -111,8 +111,17 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   const note = current?.inherited ? "Excluded by parent. Restore the parent first."
     : current?.state === "mixed" ? "Partial: some items in this group are excluded."
     : current?.state === "off" ? "Excluded from startup. The source text is unchanged."
-    : panel.note ?? current?.hint ?? (current ? shortPath(current.source) : "No entries.");
-  const footer = wrapTextWithAnsi(muted(terminalSafe(note)), inner).slice(0, 2);
+    : panel.note ?? current?.hint ?? panel.hint ?? (current ? shortPath(current.source) : "No entries.");
+  const showRule = !split && tab === "Instructions" && current?.id.startsWith("rule:");
+  const footer = showRule && !panel.note ? [] : wrapTextWithAnsi(muted(terminalSafe(note)), inner).slice(0, 2);
+  const footerLimit = Math.max(0, available - header.length - 2);
+  if (showRule) {
+    // Replace the generic hint, but keep any warning and leave the selected row visible.
+    const rule = wrapTextWithAnsi(terminalSafe(current.raw), inner);
+    const room = footerLimit - footer.length;
+    if (room > 0 && rule.length > room) rule.splice(room - 1, rule.length, accent("… Enter to read"));
+    footer.push(...rule);
+  }
   // Wrap between shortcuts, never between a key and its action.
   function shortcuts(...pairs: [string, string | undefined][]) {
     let line = "";
@@ -137,7 +146,7 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   // Section headings occupy screen lines, not keyboard positions. Compute the viewport
   // in screen lines so the selection stays visible even across several short groups.
   // On very short terminals, reserve a row for the selection before secondary hints.
-  footer.splice(Math.max(0, available - header.length - 2));
+  footer.splice(footerLimit);
   const height = Math.max(1, available - header.length - footer.length - 1);
   const sections = rows.filter(row => row.item.section).length;
   const separate = rows.length + 2 * sections - 1 <= height;

@@ -82,7 +82,7 @@ On a named preset, press **a** for the following actions:
 
 ### Instructions
 
-**Bundled rules** are off by default. Edit a named preset, open **Instructions** and press **Enter** to expand a [group](instructions/): Development, Reasoning, Communication, Verification, Git, Environment or Delegation. Press **Space** on a rule to toggle it, or on a group to enable all its rules (disable all if already full). **p** previews the text. The token estimate is for the entire row, even when off; the preset total reflects your selections. Enabling automatic Git merges or pushes asks for confirmation.
+**Bundled rules** are off by default. Edit a named preset, open **Instructions** and press **Enter** to expand a [group](instructions/): Development, Reasoning, Communication, Verification, Git, Environment or Delegation. Press **Space** on a rule to toggle it, or on a group to enable all its rules (disable all if already full). Highlight a rule to read its text below the list. **Enter** opens the full text if space is tight. **p** toggles a side preview on wide terminals. The token estimate is for the entire row, even when off; the preset total reflects your selections. Enabling automatic Git merges or pushes asks for confirmation.
 
 **Ctrl+S** saves individual rule IDs, so newly added rules stay off. Bundled rules work with any model, even without a global AGENTS.md. They supplement rule files and global instructions rather than replacing them. To use just a few rules instead of a full global profile, set **Global AGENTS.md** to **Off** and enable the rules you want. Project instructions stay in place.
 

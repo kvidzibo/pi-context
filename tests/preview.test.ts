@@ -1,9 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { initTheme, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { preview, type Navigation } from "../src/preview.ts";
+import { modelPanel } from "../src/models.ts";
+import { defaultPreset } from "../src/preferences.ts";
 import { startupPanel } from "../src/tree.ts";
 import { branches, flatten } from "../src/startup.ts";
 
@@ -33,6 +38,44 @@ test("extensions separate token estimates from declaration and enablement states
   assert.match(render(48), /second +50/);
   menu.handleInput!("p");
   assert.match(render(96), /│.*two tools/);
+});
+
+test("the bundled rule footer follows selection and wraps without duplicating split preview", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-rule-footer-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const nav: Navigation = { tab: "Instructions", selected: { Instructions: "group:delegation" }, split: false };
+  let menu!: Component;
+  const terminal = { columns: 54, rows: 24 };
+  const ctx = { getSystemPromptOptions: () => ({}), ui: { custom: async (factory: any) => {
+    menu = factory({ terminal, requestRender() {} }, theme, getKeybindings(), () => {});
+  } } } as unknown as ExtensionCommandContext;
+  const panel = await modelPanel(ctx, dir, { ...defaultPreset(), name: "Draft" });
+  const [first, second] = panel.items.find(item => item.id === "group:delegation")!.children!;
+  await preview(ctx, nav, panel);
+  const render = () => {
+    const lines = menu.render(terminal.columns);
+    assert.ok(lines.length <= terminal.rows - 2 && lines.every(line => visibleWidth(line) <= terminal.columns));
+    return stripVTControlCharacters(lines.join("\n"));
+  };
+  const footer = () => render().split(/^  ──.*$/m).at(-1)!.replace(/\s+/g, " ");
+  menu.handleInput!("\r");
+  assert.match(footer(), /Bundled rules add/);
+  menu.handleInput!("\x1b[B");
+  assert.ok(footer().includes(first.raw));
+  menu.handleInput!("\x1b[B");
+  assert.ok(footer().includes(second.raw));
+  assert.match(render(), /› +Delegate implementation/);
+  panel.note = "Forced prompt overrides these rules.";
+  assert.match(footer(), /Forced prompt/);
+  assert.ok(footer().includes(second.raw));
+  terminal.rows = 14;
+  assert.match(render(), /› +Delegate implementation/);
+  assert.match(footer(), /….*Enter/);
+  terminal.rows = 32;
+  terminal.columns = 120;
+  menu.handleInput!("p");
+  assert.match(render(), /│ +When the/);
+  assert.doesNotMatch(footer(), /When the/);
 });
 
 test("long Startup labels leave room for states and token counts at 76 columns", async () => {
