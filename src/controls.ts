@@ -40,10 +40,11 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       if (entry.customType === SNAPSHOT && Array.isArray(entry.data)) snapshot = structuredClone(entry.data);
     }
     if (!restored) persist();
-    updateStatus(ctx);
+    await recount(ctx);
   }
   pi.on("session_start", async (_event, ctx) => restore(ctx));
   pi.on("session_tree", async (_event, ctx) => restore(ctx));
+  pi.on("model_select", async (_event, ctx) => { if (!snapshot) await recount(ctx); });
   pi.on("before_agent_start", (event) => {
     // Pi reapplies forced prompts after context_with_system, so filter the override too.
     forcedOriginal = event.systemPromptOptions.forceSystemPrompt;
@@ -80,6 +81,12 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     return [{ role: "system", content: provisional ?? ctx.getSystemPrompt(), toolsAdded: pi.getAllTools().filter((tool) => active.has(tool.name) && tool.exposure !== "hidden")
       .map(({ name, description, parameters }) => ({ name, description, parameters })) }, ...messages];
   }
+  async function recount(ctx: ExtensionContext) {
+    if (!snapshot && disabled.length && ctx.mode === "tui") {
+      const provisional = provisionalPrompt(ctx, agentDir, await currentProfile(ctx, agentDir));
+      updateStatus(ctx, branches(initial(ctx, provisional)));
+    } else updateStatus(ctx);
+  }
   function updateStatus(ctx: ExtensionContext, roots?: Branch[]) {
     if (ctx.mode !== "tui") return;
     const off = new Set(disabled.map(exclusionKey));
@@ -105,6 +112,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     const provisional = snapshot ? undefined : provisionalPrompt(ctx, agentDir, profile);
     const roots = branches(initial(ctx, provisional));
     const replacement = replacementSource(agentDir, profile, roots);
+    updateStatus(ctx, roots);
     // Start with Pi's structured sections visible, but remember an explicit fold.
     if (!expanded.has("initial-layout")) {
       expanded.add("initial-layout");

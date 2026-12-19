@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { terminalSafe } from "./capture.ts";
 import { defaultFolder, resolveRulesDir, saveFolders, type Folder } from "./config.ts";
 import { loadProfile, type Profile } from "./profile.ts";
@@ -36,19 +36,27 @@ const errors = (p: Profile) => [
   p.agentsError && "Global AGENTS.md unchanged: " + p.agentsError,
 ].filter(Boolean).join("; ");
 
-export function currentProfile(ctx: ExtensionCommandContext, agentDir: string) {
-  const global = ctx.getSystemPromptOptions().contextFiles?.some(file => file.path === globalPath(agentDir));
+// Lifecycle events have only a rendered prompt; commands also expose the
+// structured inputs. Use Pi's file boundary for status recounts on reload.
+type PromptContext = ExtensionContext & Partial<Pick<ExtensionCommandContext, "getSystemPromptOptions">>;
+const globalOpen = (agentDir: string) => `<project_instructions path="${globalPath(agentDir)}">\n`;
+
+export function currentProfile(ctx: PromptContext, agentDir: string) {
+  const options = ctx.getSystemPromptOptions?.();
+  const global = options ? options.contextFiles?.some(file => file.path === globalPath(agentDir))
+    : ctx.getSystemPrompt().includes(globalOpen(agentDir));
   return loadProfile(agentDir, ctx.model, !!global);
 }
 
 // Before the first request Pi exposes base prompt inputs but not the prompt
 // builder. Project only known changes onto the rendered copy; never replay hooks.
-export function provisionalPrompt(ctx: ExtensionCommandContext, agentDir: string, profile: Profile) {
+export function provisionalPrompt(ctx: PromptContext, agentDir: string, profile: Profile) {
   let text = ctx.getSystemPrompt();
-  const options = ctx.getSystemPromptOptions();
-  if (options.forceSystemPrompt !== undefined) return options.forceSystemPrompt;
+  const options = ctx.getSystemPromptOptions?.();
+  if (options?.forceSystemPrompt !== undefined) return options.forceSystemPrompt;
   if (profile.bullets.length) {
-    if (options.customPrompt) {
+    const custom = options ? options.customPrompt : text.includes("\n<cwd>\n") && !text.includes("</tools>\n\n<rules>");
+    if (custom) {
       const section = "<model_rules>\n" + bullets(profile) + "\n</model_rules>";
       if (!text.includes(section)) text += "\n\n" + section;
     } else {
@@ -62,11 +70,17 @@ export function provisionalPrompt(ctx: ExtensionCommandContext, agentDir: string
         });
     }
   }
-  const global = options.contextFiles?.find(file => file.path === globalPath(agentDir));
-  if (profile.replacement && global) {
-    const block = (content: string) => `<project_instructions path="${global.path}">\n${content}\n</project_instructions>`;
-    const replacement = block(profile.replacement.content);
-    text = text.replace(block(global.content), () => replacement);
+  if (profile.replacement) {
+    const open = globalOpen(agentDir);
+    const close = "\n</project_instructions>";
+    const start = text.indexOf(open);
+    if (start < 0) return text;
+    const at = start + open.length;
+    const content = options?.contextFiles?.find(file => file.path === globalPath(agentDir))?.content;
+    const end = content !== undefined ? at + content.length : text.indexOf(close, at);
+    if (end >= at && text.startsWith(close, end) && (content === undefined || text.startsWith(content, at))) {
+      text = text.slice(0, at) + profile.replacement.content + text.slice(end);
+    }
   }
   return text;
 }

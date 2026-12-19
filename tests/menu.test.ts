@@ -110,6 +110,31 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   };
 }
 
+test("reload recounts model exclusions from the rendered event prompt before the first request", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-recount-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, "model-rules"));
+  await mkdir(join(dir, "model-agents"));
+  await writeFile(join(dir, "model-rules/model.md"), "- Extra");
+  await writeFile(join(dir, "model-agents/model.md"), "Instead\nMore");
+  const base = '<tools>\n</tools>\n\n<rules>\n- Base\n</rules>\n\n<docs>\n</docs>\n' +
+    `<project_instructions path="${join(dir, "AGENTS.md")}">\nOriginal\nMore\n</project_instructions>`;
+  const projected = base.replace("- Base", "- Base\n- Extra").replace("Original", "Instead");
+  const nodes = (content: string) => flatten(branches([{ role: "system", content }]));
+  const disabled = [...nodes(base), ...nodes(projected)]
+    .filter(node => ["Original", "Instead", "- Extra"].includes(node.raw.trim())).map(node => node.exclusion);
+  const app = setup(dir, [{ type: "context-controls", data: { disabled } }]);
+  Reflect.deleteProperty(app.ctx, "getSystemPromptOptions"); // Lifecycle events expose only rendered text.
+  app.ctx.getSystemPrompt = () => base;
+  await app.emit("session_start");
+  assert.equal(app.statuses.get("pi-context"), "󰈉 2 −4 tok");
+  await app.emit("session_tree");
+  assert.equal(app.statuses.get("pi-context"), "󰈉 2 −4 tok");
+  Object.assign(app.ctx, { model: { provider: "test", id: "other" } });
+  await app.emit("model_select");
+  assert.equal(app.statuses.get("pi-context"), "󰈉 1 −3 tok");
+});
+
 test("the footer follows effective exclusions, not stale settings or nested duplicates", async () => {
   const system = { role: "system", content: "keep\n# Rules\n- skip\n- ok\n", toolsAdded: [{ name: "read" }] };
   const custom = { role: "custom", customType: "project", content: "x".repeat(6700) };
