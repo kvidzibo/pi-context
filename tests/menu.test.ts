@@ -187,12 +187,13 @@ test("bundled groups expand, toggle individually and save only the selected rule
   app.previewKeys(down, "\r", "\t", "\r", down, " ", up, " ", " ", down, "\r", "p", "\x13");
   await app.command();
   const screens = app.menus.join("\n");
-  assert.match(screens, /▸ Development +· +5 new +\d+ +0\/5/);
+  assert.match(screens, /▸ Development +· +6 new +\d+ +0\/6/);
   assert.match(screens, /Smallest correct change +16 +○ New/);
-  assert.match(screens, /▾ Development +· +4 new +\d+ +1\/5/);
-  assert.match(screens, /▾ Development +\d+ +5\/5/);
-  assert.match(screens, /▾ Development +\d+ +0\/5/);
-  assert.match(screens, /▾ Development +\d+ +1\/5\s+› +Smallest correct change +16 +● On/);
+  assert.match(screens, /Visual drafts +\d+ +○ New/);
+  assert.match(screens, /▾ Development +· +5 new +\d+ +1\/6/);
+  assert.match(screens, /▾ Development +\d+ +6\/6/);
+  assert.match(screens, /▾ Development +\d+ +0\/6/);
+  assert.match(screens, /▾ Development +\d+ +1\/6\s+› +Smallest correct change +16 +● On/);
   assert.match(screens, /Inspect the implementation +\d+ +○ Off/);
   assert.match(screens, /Make the smallest correct change\. Preserve unrelated work\./);
   const settings = join(dir, "context-settings.json");
