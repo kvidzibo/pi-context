@@ -64,7 +64,7 @@ In `model-agents/`, the most specific matching Markdown file replaces **only the
 
 ### Extensions
 
-The Extensions tab estimates currently active declaration sizes before loadout. A dash means no known active definition, not zero cost. Tool schemas are read-only. The tab also lists discovered user extensions, including disabled ones. Space on a writable extension asks for confirmation before updating the user-level Pi filters; run `/reload` to apply. Project, temporary and built-in entries are read-only. The manager excludes itself. If a change would affect other resources it is rolled back; use `pi config` for more complex filters.
+The Extensions tab estimates currently active declaration sizes before loadout. A dash means no known active definition, not zero cost. Tool schemas are read-only. The tab also lists discovered user extensions, including disabled ones. Space on a writable extension asks for confirmation before updating the user-level Pi filters; run `/reload` to apply. Project, temporary and built-in entries are read-only. The manager excludes itself. Pi resolves the proposed settings in memory before saving. If a change would affect other resources it is rejected without writing; use `pi config` for more complex filters.
 
 ### Request capture
 

@@ -5,6 +5,25 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { loadToggles } from "../src/toggle.ts";
 
+test("a rejected top-level toggle leaves settings without an extensions key untouched", async t => {
+  const root = mkdtempSync(join(tmpdir(), "pi-context-toggle-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const agentDir = join(root, "agent");
+  const dir = join(agentDir, "extensions");
+  mkdirSync(dir, { recursive: true });
+  const path = join(agentDir, "settings.json");
+  const before = '{"theme":"dark"}\n';
+  writeFileSync(path, before);
+  writeFileSync(join(dir, "a.ts"), "export default () => {};\n");
+  const toggles = await loadToggles(root, agentDir);
+  const target = toggles.resources.find(r => r.path === join(dir, "a.ts"))!;
+  // A second resource appears while the menu is open, invalidating the trial.
+  writeFileSync(join(dir, "b.ts"), "export default () => {};\n");
+  await assert.rejects(toggles.set(target, false), /pi config/);
+  assert.equal(readFileSync(path, "utf8"), before);
+  assert.equal(target.enabled, true);
+});
+
 test("The Pi package resolver disables and re-enables user extensions and package extensions in Pi settings", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "pi-extension-manager-toggle-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
