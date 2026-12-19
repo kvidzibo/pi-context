@@ -34,6 +34,14 @@ interface List {
   available: number;
 }
 
+export function menuHeader(theme: Theme, tabs: readonly Tab[], tab: Tab, width: number) {
+  const strip = tabs.map((t, i) => {
+    const name = width >= 60 ? t : ["Pres", "Start", "Rules", "Ext", "Rec"][i];
+    return t === tab ? theme.fg("accent", theme.bold(`[${name}]`)) : theme.fg("muted", name);
+  }).join(width >= 64 ? "   " : " ");
+  return (width >= 78 ? theme.bold("pi-context") + theme.fg("dim", "   │   ") : "") + strip;
+}
+
 export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max, width, available }: List) {
   const accent = (s: string) => theme.fg("accent", s);
   const muted = (s: string) => theme.fg("muted", s);
@@ -47,11 +55,7 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   const left = split ? Math.floor(inner * 0.46) : inner;
   const right = inner - left - 5;
   const compact = available < 15 || (available <= 18 && (tab === "Startup" || tab === "Extensions"));
-  const strip = tabs.map((t, i) => {
-    const name = width >= 60 ? t : ["Pres", "Start", "Rules", "Ext", "Rec"][i];
-    return t === tab ? accent(theme.bold(`[${name}]`)) : muted(name);
-  }).join(width >= 64 ? "   " : " ");
-  const header = [(width >= 78 ? theme.bold("pi-context") + dim("   │   ") : "") + strip];
+  const header = [menuHeader(theme, tabs, tab, width)];
   if (!compact) header.push("");
   let title = terminalSafe(panel.title);
   let summary = terminalSafe(panel.summary);
@@ -101,7 +105,8 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
         value = cost + align(delta, 9);
       } else {
         const state = item.inherited ? "Inherited" : item.state === "off" ? "Excluded" : item.state === "mixed" ? "Partial" : "";
-        value = (state ? warn(state) + (bar ? "   " : " ") : "") + cost;
+        const badge = state ? warn(state) : item.description?.overridden ? good("Override") : "";
+        value = (badge ? badge + (bar ? "   " : " ") : "") + cost;
       }
     }
     if (tab === "Capture" && (item.id === "open" || item.id === "capture")) value = accent(value);
@@ -132,7 +137,7 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   }
   const enter = current?.children?.length ? expanded.has(current.id) ? "collapse" : "expand"
     : current?.enter ? current.enterLabel ?? "change" : current ? "read" : undefined;
-  shortcuts(["Enter", enter], ["Space", current?.space && current.spaceLabel],
+  shortcuts(["e", current?.description && "edit description"], ["Enter", enter], ["Space", current?.space && current.spaceLabel],
     ["Ctrl+S", panel.save && (panel.saveLabel ?? "save preset")], ["a", panel.actions && (panel.actionsLabel ?? "actions")]);
   shortcuts(["↑↓", "move"], ["Tab", "section"], ["p", split ? "hide preview" : "preview"],
     ["v", current && width >= 80 ? "full view" : undefined], ["Esc", panel.back ? panel.backLabel ?? "presets" : "close"]);
@@ -176,7 +181,8 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
     const entry = body[start + i];
     const line = typeof entry === "number" ? rowLine(rows[entry], entry === index) : entry ?? "";
     const more = i === count - 1 && (info.length > count || preview.length > 4096);
-    lines.push(!split ? line : line + spaces(left - visibleWidth(line)) + dim("  │  ") + (more ? accent("…  v full view") : info[i] ?? ""));
+    const fullView = current?.description?.overridden ? "…  e full override" : "…  v full view";
+    lines.push(!split ? line : line + spaces(left - visibleWidth(line)) + dim("  │  ") + (more ? accent(fullView) : info[i] ?? ""));
   }
   const position = body.length > height ? `  ${index + 1} of ${rows.length}` : "";
   lines.push(dim("─".repeat(Math.max(0, inner - position.length))) + muted(position), ...footer);

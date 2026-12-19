@@ -1,6 +1,6 @@
 import { basename, dirname } from "node:path";
 import type { SourceInfo, ToolInfo } from "@earendil-works/pi-coding-agent";
-import type { Exclusion } from "./preferences.ts";
+import type { Exclusion, Preset } from "./preferences.ts";
 import { tokens, type Item, type Panel } from "./preview.ts";
 import { exclusionKey, type Branch } from "./startup.ts";
 
@@ -31,7 +31,7 @@ function title(node: Branch): string {
 // Costs are computed on the same exact matches as filtering. A parent includes
 // its children plus its own wrapper; a disabled subtree is subtracted only once.
 export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclusion[] | undefined, expanded: Set<string>,
-  save: (changed: boolean) => void, captured: boolean, replacement?: { original: string; path: string }): Panel {
+  save: (changed: boolean) => void, captured: boolean, replacement?: { original: string; path: string }, preset?: Preset): Panel {
   const off = new Set(disabled?.map(exclusionKey));
   const byName = new Map(tools.map(tool => [tool.name, tool]));
   function visit(node: Branch, inherited = false): Item {
@@ -39,7 +39,7 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
     const excluded = inherited || off.has(key);
     const children = node.children.map(child => visit(child, excluded));
     const mixed = children.some(child => child.state !== "on");
-    const chars = excluded ? 0 : node.raw.length - children.reduce((n, child) => n + child.raw.length - child.chars!, 0);
+    const chars = excluded ? 0 : (node.override?.chars ?? node.raw.length) - children.reduce((n, child) => n + child.raw.length - child.chars!, 0);
     const item: Item = {
       id: node.id, label: title(node), source: node.source, raw: node.raw, chars, children, inherited,
       state: excluded ? "off" : mixed ? "mixed" : "on", spaceLabel: excluded ? "restore" : "exclude",
@@ -72,6 +72,13 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
     const source = tool.sourceInfo;
     const group = coreTool(tool.name, source) ? "builtin:" : source.path;
     item.source = source.path;
+    if (preset && item.state !== "off") {
+      item.description = { preset, tool, overridden: !!root.override };
+      if (root.override) {
+        item.preview = "Override · " + tokens(root.raw.length) + " → " + tokens(root.override.chars) + " tokens\n\n" + root.override.description;
+        item.hint = "Description overridden. v reads the original.";
+      }
+    }
     declarations.set(item, root.exclusion);
     if (!groups.has(group)) groups.set(group, []);
     groups.get(group)!.push(item);
@@ -101,7 +108,9 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
   const saved = original - remaining;
   return {
     title: captured ? "Captured snapshot" : "Default  ·  Read-only baseline",
-    savings: saved ? tokens(saved) + " saved" : undefined, summary: "≈ " + tokens(remaining) + " tokens",
+    savings: saved > 0 ? tokens(saved) + " saved" : undefined,
+    summary: (saved < 0 ? tokens(-saved) + " added   " : "") + "≈ " + tokens(remaining) + " tokens",
+    startupChars: remaining,
     items, expanded, onExpand: () => save(false),
   };
 }

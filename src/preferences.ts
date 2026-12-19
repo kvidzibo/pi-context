@@ -11,11 +11,22 @@ export interface Exclusion {
   count: number;
 }
 
+export interface DescriptionOverride {
+  name: string;
+  source: string;
+  text: string;
+}
+
+export function validDescription(value: unknown): value is string {
+  return typeof value === "string" && !!value.trim() && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(value);
+}
+
 export interface Preset {
   name: string;
   models: string[];
   disabled: Exclusion[];
   rules: "auto" | string[];
+  descriptions?: DescriptionOverride[];
   bundledRules?: string[];
   /** IDs that no longer show as New, including rules toggled back off. Absent on legacy presets. */
   knownBundledRules?: string[];
@@ -45,10 +56,22 @@ function validPresets(value: unknown): value is Preset[] {
     Array.isArray(p.models) && p.models.every((m: unknown) => isEditor(m) && m.includes("/") && unique(models, m)) &&
     Array.isArray(p.disabled) && p.disabled.every(isExclusion) &&
     (p.rules === "auto" || (Array.isArray(p.rules) && p.rules.every(file))) &&
+    (p.descriptions === undefined || validOverrides(p.descriptions)) &&
     (p.bundledRules === undefined || validBundledRules(p.bundledRules)) &&
     (p.knownBundledRules === undefined || (Array.isArray(p.knownBundledRules) && p.knownBundledRules.every(isEditor))) &&
     (["auto", "original", "off"].includes(p.agents) || globalProfile(p.agents) !== undefined || file(p.agents)) &&
     Array.isArray(p.disabledExtensions) && p.disabledExtensions.every((v: unknown) => isEditor(v) && isAbsolute(v)));
+}
+
+function validOverrides(value: unknown): boolean {
+  const seen = new Set<string>();
+  return Array.isArray(value) && value.every(item => {
+    if (!item || !isEditor(item.name) || !isEditor(item.source) || !validDescription(item.text)) return false;
+    const id = JSON.stringify([item.name, item.source]);
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
 }
 
 export interface Preferences {

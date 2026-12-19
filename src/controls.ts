@@ -10,6 +10,7 @@ import { modelRules, currentProfile, provisionalPrompt, replacementSource } from
 import type { Profile } from "./profile.ts";
 import { renderBreakdown, startupCosts, type Breakdown } from "./breakdown.ts";
 import { startupPanel } from "./tree.ts";
+import { applyDescriptions, descriptionFor } from "./descriptions.ts";
 import { confirmAction, type Panel } from "./preview.ts";
 import { analyse, removalRequest } from "./provenance.ts";
 
@@ -137,7 +138,9 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       pi.appendEntry(SNAPSHOT, snapshot);
     }
     // A later model selection or a failed footer projection must not change this request.
-    const messages = filterStartup(event.messages, active?.disabled ?? [], snapshot);
+    const filtered = filterStartup(event.messages, active?.disabled ?? [], snapshot);
+    const messages = active?.descriptions?.length
+      ? applyDescriptions(filtered, pi.getAllTools(), active.descriptions) : filtered;
     if (firstCapture) await recount(ctx).catch(error => warn(ctx, error));
     return { messages };
   });
@@ -163,8 +166,15 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     const names = new Set(pi.getActiveTools());
     const tools = [...pi.getAllTools().filter(t => names.has(t.name)), ...loadout.omitted]
       .filter(t => t.exposure !== "hidden" && (!preset?.disabledExtensions.length || !preset.disabledExtensions.includes(real(t.sourceInfo.path))));
+    const descriptions = new Map<string, string>();
+    if (preset?.descriptions?.length) {
+      for (const tool of tools) {
+        const text = descriptionFor(tool, preset.descriptions);
+        if (text !== undefined) descriptions.set(tool.name, text);
+      }
+    }
     const roots = branches([{ role: "system", content: prompt,
-      toolsAdded: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) }, ...startupMessages(ctx)]);
+      toolsAdded: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) }, ...startupMessages(ctx)], descriptions);
     return { profile, roots, tools };
   }
   function costs(ctx: ExtensionContext, profile: Profile, preset?: Preset) {
@@ -216,7 +226,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     }
     const result = startupPanel(roots, tools, preset?.disabled, layout, () => {
       if (!preset) persist();
-    }, !!captured, replacement);
+    }, !!captured, replacement, preset);
     if (!preset) {
       result.note = captured ? "Session snapshot, not the Default baseline."
         : "Read-only baseline. Save a named copy to customize it.";

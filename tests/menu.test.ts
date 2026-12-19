@@ -495,6 +495,62 @@ test("the footer compares live presets against clean Default even after snapshot
   assert.equal(systemPromptOptions.forceSystemPrompt, "two\n");
 });
 
+test("edit a preset tool description, project its cost and override only matching request declarations", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-description-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const preset = { name: "Minimal", models: ["test/model"], agents: "off", rules: [], disabled: [], disabledExtensions: [] };
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  const original = { name: "codemode", description: "Verbose description of the sandbox.", parameters: { type: "object" } };
+  const tool = { ...original, sourceInfo: { path: "builtin:codemode" } };
+  const app = setup(dir);
+  app.tools.push(tool);
+  await app.emit("session_start");
+  const open = ["\r", "\x1b[F", "\r", "\x1b[B", "e"];
+  app.previewKeys(...open, "\x1bOR", "\x13", "JS", "\r", "only", "\x1bOQ", "p", "\x13");
+  await app.command();
+  const text = "JS\nonly";
+  const projected = JSON.stringify({ ...original, description: text }).length;
+  assert.match(app.menus.join("\n"), /Enter a description or restore/);
+  assert.ok(app.menus.some(screen => screen.includes("Override · ") && screen.includes("→ " + Math.ceil(projected / 4) + " tokens")));
+  assert.deepEqual((await loadPreferences(path)).presets![0].descriptions, [
+    { name: tool.name, source: tool.sourceInfo.path, text },
+  ]);
+  const resumed = setup(dir);
+  resumed.tools.push(tool);
+  await resumed.emit("session_start");
+  const declaration = { ...original, constrainedSampling: { type: "grammar" } };
+  const system = { role: "system", content: "", toolsAdded: [declaration] };
+  const patch = { ...system, toolsAdded: [{ ...original, description: original.description + "\n\nCodemode: result" }] };
+  const messages = [system, { role: "user", content: original.description }, patch];
+  const run = async () => (await resumed.emit("context_with_system", { messages })).messages;
+  const result = await run();
+  assert.deepEqual(result[0].toolsAdded, [{ ...declaration, description: text }]);
+  assert.equal(result[2].toolsAdded[0].description, text + "\n\nCodemode: result");
+  assert.deepEqual(result[1], messages[1]);
+  assert.equal(declaration.description, original.description);
+  assert.equal(tool.description, original.description);
+  assert.deepEqual(resumed.entries.find(e => e.type === "context-startup")!.data, [system]);
+  resumed.ctx.model!.id = "unassigned";
+  await resumed.emit("model_select");
+  assert.deepEqual(await run(), messages, "Default has no overrides");
+  resumed.ctx.model!.id = "model";
+  await resumed.emit("model_select");
+  resumed.tools[0] = { ...tool, sourceInfo: { path: "/another/source" } };
+  assert.deepEqual(await run(), messages);
+  resumed.tools[0] = tool;
+  resumed.previewKeys(...open, "\x1bOS", "\x1b", " ", "\x13");
+  await resumed.command();
+  const excluded = (await loadPreferences(path)).presets![0];
+  assert.equal(excluded.descriptions![0].text, text, "cancel and exclusion keep the saved description");
+  const exact = { ...system, toolsAdded: [original] };
+  assert.deepEqual((await resumed.emit("context_with_system", { messages: [exact] })).messages[0].toolsAdded, []);
+  resumed.previewKeys(...open.slice(0, -1), " ", "e", "\x1bOS", "\x13");
+  await resumed.command();
+  assert.deepEqual((await loadPreferences(path)).presets, [preset]);
+  assert.deepEqual(await run(), messages);
+});
+
 test("a failed first-request preset projection cannot bypass filtering", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-footer-filter-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

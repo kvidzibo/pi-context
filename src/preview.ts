@@ -1,6 +1,8 @@
-import { DynamicBorder, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { DynamicBorder, type ExtensionCommandContext, type ToolInfo } from "@earendil-works/pi-coding-agent";
 import { ScrollView, Text, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 import { renderList } from "./layout.ts";
+import { editDescription } from "./description-editor.ts";
+import type { Preset } from "./preferences.ts";
 import { normalizedText } from "./startup.ts";
 import { terminalSafe } from "./capture.ts";
 
@@ -21,6 +23,7 @@ export interface Item {
   enterLabel?: string;
   hint?: string;
   preview?: string;
+  description?: { preset: Preset; tool: ToolInfo; overridden: boolean };
   source: string;
   raw: string;
   chars?: number;
@@ -39,6 +42,7 @@ export interface Panel {
   hint?: string;
   banner?: string;
   savings?: string;
+  startupChars?: number;
   unsaved?: boolean;
   actionsLabel?: string;
   saveLabel?: string;
@@ -173,6 +177,8 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
         else if (matchesKey(data, "p")) {
           if (tui.terminal.columns < 80 && item) read(item);
           else nav.split = !nav.split;
+        } else if (matchesKey(data, "e") && item?.description && panel.save) {
+          return activate(() => editDescription(ctx, item, panel, tabs));
         } else if (matchesKey(data, "a") && panel.actions) return activate(() => panel.actions!(item?.id));
         else if (matchesKey(data, "ctrl+s") && panel.save) return activate(panel.save);
         else if (keys.matches(data, "tui.select.up")) select(index - 1);
