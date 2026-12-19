@@ -63,7 +63,10 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
         else statuses.set(key, text);
       },
       async confirm() { return confirm; },
-      async select(_prompt: string, choices: string[]) { return choices[action]; },
+      async select(_prompt: string, choices: string[]) {
+        if (choices[0] === "Cancel" || choices[0] === "Keep editing") return choices[confirm ? 1 : 0];
+        return choices[action];
+      },
       async editor(_title: string, prefill: string) { prefills.push(prefill); return folder; },
       notify(message: string) { notices.push(message); },
       setWidget(_key: string, factory: any) {
@@ -249,7 +252,12 @@ test("Default startup stays read-only across legacy sessions, snapshots, forced 
   await app.command();
   const screens = app.menus.join("\n");
   assert.match(screens, /Captured snapshot/);
-  assert.doesNotMatch(screens, /Space exclude|Save exclusions|\[off\]/);
+  assert.match(screens, /a snapshot/);
+  const snapshot = app.menus.find(menu => menu.includes("Captured snapshot"))!;
+  assert.match(snapshot, /a Default/);
+  assert.match(snapshot, /Esc Default/);
+  assert.doesNotMatch(snapshot, /Ctrl\+S/);
+  assert.doesNotMatch(screens, /Space exclude|Save exclusions|Excluded/);
   assert.deepEqual((await loadPreferences(join(dir, "context-settings.json"))).presets, [
     { name: "Copy", models: [], rules: [], agents: "original", disabled: [], disabledExtensions: [] },
   ]);
@@ -308,7 +316,9 @@ test("startup branches filter only exact source matches and persist across reque
   await app.emit("context_with_system", { messages });
   app.previewKeys("\t", "\x1b[32u", "\x1b[118u", "\x1b", "\x13");
   await app.command();
-  assert.match(app.menus.join("\n"), /\[off\]/);
+  assert.match(app.menus.join("\n"), /Excluded/);
+  assert.match(app.menus.join("\n"), /Unsaved/);
+  assert.match(app.menus.join("\n"), /saved +≈/);
   assert.equal((await app.emit("context_with_system", { messages })).messages[0].sections.project_context, "");
   const resumed = setup(directory, app.sessionEntries);
   resumed.ctx.getSystemPrompt = app.ctx.getSystemPrompt;
@@ -359,8 +369,8 @@ test("edit and assign a preset, compare with Default and switch models after a c
   app.ctx.ui.input = async () => "Light";
   app.previewKeys("\x1b[B", "\r", " ", "\x13");
   await app.command();
-  assert.match(app.menus.at(-1)!, /Light.*0  -100%/);
-  assert.match(app.menus.at(-1)!, /Default.*4  base/);
+  assert.match(app.menus.at(-1)!, /Light.*0 +-100%/);
+  assert.match(app.menus.at(-1)!, /Default.*4 +base/);
   const settings = join(dir, "context-settings.json");
   assert.deepEqual((await loadPreferences(settings)).presets![0], {
     name: "Light", models: [], agents: "original", rules: [], disabled: [branches(messages)[0].exclusion], disabledExtensions: [],
@@ -386,6 +396,29 @@ test("edit and assign a preset, compare with Default and switch models after a c
   await resumed.command();
   assert.deepEqual((await resumed.emit("context_with_system", { messages })).messages, messages, "save replaces the exclusion list");
   assert.equal(resumed.statuses.get("pi-context"), "󰌨 Light 0 tok (0%)");
+});
+
+test("deletion shows its assignment impact and keeps the preset unless explicitly confirmed", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-delete-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const preset = { name: "Lean", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  const app = setup(dir);
+  let cancel = true;
+  app.ctx.ui.select = async (prompt, choices) => {
+    if (prompt.startsWith("Manage preset")) return "Delete";
+    assert.match(prompt, /test\/model will use Default/);
+    assert.deepEqual(choices, ["Cancel", "Delete preset"]);
+    return choices[cancel ? 0 : 1];
+  };
+  app.previewKeys("a");
+  await app.command();
+  assert.deepEqual((await loadPreferences(path)).presets, [preset]);
+  cancel = false;
+  app.previewKeys("a");
+  await app.command();
+  assert.deepEqual((await loadPreferences(path)).presets, []);
 });
 
 test("the footer compares live presets against clean Default even after snapshot capture", async t => {
@@ -478,13 +511,18 @@ test("presets open first and split preview and tab navigation share selection", 
   await app.command();
   const [presets, startup, split, model, extensions, capture, , back, full] = app.menus;
   assert.match(presets, /\[Presets\].*Startup.*Instructions/);
-  assert.match(presets, /Default.*4  base/);
+  assert.match(presets, /PRESETS.*vs base/);
+  assert.match(presets, /Default.*✓ Active.*4 +base/);
+  assert.match(presets, /MODEL ASSIGNMENTS[\s\S]*test\/model +Current +Default/);
+  assert.match(startup, /Ctrl\+S save as preset/);
   assert.match(startup, /\[Startup\].*Instructions.*Extensions.*Capture/);
   assert.match(startup, /≈ 4 tokens/);
   assert.match(startup, /━━/);
   assert.match(split, /│.*Startup rules/);
   assert.match(model, /\[Instructions\]/);
+  assert.match(model, /SHARED FOLDERS/);
   assert.match(extensions, /\[Extensions\]/);
+  assert.match(extensions, /Global Pi settings[\s\S]*after \/reload/);
   assert.match(capture, /\[Capture\]/);
   assert.equal(back, split);
   assert.equal(full, startup);
@@ -500,8 +538,10 @@ test("native menu cycles formats, defaults to a temporary directory, and resets 
   assert.match(directory, new RegExp(`^${tmpdir()}/pi-context-`));
   await assert.rejects(stat(directory), { code: "ENOENT" });
   const menu = app.menus.find(text => text.includes("[Capture]"))!;
-  assert.match(menu, /Capture\s+off/);
-  assert.match(menu, /Output\s+Normalized YAML/);
+  assert.match(menu, /Request capture +○ Off/);
+  assert.match(menu, /Unredacted files may contain secrets[\s\S]*Recording +Start recording/);
+  assert.match(menu, /File format +Normalized YAML/);
+  assert.match(menu, /ALL SESSIONS[\s\S]*Editor command/);
   assert.ok(menu.includes(directory));
   assert.doesNotMatch(menu, /Readable|Save raw/);
   await app.emit("before_provider_request", { payload: { disabled: true } });
@@ -524,8 +564,8 @@ test("native menu cycles formats, defaults to a temporary directory, and resets 
     await app.emit(event);
     app.choose(2);
     await app.command();
-    assert.match(app.menus.at(-1)!, /Capture\s+off/);
-    assert.match(app.menus.at(-1)!, /Output\s+Normalized YAML/);
+    assert.match(app.menus.at(-1)!, /Request capture +○ Off/);
+    assert.match(app.menus.at(-1)!, /File format +Normalized YAML/);
     assert.notEqual(app.prefills.at(-1), directory);
     await app.emit("before_provider_request", { payload: { reset: true } });
     await app.emit("turn_end");
@@ -653,7 +693,7 @@ test("directory editing preserves capture state, saves privately, and reports pa
     app.choose(2, undefined);
     await app.command();
     assert.equal(app.prefills.at(-1), folder);
-    assert.match(app.menus.at(-1)!, /Capture\s+off/, "cancelling preserves capture state");
+    assert.match(app.menus.at(-1)!, /Request capture +○ Off/, "cancelling preserves capture state");
 
     app.folder("\n");
     app.choose(2, undefined);
@@ -751,7 +791,7 @@ test("the capture bar stops capture or opens the directory with the saved editor
   app.whileOpen(() => app.click(0));
   await app.command();
   assert.equal(app.bar(), undefined);
-  assert.match(app.menus.at(-1)!, /Capture\s+off/, "an open menu follows the bar");
+  assert.match(app.menus.at(-1)!, /Request capture +○ Off[\s\S]*Start recording[\s\S]*Enter start/, "an open menu follows the bar");
   await app.emit("before_provider_request", { payload: {} });
   assert.equal((await readdir(directory)).length, 1, "capture is off after the click");
 

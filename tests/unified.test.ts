@@ -107,11 +107,22 @@ test("tool totals count children once, group exclusions are exact and do not dis
   await panel().items[0].space!();
   assert.deepEqual(disabled, []);
   let confirm = false;
-  const ctx = { cwd: dir, ui: { confirm: async () => confirm, notify() {} } } as unknown as ExtensionCommandContext;
+  const ctx = { cwd: dir, ui: { select: async (title: string, choices: string[]) => {
+    assert.match(title, /Global Pi setting.*\/reload/);
+    assert.deepEqual(choices, ["Cancel", "Disable globally"]);
+    return choices[confirm ? 1 : 0];
+  }, notify() {} } } as unknown as ExtensionCommandContext;
   const extensions = () => extensionsPanel(pi, ctx, dir, new Set());
   const first = await extensions();
   assert.deepEqual(first.items.map(row => row.label), ["tools"]);
   assert.equal(first.items[0].children?.length, 2);
+  assert.equal(first.items[0].chars, chars);
+  assert.equal(first.items[0].children?.[0].value, "Declared");
+  tools[1].exposure = "hidden";
+  const hidden = (await extensions()).items[0];
+  assert.equal(hidden.children?.[1].value, "not declared");
+  assert.equal(hidden.children?.[1].chars, undefined);
+  assert.equal(hidden.chars, first.items[0].children?.[0].chars);
   await first.items[0].space!();
   assert.match((await extensions()).items[0].value!, /on$/);
   confirm = true;

@@ -1,0 +1,171 @@
+import { homedir } from "node:os";
+import { sep } from "node:path";
+import type { Theme } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { terminalSafe } from "./capture.ts";
+import type { Navigation, Panel, Row, Tab } from "./preview.ts";
+
+export const tokens = (chars: number) => Math.ceil(chars / 4).toLocaleString("en-US");
+const home = homedir() + sep;
+const shortPath = (path: string) => path.startsWith(home) ? "~" + sep + path.slice(home.length) : path;
+const fit = (s: string, width: number) => truncateToWidth(s, Math.max(1, width), "…");
+const spaces = (n: number) => " ".repeat(Math.max(0, n));
+const align = (s: string, width: number) => spaces(width - visibleWidth(s)) + s;
+
+// Let long values (especially output paths) use the space left by short labels.
+function pair(label: string, value: string, width: number) {
+  const reserve = Math.min(visibleWidth(label), Math.max(10, Math.floor(width / 2)));
+  const right = fit(value, width - reserve - 1);
+  const left = fit(label, width - visibleWidth(right) - 1);
+  return left + align(right, width - visibleWidth(left));
+}
+
+interface List {
+  theme: Theme;
+  nav: Navigation;
+  tabs: readonly Tab[];
+  panel: Panel;
+  rows: Row[];
+  index: number;
+  expanded: Set<string>;
+  max: number;
+  width: number;
+  available: number;
+}
+
+export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max, width, available }: List) {
+  const accent = (s: string) => theme.fg("accent", s);
+  const muted = (s: string) => theme.fg("muted", s);
+  const warn = (s: string) => theme.fg("warning", s);
+  const good = (s: string) => theme.fg("success", s);
+  const dim = (s: string) => theme.fg("dim", s);
+  const { tab } = nav;
+  const current = rows[index]?.item;
+  const inner = Math.max(1, width - 4);
+  const split = nav.split && width >= 80;
+  const left = split ? Math.floor(inner * 0.46) : inner;
+  const right = inner - left - 5;
+  const compact = available < 15 || (available <= 18 && (tab === "Startup" || tab === "Extensions"));
+  const strip = tabs.map((t, i) => {
+    const name = width >= 60 ? t : ["Pres", "Start", "Rules", "Ext", "Rec"][i];
+    return t === tab ? accent(theme.bold(`[${name}]`)) : muted(name);
+  }).join(width >= 64 ? "   " : " ");
+  const header = [(width >= 78 ? theme.bold("pi-context") + dim("   │   ") : "") + strip];
+  if (!compact) header.push("");
+  let title = terminalSafe(panel.title);
+  let summary = terminalSafe(panel.summary);
+  if (tab === "Presets") title = good(theme.bold(title));
+  if (tab === "Extensions" && !panel.save) title = warn(theme.bold(title));
+  if (panel.savings) summary = good(panel.savings) + "   " + theme.bold(summary);
+  if (tab === "Capture") summary = summary.startsWith("●") ? theme.fg("error", theme.bold(summary)) : muted(summary);
+  if (panel.unsaved) {
+    const marker = warn("● Unsaved");
+    title = visibleWidth(title + summary + marker) + 3 <= inner ? title + "  " + marker : marker + "  " + title;
+  }
+  header.push(pair(title, summary, inner));
+  if (panel.banner) {
+    const banner = tab === "Capture" ? warn("!  " + panel.banner) : muted(panel.banner);
+    header.push(...wrapTextWithAnsi(banner, inner).slice(0, 2));
+  }
+  if (!compact) header.push("");
+
+  function rowLine({ item, depth }: Row, active: boolean) {
+    const tree = tab === "Startup" || tab === "Extensions";
+    const arrow = item.children?.length ? expanded.has(item.id) ? "▾ " : "▸ " : "  ";
+    const indent = tree ? "  ".repeat(Math.min(depth, 6)) + arrow : "";
+    let label = terminalSafe(item.label);
+    if (active) label = theme.bold(label);
+    if (item.badge === "active") label += good("  ✓ Active");
+    if (item.badge === "current") label += accent("  Current");
+    if (item.badge === "action") label = accent(label);
+    if (item.badge === "warning") label = warn(label);
+    if (item.state === "off" || (tab === "Extensions" && depth)) label = muted(label);
+    let value = terminalSafe(item.value ?? "");
+    const toggle = tab === "Extensions" || (tab === "Instructions" && item.space);
+    if (toggle && value === "on") value = good("● On");
+    else if (toggle && value === "off") value = muted("○ Off");
+    else if (tab === "Instructions") value = shortPath(value);
+    else if (item.badge === "warning") value = warn(value);
+    if (tab === "Extensions") {
+      const cost = item.chars === undefined ? "—" : tokens(item.chars);
+      value = cost + align(value, left >= 50 ? 16 : 13);
+    } else if (item.chars !== undefined) {
+      const size = tab === "Presets" ? 14 : 16;
+      const n = item.chars ? Math.max(1, Math.round(size * item.chars / max)) : 0;
+      const bar = left >= 68 ? (depth ? muted : accent)("━".repeat(n)) + dim("·".repeat(size - n)) : "";
+      const cost = bar + tokens(item.chars).padStart(bar ? 8 : 4);
+      if (tab === "Presets") {
+        const delta = value.startsWith("-") ? good(value) : value.startsWith("+") ? warn(value) : muted(value);
+        value = cost + align(delta, 9);
+      } else {
+        const state = item.inherited ? "Inherited" : item.state === "off" ? "Excluded" : item.state === "mixed" ? "Partial" : "";
+        value = (state ? warn(state) + (bar ? "   " : " ") : "") + cost;
+      }
+    }
+    if (tab === "Capture" && (item.id === "open" || item.id === "capture")) value = accent(value);
+    const line = (active ? accent(" › ") : "   ") + pair(indent + label, value, left - 4) + " ";
+    return active ? theme.bg("selectedBg", line) : line;
+  }
+
+  const note = current?.inherited ? "Excluded by parent. Restore the parent first."
+    : current?.state === "mixed" ? "Partial: some items in this group are excluded."
+    : current?.state === "off" ? "Excluded from startup. The source text is unchanged."
+    : panel.note ?? current?.hint ?? (current ? shortPath(current.source) : "No entries.");
+  const footer = wrapTextWithAnsi(muted(terminalSafe(note)), inner).slice(0, 2);
+  // Wrap between shortcuts, never between a key and its action.
+  function shortcuts(...pairs: [string, string | undefined][]) {
+    let line = "";
+    for (const [key, action] of pairs) {
+      if (!action) continue;
+      const hint = accent(theme.bold(key)) + " " + muted(action);
+      if (line && visibleWidth(line) + visibleWidth(hint) + 4 > inner) {
+        footer.push(line);
+        line = "";
+      }
+      line += (line ? "    " : "") + hint;
+    }
+    if (line) footer.push(line);
+  }
+  const enter = current?.children?.length ? expanded.has(current.id) ? "collapse" : "expand"
+    : current?.enter ? current.enterLabel ?? "change" : current ? "read" : undefined;
+  shortcuts(["Enter", enter], ["Space", current?.space && current.spaceLabel],
+    ["Ctrl+S", panel.save && (panel.saveLabel ?? "save preset")], ["a", panel.actions && (panel.actionsLabel ?? "actions")]);
+  shortcuts(["↑↓", "move"], ["Tab", "section"], ["p", split ? "hide preview" : "preview"],
+    ["v", current && width >= 80 ? "full view" : undefined], ["Esc", panel.back ? panel.backLabel ?? "presets" : "close"]);
+
+  // Section headings occupy screen lines, not keyboard positions. Compute the viewport
+  // in screen lines so the selection stays visible even across several short groups.
+  // On very short terminals, reserve a row for the selection before secondary hints.
+  footer.splice(Math.max(0, available - header.length - 2));
+  const height = Math.max(1, available - header.length - footer.length - 1);
+  const sections = rows.filter(row => row.item.section).length;
+  const separate = rows.length + 2 * sections - 1 <= height;
+  const body: (number | string)[] = [];
+  let cursor = 0;
+  rows.forEach(({ item }, at) => {
+    if (item.section) {
+      if (body.length && separate) body.push("");
+      const [name, columns] = item.section;
+      body.push(muted(pair("   " + theme.bold(name.toUpperCase()), (columns ?? "") + " ", left)));
+    }
+    if (index === at) cursor = body.length;
+    body.push(at);
+  });
+  const start = Math.max(0, Math.min(cursor - Math.floor(height / 2), body.length - height));
+  const preview = current?.preview ?? current?.raw ?? "";
+  const info = split && current ? [accent(theme.bold(terminalSafe(current.label))),
+    ...wrapTextWithAnsi(muted(terminalSafe(current.source)), right), "",
+    ...wrapTextWithAnsi(preview.slice(0, 4096).split("\n").map(terminalSafe).join("\n"), right),
+  ] : [];
+  const count = Math.min(height, Math.max(1, body.length, Math.min(info.length, 14)));
+  const lines = [...header];
+  for (let i = 0; i < count; i++) {
+    const entry = body[start + i];
+    const line = typeof entry === "number" ? rowLine(rows[entry], entry === index) : entry ?? "";
+    const more = i === count - 1 && (info.length > count || preview.length > 4096);
+    lines.push(!split ? line : line + spaces(left - visibleWidth(line)) + dim("  │  ") + (more ? accent("…  v full view") : info[i] ?? ""));
+  }
+  const position = body.length > height ? `  ${index + 1} of ${rows.length}` : "";
+  lines.push(dim("─".repeat(Math.max(0, inner - position.length))) + muted(position), ...footer);
+  return { lines: lines.map(line => "  " + line), height };
+}

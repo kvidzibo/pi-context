@@ -97,10 +97,11 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
       }),
     });
   }
+  if (items.length) items[0].section = [captured ? "Captured snapshot" : "Provisional startup", "≈ Tokens"];
   const saved = original - remaining;
   return {
-    title: captured ? "Captured snapshot" : "Provisional startup",
-    summary: (saved ? "−" + tokens(saved) + "   " : "") + "≈ " + tokens(remaining) + " tokens",
+    title: captured ? "Captured snapshot" : "Default  ·  Read-only baseline",
+    savings: saved ? tokens(saved) + " saved" : undefined, summary: "≈ " + tokens(remaining) + " tokens",
     items, expanded, onExpand: () => save(false),
   };
 }

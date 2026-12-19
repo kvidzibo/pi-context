@@ -133,28 +133,30 @@ export default function contextInspector(pi: ExtensionAPI) {
     };
     const cycle = () => { format = output[(output.indexOf(format) + 1) % output.length]; };
     const panel: Panel = {
-      title: "Request capture", summary: capturing ? "Recording" : "Off",
-      note: "Requests are unredacted and may contain secrets. Capture affects future requests only.",
+      title: "Request capture", summary: "",
+      banner: "Unredacted files may contain secrets. Only future requests are saved.",
       items: [
-        { id: "capture", label: "Capture", value: capturing ? "on" : "off", enter: record, space: record, spaceLabel: "toggle",
+        { section: ["This session"], id: "capture", label: "Recording", enter: record, space: record,
+          hint: "If no provider request is available, Pi saves its transcript instead.",
           source: "Session only", raw: "Save each provider request. When no payload is exposed, save the Pi transcript instead." },
-        { id: "output", label: "Output", value: format, enter: cycle, space: cycle, spaceLabel: "cycle",
+        { id: "output", label: "File format", value: format, enter: cycle, space: cycle, enterLabel: "next format",
+          hint: "Normalized YAML is a reading view. YAML and JSON keep original values.",
           source: "Output format", raw: "Normalized YAML is a transformed reading view. Choose JSON or YAML for original values." },
-        { id: "directory", label: "Output directory", value: directory, source: "Destination", raw: directory,
+        { id: "directory", label: "Save to", value: directory, enterLabel: "edit path", source: "Destination", raw: directory,
           enter: async () => {
-            const folder = await ctx.ui.editor("Output directory (unredacted requests)", directory);
+            const folder = await ctx.ui.editor("Session output folder · Created if missing. Files may contain secrets.", directory);
             if (folder !== undefined) directory = await prepareDirectory(folder, ctx.cwd);
             redrawBar?.();
           } },
-        { id: "open", label: "Open output directory", value: editor, source: "Open in editor", raw: editor + " " + directory,
+        { id: "open", label: "Open folder", value: "Open in " + editor + "  ↗", enterLabel: "open folder", source: "Open in editor", raw: editor + " " + directory,
           enter: async () => {
             directory = await prepareDirectory(directory, ctx.cwd);
             open(ctx);
           } },
-        { id: "editor", label: "Editor command", value: editor, source: "Saved for all sessions",
+        { section: ["All sessions"], id: "editor", label: "Editor command", enterLabel: "edit command", value: editor, source: "Saved for all sessions",
           raw: "Shell command used to open the output directory. The path is passed as its last argument.",
           enter: async () => {
-            const command = (await ctx.ui.editor("Editor command (the output directory is added as its last argument)", editor))?.trim();
+            const command = (await ctx.ui.editor("Editor command · Saved for all sessions. Pi appends the folder path.", editor))?.trim();
             if (command === undefined) return;
             if (!isEditor(command)) throw new Error("Enter one command line.");
             await savePreferences(settingsPath, [], command);
@@ -165,9 +167,11 @@ export default function contextInspector(pi: ExtensionAPI) {
     };
     // A click on the capture bar can stop recording while the tab is open.
     refreshCapture = () => {
-      panel.items[0].value = capturing ? "on" : "off";
-      panel.summary = capturing ? "Recording" : "Off";
+      panel.items[0].value = capturing ? "Stop recording" : "Start recording";
+      panel.items[0].enterLabel = capturing ? "stop" : "start";
+      panel.summary = capturing ? "● Recording" : "○ Off";
     };
+    refreshCapture();
     return panel;
   }
 

@@ -10,7 +10,7 @@ import { branches, flatten } from "../src/startup.ts";
 initTheme("dark");
 const theme = { fg: (_: string, s: string) => s, bg: (_: string, s: string) => s, bold: (s: string) => s };
 
-test("expanding an extension scales the bars to its active tool definitions", async () => {
+test("extensions separate token estimates from declaration and enablement states", async () => {
   const nav: Navigation = { tab: "Extensions", selected: {}, split: false };
   let menu!: Component;
   const ctx = { ui: { custom: async (factory: any) => {
@@ -18,20 +18,58 @@ test("expanding an extension scales the bars to its active tool definitions", as
   } } } as unknown as ExtensionCommandContext;
   await preview(ctx, nav, {
     title: "Extensions", summary: "1 source", items: [{
-      id: "extension", label: "Example", value: "≈ 150   on", source: "fixture", raw: "two tools",
+      id: "extension", label: "Example", value: "on", chars: 600, source: "fixture", raw: "two tools",
       children: [
-        { id: "one", label: "first", chars: 400, raw: "one", source: "fixture" },
-        { id: "two", label: "second", chars: 200, raw: "two", source: "fixture" },
+        { id: "one", label: "first", value: "Declared", chars: 400, raw: "one", source: "fixture" },
+        { id: "two", label: "second", value: "Declared", chars: 200, raw: "two", source: "fixture" },
       ],
     }],
   });
   menu.handleInput!("\r");
   const render = (width: number) => stripVTControlCharacters(menu.render(width).join("\n"));
-  assert.match(render(96), /first +━{16} +100/);
-  assert.match(render(96), /second +━{8}·{8} +50/);
+  assert.match(render(96), /Example +150 +● On/);
+  assert.match(render(96), /first +100 +Declared/);
+  assert.match(render(96), /second +50 +Declared/);
   assert.match(render(48), /second +50/);
   menu.handleInput!("p");
   assert.match(render(96), /│.*two tools/);
+});
+
+test("section headings never take keyboard focus or push the selected row out of the viewport", async () => {
+  const nav: Navigation = { tab: "Presets", selected: {}, split: false };
+  let menu!: Component;
+  const terminal = { columns: 76, rows: 24 };
+  const ctx = { ui: { custom: async (factory: any) => {
+    menu = factory({ terminal, requestRender() {} }, theme, getKeybindings(), () => {});
+  } } } as unknown as ExtensionCommandContext;
+  await preview(ctx, nav, {
+    title: "Active preset  Default", summary: "test/model",
+    items: Array.from({ length: 25 }, (_, i) => ({
+      id: String(i), section: i % 5 ? undefined : ["Group " + i, "Cost"],
+      label: `Item ${i} 界`, value: i === 0 ? "on" : "Default", source: "fixture", raw: "Full view", preview: "Short preview",
+    })),
+  });
+  const render = () => {
+    const lines = menu.render(terminal.columns);
+    assert.ok(lines.every(line => visibleWidth(line) <= terminal.columns));
+    assert.ok(lines.length <= terminal.rows - 2);
+    return stripVTControlCharacters(lines.join("\n"));
+  };
+  assert.match(render(), /Item 0 界 +on/, "a preset named on is not a switch");
+  for (let i = 0; i < 25; i++) {
+    assert.equal(nav.selected.Presets, String(i));
+    assert.ok(render().includes(`› Item ${i} 界`));
+    menu.handleInput!("\x1b[B");
+  }
+  assert.match(render(), /25 of 25/);
+  terminal.columns = 96;
+  menu.handleInput!("p");
+  assert.match(render(), /│.*Short preview/);
+  menu.handleInput!("v");
+  assert.match(render(), /Full view/);
+  menu.handleInput!("\x1b");
+  menu.handleInput!("\x1b[H");
+  assert.match(render(), /› Item 0/);
 });
 
 test("preview exposes mixed/inherited states and reads full branches without changing exclusions", async () => {
@@ -60,20 +98,20 @@ test("preview exposes mixed/inherited states and reads full branches without cha
     return stripVTControlCharacters(lines.join("\n"));
   };
   const key = (data: string) => { menu.handleInput!(data); return render(); };
-  assert.match(render(), /Provisional/);
-  assert.match(render(), /\[mixed\].*System instructions/);
-  assert.match(render(), /some descendants are disabled/);
+  assert.match(render(), /PROVISIONAL STARTUP/);
+  assert.match(render(), /System instructions.*Partial/);
+  assert.match(render(), /some items in this group are excluded/);
   key("\x1b[32u"); // Encoded Space disables the parent.
-  assert.match(render(), /\[off\].*System instructions/);
+  assert.match(render(), /System instructions.*Excluded/);
   key("\x1b[C"); // Expand.
   key("\x1b[B"); // Select inherited child.
-  assert.match(render(), /disabled by parent/);
+  assert.match(render(), /Excluded by parent/);
   key(" ");
   assert.equal(disabled.length, 2, "inherited exclusions cannot be toggled independently");
   key("\x1b[D"); // Left returns to the parent, not a no-op.
   key(" ");
   assert.equal(disabled.length, 1);
-  assert.match(render(), /\[mixed\]/);
+  assert.match(render(), /Partial/);
   key("\x1b[D"); // Collapse while retaining mixed state.
   assert.doesNotMatch(render(), /AGENTS\.md/);
   const before = structuredClone(disabled);
@@ -100,7 +138,7 @@ test("preview exposes mixed/inherited states and reads full branches without cha
   assert.match(render(), /sections:/);
   key("\x1b[H"); // Home.
   key("\x1b");
-  assert.match(render(), /› .*\[mixed\].*System instructions/);
+  assert.match(render(), /› .*System instructions.*Partial/);
   assert.deepEqual(disabled, before, "reading does not change filters");
   assert.equal(saves, saved, "reading does not persist spurious changes");
   key("\x1b");

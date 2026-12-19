@@ -2,7 +2,7 @@ import { real, selfPaths } from "./reload.ts";
 import type { Preset } from "./preferences.ts";
 import type { ExtensionAPI, ExtensionCommandContext, ResolvedResource, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { terminalSafe } from "./capture.ts";
-import { tokens, type Panel } from "./preview.ts";
+import { confirmAction, tokens, type Panel } from "./preview.ts";
 import { coreTool, extensionName } from "./tree.ts";
 import { loadToggles } from "./toggle.ts";
 
@@ -35,10 +35,10 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
     const children = tools.map(tool => {
       const raw = JSON.stringify({ name: tool.name, description: tool.description, parameters: tool.parameters });
       const chars = active.has(tool.name) && tool.exposure !== "hidden" ? raw.length : undefined;
-      return { id: "tool:" + tool.name, label: tool.name, source: path, raw, chars, value: "not declared" };
+      return { id: "tool:" + tool.name, label: tool.name, source: path, raw, chars, value: chars === undefined ? "not declared" : "Declared" };
     });
     const declared = children.filter(child => child.chars !== undefined);
-    const estimate = declared.length ? "≈ " + tokens(declared.reduce((n, child) => n + child.chars!, 0)) : "—";
+    const toolChars = declared.length ? declared.reduce((n, child) => n + child.chars!, 0) : undefined;
     const key = real(path);
     const off = preset?.disabledExtensions.includes(key);
     const state = !resource ? "read-only" : preset && !resource.enabled ? "off in Pi" : resource.enabled && !off ? "on" : "off";
@@ -46,13 +46,13 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
       preset.disabledExtensions = off ? preset.disabledExtensions.filter(p => p !== key) : [...preset.disabledExtensions, key];
     } : undefined : resource && toggles ? async () => {
       const verb = resource.enabled ? "Disable" : "Enable";
-      if (!await ctx.ui.confirm(verb + " " + terminalSafe(extensionName(path)) + "?",
-        "Change user settings for " + terminalSafe(resource.path) + "? Applies after /reload.")) return;
+      const prompt = `${verb} ${terminalSafe(extensionName(path))} globally?\nGlobal Pi setting  ·  Applies after /reload\n${terminalSafe(resource.path)}`;
+      if (!await confirmAction(ctx, prompt, `${verb} globally`)) return;
       await toggles.set(resource, !resource.enabled);
       ctx.ui.notify("Extension settings saved. Run /reload to apply.", "info");
     } : undefined;
-    return { id: path, label: extensionName(path), source: path, value: estimate + "   " + state, children,
-      raw: children.map(child => child.label + "   " + (child.chars ? "≈ " + tokens(child.chars) : child.value)).join("\n") || "No registered tools.",
+    return { id: path, label: extensionName(path), source: path, value: state, chars: toolChars, children,
+      raw: children.map(child => child.label + "   " + (child.chars !== undefined ? "≈ " + tokens(child.chars) : child.value)).join("\n") || "No registered tools.",
       space: toggle, spaceLabel: state === "on" ? "disable" : "enable" };
   });
   // A removed package or changed symlink is no longer a toggle, but its
@@ -64,7 +64,8 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
         if (preset) preset.disabledExtensions = preset.disabledExtensions.filter(p => p !== path);
       } });
   }
-  return { title: "Extensions", summary: items.length + " sources", expanded, items,
-    note: preset ? "Preset only · Reload from Presets to unload disabled extensions, including hooks and commands."
-      : "Global Pi settings · Create a preset for isolated extension changes. Global changes need /reload." };
+  if (items.length) items[0].section = ["Extension  /  Tool", "≈ Live tokens           State"];
+  return { title: "Global Pi settings", summary: items.length + " sources", expanded, items,
+    banner: preset ? "Save, then reload from Presets when this preset is active."
+      : "Applies globally after /reload. Edit a preset to limit the change." };
 }
