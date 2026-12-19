@@ -187,7 +187,9 @@ test("bundled groups expand, toggle individually and save only the selected rule
   app.previewKeys(down, "\r", "\t", "\r", down, " ", up, " ", " ", down, " ", "p", "\x13");
   await app.command();
   const screens = app.menus.join("\n");
-  assert.match(screens, /▸ Development +\d+ +0\/5/);
+  assert.match(screens, /▸ Development +· +5 new +\d+ +0\/5/);
+  assert.match(screens, /Smallest correct change +16 +○ New/);
+  assert.match(screens, /▾ Development +· +4 new +\d+ +1\/5/);
   assert.match(screens, /▾ Development +\d+ +5\/5/);
   assert.match(screens, /▾ Development +\d+ +0\/5/);
   assert.match(screens, /▾ Development +\d+ +1\/5\s+› +Smallest correct change +16 +● On/);
@@ -214,7 +216,8 @@ test("bundled groups expand, toggle individually and save only the selected rule
   assert.deepEqual(run.contextFiles, []);
   resumed.previewKeys("\t", "\t", "\r", down, " ", "\x1b", "\x1b");
   await resumed.command();
-  assert.ok(resumed.menus.some(screen => /Smallest correct change +16 +● On/.test(screen)));
+  assert.ok(resumed.menus.some(screen => /Smallest correct change +16 +● On/.test(screen) &&
+    /Inspect the implementation +\d+ +○ Off/.test(screen) && /Reasoning +· +4 new/.test(screen)));
   assert.deepEqual((await loadPreferences(settings)).presets![0].bundledRules, saved.bundledRules);
 });
 
@@ -303,7 +306,7 @@ test("Default startup stays read-only across legacy sessions, snapshots, forced 
   assert.doesNotMatch(snapshot, /Ctrl\+S/);
   assert.doesNotMatch(screens, /Space exclude|Save exclusions|Excluded/);
   assert.deepEqual((await loadPreferences(join(dir, "context-settings.json"))).presets, [
-    { name: "Copy", models: [], rules: [], agents: "original", disabled: [], disabledExtensions: [] },
+    { name: "Copy", models: [], rules: [], knownBundledRules: [], agents: "original", disabled: [], disabledExtensions: [] },
   ]);
 });
 
@@ -417,7 +420,7 @@ test("edit and assign a preset, compare with Default and switch models after a c
   assert.match(app.menus.at(-1)!, /Default.*4 +base/);
   const settings = join(dir, "context-settings.json");
   assert.deepEqual((await loadPreferences(settings)).presets![0], {
-    name: "Light", models: [], agents: "original", rules: [], disabled: [branches(messages)[0].exclusion], disabledExtensions: [],
+    name: "Light", models: [], agents: "original", rules: [], knownBundledRules: [], disabled: [branches(messages)[0].exclusion], disabledExtensions: [],
   });
   assert.deepEqual((await app.emit("context_with_system", { messages })).messages, messages);
   app.ctx.ui.select = async () => "Light";

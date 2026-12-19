@@ -17,13 +17,15 @@ export interface Preset {
   disabled: Exclusion[];
   rules: "auto" | string[];
   bundledRules?: string[];
+  /** IDs that no longer show as New, including rules toggled back off. Absent on legacy presets. */
+  knownBundledRules?: string[];
   /** "auto", "original", "off", a bundled profile ID, or a Markdown filename. */
   agents: string;
   disabledExtensions: string[];
 }
 
 export function defaultPreset(): Preset {
-  return { name: "Default", models: [], rules: [], agents: "original", disabledExtensions: [], disabled: [] };
+  return { name: "Default", models: [], rules: [], knownBundledRules: [], agents: "original", disabledExtensions: [], disabled: [] };
 }
 
 export function validName(name: unknown): name is string {
@@ -44,6 +46,7 @@ function validPresets(value: unknown): value is Preset[] {
     Array.isArray(p.disabled) && p.disabled.every(isExclusion) &&
     (p.rules === "auto" || (Array.isArray(p.rules) && p.rules.every(file))) &&
     (p.bundledRules === undefined || validBundledRules(p.bundledRules)) &&
+    (p.knownBundledRules === undefined || (Array.isArray(p.knownBundledRules) && p.knownBundledRules.every(isEditor))) &&
     (["auto", "original", "off"].includes(p.agents) || globalProfile(p.agents) !== undefined || file(p.agents)) &&
     Array.isArray(p.disabledExtensions) && p.disabledExtensions.every((v: unknown) => isEditor(v) && isAbsolute(v)));
 }
