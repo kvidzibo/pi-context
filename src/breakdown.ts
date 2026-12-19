@@ -1,0 +1,118 @@
+import { basename, dirname } from "node:path";
+import type { Theme, ToolInfo } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { terminalSafe } from "./capture.ts";
+import type { Exclusion } from "./preferences.ts";
+import { exclusionKey, type Branch } from "./startup.ts";
+import { coreTool, extensionName } from "./tree.ts";
+
+interface Row { label: string; tokens: number; tools?: number }
+interface Cost { label: string; chars: number; tools?: number }
+const BASE = "Base prompt & rules";
+export interface Breakdown { preset: string; extensions: Row[]; prompt: Row[]; pending: boolean }
+
+// Count each character once, including wrappers and separators owned by a parent.
+// Never use prompt text, headings, messages or tool schemas as session entry labels.
+export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclusion[], agentDir: string, replacement?: string) {
+  const off = new Set(disabled.map(exclusionKey));
+  const byName = new Map(tools.map(tool => [tool.name, tool]));
+  const extensions = new Map<string, Cost>();
+  const prompt = new Map<string, Cost>();
+  let instructions = 0, declarations = 0, messages = 0;
+
+  function visit(node: Branch, label: string): number {
+    if (off.size && off.has(exclusionKey(node.exclusion))) return 0;
+    if (label === BASE) {
+      if (node.source.startsWith("file:")) {
+        const path = node.source.slice(5);
+        label = dirname(path) === agentDir ? "Global " + basename(replacement ?? path) : "Project instructions";
+      } else if (node.source === "section:skills") label = "Skills";
+      else if (node.source === "section:model_rules") label = "Model rules";
+    }
+    const own = node.raw.length - node.children.reduce((sum, child) => sum + child.raw.length, 0);
+    if (own) {
+      const row = prompt.get(label) ?? { label, chars: 0 };
+      row.chars += own;
+      prompt.set(label, row);
+    }
+    return own + node.children.reduce((sum, child) => sum + visit(child, label), 0);
+  }
+
+  for (const root of roots) {
+    if (root.source.startsWith("tool:")) {
+      if (off.has(exclusionKey(root.exclusion))) continue;
+      const tool = byName.get(root.source.slice(5))!;
+      const core = coreTool(tool.name, tool.sourceInfo);
+      const rows = core ? prompt : extensions;
+      const key = core ? "Core tools" : tool.sourceInfo.path;
+      const row = rows.get(key) ?? { label: core ? key : extensionName(key), chars: 0 };
+      row.chars += root.raw.length;
+      row.tools = (row.tools ?? 0) + 1;
+      rows.set(key, row);
+      declarations += root.raw.length;
+    } else if (root.source.startsWith("message:")) messages += visit(root, "Startup messages");
+    else instructions += visit(root, BASE);
+  }
+  // Give spare tokens to the largest fractions so both blocks add up to
+  // the Presets estimate instead of rounding every source up independently.
+  const chars = instructions + declarations + messages;
+  const costs = [...extensions.values(), ...prompt.values()];
+  const spare = Math.ceil(chars / 4) - costs.reduce((sum, row) => sum + Math.floor(row.chars / 4), 0);
+  const roundUp = new Set(costs.sort((a, b) => b.chars % 4 - a.chars % 4).slice(0, spare));
+  const sorted = (rows: Map<string, Cost>): Row[] => [...rows.values()].sort((a, b) => b.chars - a.chars)
+    .map(row => ({ label: row.label, tools: row.tools, tokens: Math.floor(row.chars / 4) + Number(roundUp.has(row)) }));
+  return { chars, instructions, declarations, messages, extensions: sorted(extensions), prompt: sorted(prompt) };
+}
+
+export function renderBreakdown(data: Breakdown, width: number, theme: Pick<Theme, "fg" | "bold">): string[] {
+  if (width < 1) return [""];
+  // A replayed entry may be malformed or from a different schema.
+  const valid = (rows: Row[]) => Array.isArray(rows) && rows.every(row =>
+    typeof row?.label === "string" && Number.isSafeInteger(row.tokens) && row.tokens >= 0 &&
+    (row.tools === undefined || Number.isSafeInteger(row.tools)));
+  if (typeof data.preset !== "string" || !valid(data.extensions) || !valid(data.prompt)) return [];
+  const margin = width >= 44 ? "  " : "";
+  const inner = Math.min(116, width - 2 * margin.length);
+  const wide = width >= 80;
+  const gap = "      ";
+  const column = wide ? Math.floor((inner - gap.length) / 2) : inner;
+  const muted = (s: string) => theme.fg("muted", s);
+  const accent = (s: string) => theme.fg("accent", s);
+  const count = (n: number) => n.toLocaleString("en-US");
+  const sum = (rows: Row[]) => rows.reduce((total, row) => total + row.tokens, 0);
+  const largest = (rows: Row[]) => rows.reduce((max, row) => Math.max(max, row.tokens), 1);
+  const max = Math.max(largest(data.extensions), largest(data.prompt));
+  const bars = column >= 35 ? Math.min(12, column - 30) : 0;
+  function pair(left: string, right: string, size: number) {
+    const room = size - visibleWidth(right);
+    if (room <= 1) return truncateToWidth(right, size, "");
+    const label = truncateToWidth(left, room - 1, "…");
+    return label + " ".repeat(room - visibleWidth(label)) + right;
+  }
+  function block(title: string, rows: Row[]) {
+    const lines = [pair(theme.bold(title), theme.bold(theme.fg("success", "≈ " + count(sum(rows)))), column),
+      theme.fg("dim", "─".repeat(column))];
+    if (!rows.length) lines.push(muted("None"));
+    for (const row of rows.slice(0, 8)) {
+      const tools = row.tools ? muted(` (${row.tools})`) : "";
+      const n = row.tokens ? Math.max(1, Math.round(bars * row.tokens / max)) : 0;
+      const bar = bars ? accent("━".repeat(n)) + theme.fg("dim", "·".repeat(bars - n)) : "";
+      lines.push(pair(terminalSafe(row.label) + tools, bar + count(row.tokens).padStart(bars ? 9 : 1), column));
+    }
+    if (rows.length > 8) lines.push(muted(`+${rows.length - 8} more`));
+    return lines;
+  }
+  const left = block("Extension tools", data.extensions);
+  const right = block("Prompt context", data.prompt);
+  const body = wide ? Array.from({ length: Math.max(left.length, right.length) }, (_, i) => {
+    const first = left[i] ?? "";
+    return first + " ".repeat(column - visibleWidth(first)) + gap + (right[i] ?? "");
+  }) : [...left, "", ...right];
+  const prefix = inner >= 48 ? theme.bold(accent("pi-context")) + muted("  /  ") : "";
+  const title = prefix + theme.bold("Startup") + muted("  · " + terminalSafe(data.preset));
+  const total = theme.bold("≈ " + count(sum(data.extensions) + sum(data.prompt)) + " tokens");
+  const hint = accent("/pi-context") + muted(" then ") + accent("Tab") + muted(" to inspect");
+  const note = data.pending ? theme.fg("warning", "Preset estimate · reload extensions") : muted(inner >= 38 ? "Before first request · ≈ 4 chars/token" : "≈ 4 chars/token");
+  const footer = inner >= 72 ? [pair(hint, note, inner)] : [hint, note];
+  return [pair(title, total, inner), "", ...body, "", ...footer].map(line => line ? margin + truncateToWidth(line, inner) : "");
+}

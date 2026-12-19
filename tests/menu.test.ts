@@ -19,6 +19,9 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   const handlers = new Map<string, Array<(event: any, ctx: any) => unknown>>();
   let command!: (args: string, ctx: ExtensionCommandContext) => Promise<void>;
   let renderer: any;
+  const settings = { quietStartup: false };
+  const commands: { name: string; source: string }[] = [];
+  const tools: { name: string; description: string; sourceInfo: { path: string } }[] = [];
   const entries: Array<{ type: string; data: any }> = [...previous];
   const menus: string[] = [];
   let action = 0;
@@ -35,7 +38,8 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   process.env.PI_CODING_AGENT_DIR = agentDir;
   contextInspector({
     on(name: string, handler: (event: any, ctx: any) => unknown) { handlers.set(name, [...(handlers.get(name) ?? []), handler]); },
-    getActiveTools: () => [], getAllTools: () => [], getCommands: () => [],
+    getActiveTools: () => tools.map(tool => tool.name), getAllTools: () => tools, getCommands: () => commands,
+    getSettings: () => settings,
     sendUserMessage: (text: string) => requests.push(text),
     registerCommand(name: string, spec: { handler: typeof command }) { assert.equal(name, "pi-context"); command = spec.handler; },
     registerEntryRenderer(_type: string, value: any) { renderer = value; },
@@ -83,7 +87,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     },
   } as unknown as ExtensionCommandContext;
   return {
-    ctx, menus, notices, prefills, requests, statuses,
+    ctx, menus, notices, prefills, requests, statuses, settings, commands, tools,
     bar: (width = 160) => bar && stripVTControlCharacters(bar.render(width)[0]) as string | undefined,
     whileOpen: (action: () => void) => { whileOpen = action; },
     click: (x: number) => bar.handleMouse({ type: "click", button: "left", x, y: 0 }),
@@ -109,6 +113,40 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     savedText: () => entries.map((entry) => renderer({ data: entry.data }, {}, { fg: (_color: string, text: string) => text }).render(200).join("\n")).join("\n"),
   };
 }
+
+test("one interactive startup entry uses the assigned preset and late tool registrations, not raw context", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-breakdown-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const disabled = branches([{ role: "system", content: "Startup rules\n" }]).map(node => node.exclusion);
+  const preset = { name: "Lean", models: ["test/model"], disabled, rules: "auto", agents: "auto", disabledExtensions: ["/private/skip.ts"] };
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  const app = setup(dir);
+  await app.emit("session_start", { reason: "startup" });
+  app.tools.push({ name: "included", description: "secret", sourceInfo: { path: "/private/demo/index.ts" } },
+    { name: "excluded", description: "secret", sourceInfo: { path: "/private/skip.ts" } });
+  await app.emit("resources_discover");
+  await app.emit("resources_discover");
+  assert.equal(app.entries.length, 1);
+  const { type, data } = app.entries[0];
+  assert.equal(type, "pi-context:breakdown");
+  assert.equal(data.preset, "Lean");
+  assert.equal(data.pending, true);
+  assert.deepEqual(data.prompt, []);
+  assert.deepEqual(data.extensions, [{ label: "demo", tools: 1, tokens: Math.ceil(JSON.stringify({ name: "included", description: "secret" }).length / 4) }]);
+  assert.doesNotMatch(JSON.stringify(data), /private|secret|Startup rules/);
+});
+
+test("startup table stays out of replacement sessions, quiet startup, non-TUI and legacy manager runs", async () => {
+  for (const reason of ["new", "reload", "fork", "resume", "quiet", "legacy", "rpc", "print", "json"]) {
+    const app = setup();
+    app.settings.quietStartup = reason === "quiet";
+    if (reason === "legacy") app.commands.push({ name: "pi-extensions", source: "extension" });
+    if (["rpc", "print", "json"].includes(reason)) Object.assign(app.ctx, { mode: reason });
+    await app.emit("session_start", { reason: ["new", "reload", "fork", "resume"].includes(reason) ? reason : "startup" });
+    await app.emit("resources_discover", { reason: "startup" });
+    assert.deepEqual(app.entries, [], reason);
+  }
+});
 
 test("reload recounts model exclusions from the rendered event prompt before the first request", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-recount-"));

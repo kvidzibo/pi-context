@@ -6,6 +6,7 @@ import { branches, filterStartup, flatten, exclusionKey, type Branch, type Start
 import { isExclusion, loadPreferences, savePreferences, type Preset, type Exclusion } from "./preferences.ts";
 import { real, currentLoadout } from "./reload.ts";
 import { modelRules, currentProfile, provisionalPrompt, replacementSource } from "./models.ts";
+import { renderBreakdown, startupCosts, type Breakdown } from "./breakdown.ts";
 import { startupPanel } from "./tree.ts";
 import type { Panel } from "./preview.ts";
 import { analyse, removalRequest } from "./provenance.ts";
@@ -14,6 +15,7 @@ export const modelKey = (model: ExtensionContext["model"]) => model ? model.prov
 
 const STATE = "context-controls";
 const SNAPSHOT = "context-startup";
+const BREAKDOWN = "pi-context:breakdown";
 export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir: string) {
   let sessionDisabled: Exclusion[] = [];
   let presets: Preset[] = [];
@@ -72,7 +74,25 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     } else if (pending()) console.error("pi-context: preset extension changes need an interactive preset reload.");
     await recount(ctx);
   }
-  pi.on("session_start", async (_event, ctx) => { loadout = currentLoadout(); await restore(ctx); });
+  let showStartup = false;
+  pi.on("session_start", async (event, ctx) => {
+    showStartup = ctx.mode === "tui" && event.reason === "startup" && !pi.getSettings().quietStartup;
+    loadout = currentLoadout();
+    await restore(ctx);
+  });
+  pi.registerEntryRenderer<Breakdown>(BREAKDOWN, (entry, _options, theme) => {
+    const data = entry.data;
+    if (data) return { render: width => renderBreakdown(data, width, theme), invalidate() {} };
+  });
+  // Wait for late session_start tool registrations. The standalone manager
+  // already prints a table during migration; don't print a second one.
+  pi.on("resources_discover", async (_event, ctx) => {
+    if (!showStartup) return;
+    showStartup = false;
+    if (pi.getCommands().some(c => c.source === "extension" && c.name === "pi-extensions")) return;
+    const { extensions, prompt } = await estimate(ctx, active);
+    pi.appendEntry<Breakdown>(BREAKDOWN, { preset: active?.name ?? "Default", extensions, prompt, pending: pending() });
+  });
   pi.on("session_tree", async (_event, ctx) => restore(ctx));
   pi.on("model_select", async (_event, ctx) => {
     // getSystemPrompt() can still include the last run's preset. Keep the
@@ -133,20 +153,9 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     return { profile, roots, tools };
   }
   async function estimate(ctx: ExtensionContext, preset?: Preset) {
-    const { roots, profile } = await project(ctx, preset);
-    const off = new Set((preset?.disabled ?? sessionDisabled).map(exclusionKey));
-    function removed(node: Branch): number {
-      return off.has(exclusionKey(node.exclusion)) ? node.raw.length : node.children.reduce((sum, child) => sum + removed(child), 0);
-    }
-    let instructions = 0, declarations = 0, messages = 0;
-    for (const root of roots) {
-      const size = root.raw.length - removed(root);
-      if (root.source.startsWith("tool:")) declarations += size;
-      else if (root.source.startsWith("message:")) messages += size;
-      else instructions += size;
-    }
-    return { chars: instructions + declarations + messages, instructions, declarations, messages,
-      error: profile.rulesError || profile.agentsError };
+    const { roots, profile, tools } = await project(ctx, preset);
+    const costs = startupCosts(roots, tools, preset?.disabled ?? sessionDisabled, agentDir, profile.replacement?.path);
+    return { ...costs, error: profile.rulesError || profile.agentsError };
   }
   async function recount(ctx: ExtensionContext) {
     if (active && ctx.mode === "tui") updateStatus(ctx, (await project(ctx, active)).roots);
