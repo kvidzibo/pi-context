@@ -174,6 +174,50 @@ test("startup table stays out of replacement sessions, quiet startup, non-TUI an
   }
 });
 
+test("bundled groups expand, toggle individually and save only the selected rules on a named preset", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-bundled-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const app = setup(dir);
+  const base = "<tools>\n</tools>\n\n<rules>\n- Base\n</rules>\n\n<docs>\n</docs>";
+  app.ctx.getSystemPrompt = () => base;
+  app.ctx.ui.input = async () => "Minimal";
+  await app.emit("session_start");
+  const down = "\x1b[B", up = "\x1b[A";
+  // New preset → Startup → Instructions. Toggle one, fill the group, clear it, then enable one.
+  app.previewKeys(down, "\r", "\t", "\r", down, " ", up, " ", " ", down, " ", "p", "\x13");
+  await app.command();
+  const screens = app.menus.join("\n");
+  assert.match(screens, /▸ Development +\d+ +0\/5/);
+  assert.match(screens, /▾ Development +\d+ +5\/5/);
+  assert.match(screens, /▾ Development +\d+ +0\/5/);
+  assert.match(screens, /▾ Development +\d+ +1\/5\s+› +Smallest correct change +16 +● On/);
+  assert.match(screens, /Inspect the implementation +\d+ +○ Off/);
+  assert.match(screens, /Make the smallest correct change\. Preserve unrelated work\./);
+  const settings = join(dir, "context-settings.json");
+  const [saved] = (await loadPreferences(settings)).presets!;
+  assert.deepEqual(saved.bundledRules, ["development/smallest-correct-change"]);
+  assert.deepEqual(saved.rules, []);
+  assert.equal(saved.agents, "original");
+  const options = () => ({ promptGuidelines: [], contextFiles: [] });
+  const unchanged = options();
+  await app.emit("before_agent_start", { systemPrompt: base, systemPromptOptions: unchanged });
+  assert.deepEqual(unchanged, options());
+  app.ctx.ui.select = async () => "Minimal";
+  app.previewKeys(down, down, down, "\r");
+  await app.command();
+  const resumed = setup(dir);
+  resumed.ctx.getSystemPrompt = () => base;
+  await resumed.emit("session_start");
+  const run = options();
+  await resumed.emit("before_agent_start", { systemPrompt: base, systemPromptOptions: run });
+  assert.deepEqual(run.promptGuidelines, ["Make the smallest correct change. Preserve unrelated work."]);
+  assert.deepEqual(run.contextFiles, []);
+  resumed.previewKeys("\t", "\t", "\r", down, " ", "\x1b", "\x1b");
+  await resumed.command();
+  assert.ok(resumed.menus.some(screen => /Smallest correct change +16 +● On/.test(screen)));
+  assert.deepEqual((await loadPreferences(settings)).presets![0].bundledRules, saved.bundledRules);
+});
+
 test("Default ignores matching instructions and legacy exclusions after unassignment", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-recount-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -209,11 +253,11 @@ test("Default ignores matching instructions and legacy exclusions after unassign
   await app.command();
   const [preview, startup, rules, global] = app.menus.slice(-5, -1);
   assert.match(preview, /0 exclusions/);
-  assert.match(preview, /Rules: none/);
+  assert.match(preview, /Rule files: none/);
   assert.match(preview, /Global AGENTS.md: original/);
   assert.ok(startup.includes("≈ " + Math.ceil(base.length / 4) + " tokens"));
   assert.doesNotMatch(startup, /Instead|Extra/);
-  assert.match(rules, /Additional rules +None/);
+  assert.match(rules, /Additional rule files +None/);
   assert.match(global, /Global AGENTS.md +original/);
   assert.match(global, /Original/);
   const actual = options();

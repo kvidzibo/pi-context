@@ -1,0 +1,2 @@
+- **Work around blockers**: When blocked, try alternatives within scope. Finish unaffected work. <!-- id:work-around-blockers -->
+- **Verify in the intended runtime**: Verify the requested outcome in the intended runtime with representative data. Fix regressions and report verification gaps. <!-- id:verify-in-the-intended-runtime -->

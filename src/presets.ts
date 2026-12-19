@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { agentExample } from "./examples.ts";
+import { globalProfile } from "./instructions.ts";
 import { modelKey, startupDelta, type startupControls } from "./controls.ts";
 import { defaultPreset, validName, type Preset } from "./preferences.ts";
 import { confirmAction, tokens, type Item, type Navigation, type Panel } from "./preview.ts";
@@ -121,8 +121,9 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       const delta = percent ?? difference;
       const details = [error, "Instructions: ≈ " + tokens(instructions), "Tools: ≈ " + tokens(declarations),
         "Startup messages: ≈ " + tokens(messages), p.disabled.length + " exclusions",
-        "Rules: " + (p.rules === "auto" ? "match model" : p.rules.join(", ") || "none"),
-        "Global AGENTS.md: " + (agentExample(p.agents)?.label ?? p.agents), "Disabled extensions: "];
+        "Rule files: " + (p.rules === "auto" ? "match model" : p.rules.join(", ") || "none"),
+        p.bundledRules?.length && "Bundled rules: " + p.bundledRules.length,
+        "Global AGENTS.md: " + (globalProfile(p.agents)?.label ?? p.agents), "Disabled extensions: "];
       const describe = (extensions: string[]) => details.filter(Boolean).join("\n") + (extensions.join(", ") || "none");
       items.push({ id: "preset:" + p.name, label: p.name, badge: p.name === active ? "active" : undefined,
         enterLabel: i ? "edit preset" : "open startup",

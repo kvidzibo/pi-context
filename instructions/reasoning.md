@@ -1,0 +1,3 @@
+- **Compare alternatives**: Explore viable alternatives and compare them against the evidence before recommending a solution. <!-- id:compare-alternatives -->
+- **Challenge assumptions**: Challenge assumptions against evidence, including your own. <!-- id:challenge-assumptions -->
+- **Weigh feedback**: When challenged, weigh feedback on its merits. Defend evidence-backed conclusions, investigate uncertainty and correct mistakes. <!-- id:weigh-feedback -->

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { dirname, isAbsolute } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { agentExample } from "./examples.ts";
+import { globalProfile, validBundledRules } from "./instructions.ts";
 
 export interface Exclusion {
   source: string;
@@ -16,7 +16,8 @@ export interface Preset {
   models: string[];
   disabled: Exclusion[];
   rules: "auto" | string[];
-  /** "auto", "original", "off", a bundled example ID, or a Markdown filename. */
+  bundledRules?: string[];
+  /** "auto", "original", "off", a bundled profile ID, or a Markdown filename. */
   agents: string;
   disabledExtensions: string[];
 }
@@ -42,7 +43,8 @@ function validPresets(value: unknown): value is Preset[] {
     Array.isArray(p.models) && p.models.every((m: unknown) => isEditor(m) && m.includes("/") && unique(models, m)) &&
     Array.isArray(p.disabled) && p.disabled.every(isExclusion) &&
     (p.rules === "auto" || (Array.isArray(p.rules) && p.rules.every(file))) &&
-    (["auto", "original", "off"].includes(p.agents) || agentExample(p.agents) !== undefined || file(p.agents)) &&
+    (p.bundledRules === undefined || validBundledRules(p.bundledRules)) &&
+    (["auto", "original", "off"].includes(p.agents) || globalProfile(p.agents) !== undefined || file(p.agents)) &&
     Array.isArray(p.disabledExtensions) && p.disabledExtensions.every((v: unknown) => isEditor(v) && isAbsolute(v)));
 }
 

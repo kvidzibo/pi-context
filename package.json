@@ -17,7 +17,7 @@
   "files": [
     "index.ts",
     "src",
-    "examples",
+    "instructions",
     "README.md",
     "LICENSE"
   ],

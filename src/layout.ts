@@ -71,7 +71,7 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   if (!compact) header.push("");
 
   function rowLine({ item, depth }: Row, active: boolean) {
-    const tree = tab === "Startup" || tab === "Extensions";
+    const tree = tab === "Startup" || tab === "Extensions" || (tab === "Instructions" && item.chars !== undefined);
     const arrow = item.children?.length ? expanded.has(item.id) ? "▾ " : "▸ " : "  ";
     const indent = tree ? "  ".repeat(Math.min(depth, 6)) + arrow : "";
     let label = terminalSafe(item.label);
@@ -87,9 +87,9 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
     else if (toggle && value === "off") value = muted("○ Off");
     else if (tab === "Instructions") value = shortPath(value);
     else if (item.badge === "warning") value = warn(value);
-    if (tab === "Extensions") {
+    if (tab === "Extensions" || (tab === "Instructions" && item.chars !== undefined)) {
       const cost = item.chars === undefined ? "—" : tokens(item.chars);
-      value = cost + align(value, left >= 50 ? 16 : 13);
+      value = cost + align(value, tab === "Instructions" ? 10 : left >= 50 ? 16 : 13);
     } else if (item.chars !== undefined) {
       const size = tab === "Presets" ? 14 : 16;
       const n = item.chars ? Math.max(1, Math.round(size * item.chars / max)) : 0;
