@@ -35,8 +35,8 @@ This is a projection before the first request (about four characters per token),
 | Tab | Controls |
 | --- | --- |
 | Presets | Compare startup costs. Enter a preset to edit it, or a model to assign a preset. **a** opens preset actions. |
-| Startup | Expand sources with Enter, exclude or restore with Space. On Default, **a** opens Save exclusions for Default, Analyse disabled lines and Ask model to remove. |
-| Instructions | Choose extra rules and how to handle the global AGENTS.md. Default shows automatic matches and shared folder settings. |
+| Startup | Expand sources with Enter. On named presets, Space excludes or restores a branch and **a** opens exclusion actions. Default is read-only. |
+| Instructions | Choose extra rules and how to handle the global AGENTS.md. Default shows the original global file and shared folder settings. |
 | Extensions | Enter expands tool definitions. Space toggles user extensions for a preset, or asks to change Pi settings on Default. |
 | Capture | Enter toggles recording, cycles the format, edits the output directory or editor command, or opens the directory. |
 
@@ -44,37 +44,39 @@ This is a projection before the first request (about four characters per token),
 
 ### Presets
 
-1. Choose **+ New preset**, name it and edit **Startup**, **Instructions** and **Extensions**. The draft starts with this session's Default exclusions, automatic instruction matching and Pi's configured extensions. Alternatively, press **a** on a named preset to duplicate it without copying assignments.
-2. **Ctrl+S** saves the draft. **Esc** returns to Presets; closing asks before discarding changes. Editing a named preset does not change the running context until saved. On Default, Startup toggles still affect the session immediately; **Ctrl+S** saves a named copy.
+1. Choose **+ New preset**, name it and edit **Startup**, **Instructions** and **Extensions**. The draft starts from Default: no exclusions, no additional rules, the original global AGENTS.md and Pi's configured extensions. Alternatively, press **a** on a named preset to duplicate it without copying assignments.
+2. **Ctrl+S** saves the draft. **Esc** returns to Presets; closing asks before discarding changes. Editing a named preset does not change the running context until saved. On Default’s Startup tab, **Ctrl+S** saves a named copy.
 3. Enter **Current model** or **+ Assign model**, then choose the preset. Assignments use exact `provider/id` keys. Several models can share one preset. Editing it updates all its assignments; renaming keeps them. Choosing **Default** removes an assignment. Deleting a preset returns its models to Default.
 4. If the extension list changes, choose **Apply extension changes** at the top of Presets and confirm the session reload. See [Extensions](#extensions).
 
-**Default** means existing behavior, not an empty context. No assignment is needed. Named presets store a separate exclusion list, instruction filenames and disabled user-extension paths in `context-settings.json`. Assignments are resolved at session start, model selection and when opening the menu. The active preset has a check mark. Capture is independent of presets.
+**Default** is the baseline for unassigned models. Pi-context applies no startup exclusions, adds no rules, keeps Pi’s original global AGENTS.md (if loaded), and disables no extensions. Project instructions and Pi’s own settings still apply. Named presets store their exclusions, instruction choices and disabled user-extension paths in `context-settings.json`. Assignments are resolved at session start, model selection and when opening the menu. The active preset has a check mark. Capture is independent of presets.
 
-The footer shows the active preset and its estimated change from this session's Default, e.g. **Minimal −266 tok (−12%)**. Green means smaller, amber means larger. If Default is zero tokens, only the token difference is defined. Pi uses the [custom Layers icon](src/layers.svg) at the full height of one row (two columns) with Kitty graphics, or the Nerd Font Layers glyph in text mode.
+The footer shows the active named preset and its estimated change from Default, e.g. **Minimal −266 tok (−12%)**. Green means smaller, amber means larger. If Default is zero tokens, only the token difference is defined. Pi uses the [custom Layers icon](src/layers.svg) at the full height of one row (two columns) with Kitty graphics, or the Nerd Font Layers glyph in text mode.
 
 Each estimate projects startup for the **same current model and project**, including Default. **p** shows instructions, tool declarations, startup messages and settings. Percentages are relative to Default. A warning marks instruction files that couldn't be applied. Estimates use the live prompt and known declarations, including declarations remembered across a preset reload. They don't execute extension hooks, predict dynamic tool loadouts or count conversation history. They are not billed usage. Named preset previews are projections, not edits to the recorded startup snapshot.
 
 ### Startup preview and exclusions
 
-On Default, the footer only appears for matching exclusions. It compares the filtered startup with the same startup before exclusions, counting each disabled subtree once.
+Default shows no savings in the footer. To exclude content, create or edit a named preset, save it and assign it to the model.
 
 The total estimates remaining text and serialized declarations at roughly four characters per token, not billed usage. Each bar is relative to the largest top-level source. Parent totals include descendants and markup. Tool declarations are grouped by their current registered source (matched by name, not historical provenance). Space on a tool group changes exact exclusions for the listed declarations, **not** whether the extension loads.
 
 The source/section tree shows initial system instructions, tool declarations, and extension-message text before the first user message—not conversation history. **On / mixed / off** shows whether a branch is included, has disabled descendants, or is excluded. Parent exclusions cover descendants; enable the parent before changing an inherited exclusion. Tool declarations are selectable only as whole tools; their schemas are read-only. Fenced code blocks and indented examples do not create heading or source boundaries. If an unterminated fence contains source tags, or a fence crosses file-closing/opening tags, the range is labeled **Unsplit context (ambiguous source delimiters)**: it can be read or excluded as a whole, but granular exclusions are not applied to guessed file boundaries.
 
 - **Enter** expands/collapses a branch, or reads a leaf. **→** opens a branch or moves into it; **←** collapses it or moves to its parent. Configured Pi tree-fold keys also work.
-- **Space** disables/restores the selected branch. Restoring a parent preserves its individually disabled descendants.
-- **v** reads the full original branch, with its source and breadcrumb. **Tab** switches between original text and normalized YAML. Both are read-only views of the original snapshot, **including disabled text**, not the filtered request.
+- **Space** on a named preset disables/restores the selected branch. Restoring a parent preserves its individually disabled descendants.
+- **v** reads the full original branch, with its source and breadcrumb. **Tab** switches between original text and normalized YAML. Both are read-only views of the selected source, **including disabled text**, not the filtered request.
 - In the reader, use the configured selection/page keys to scroll, **Home/End** to jump, and **Esc** to return to the same tree selection. Escape from the tree returns to Presets.
 
-On Default, the preview header distinguishes **Provisional** from **Captured snapshot**. Before the first request, the preview is provisional: extensions and tool-loadout preparation can still change it. The first request records the prefix before the first user message. This snapshot remains the preview for that session. Later chat messages, tool results, and images are never filtered.
+Default always opens on the live baseline. After the first request, press **a** on Default’s Startup tab to inspect the **Captured snapshot**. Press **a** or **Esc** to return. The snapshot records the prefix before the first user message and can include a different preset’s instructions. It does not set the baseline.
 
-Exclusions and expansion state persist in the active session branch across `/reload`, resume, and forks. Filtering runs on each normal model call, including tool follow-ups, and also removes exact matches from later system patches. It does not rewrite stored history. Source scope, exact text, and duplicate occurrence/count must match; changed or ambiguous branches remain enabled. **Analyse disabled lines** identifies exclusions that no longer match the startup snapshot.
+Default’s expansion state persists in the active session branch across `/reload`, resume, and forks. Named preset exclusions apply on each normal model call, including tool follow-ups and later system patches. Filtering does not rewrite stored history or affect later chat messages, tool results or images. Source scope, exact text and duplicate occurrence/count must match; changed or ambiguous branches remain enabled.
 
-**Save exclusions for Default** merges exclusions into `$PI_CODING_AGENT_DIR/context-settings.json` (normally `~/.pi/agent/context-settings.json`), not Pi's main settings file. New sessions inherit them; existing sessions retain their choices. Re-enabling a branch overrides the exclusion for that session only. To remove permanent exclusions, edit this file's `disabled` array; then start a new session. Failed or malformed settings writes are reported without replacing the file. An interrupted write can leave a `.lock`; remove it only after verifying no other writer is running.
+**Upgrading:** Legacy top-level `disabled` entries in `$PI_CODING_AGENT_DIR/context-settings.json` (normally `~/.pi/agent/context-settings.json`) and session exclusions are ignored, not applied to new presets. To reuse old exclusions, copy them into a named preset’s `disabled` array. To restore automatic instruction matching, select **Match model** in that preset. Existing named presets keep their settings.
 
-**Analyse disabled lines** prints loaded file paths and matching line numbers, symlink targets, changed-file warnings, tool provenance, and generated-file source headers where available. Built-in, CLI, and extension-generated text may have no exposed file origin; the report says so rather than guessing. It is a display-only session entry.
+On a named preset, press **a** for the following actions:
+
+**Analyse disabled lines** flags exclusions that no longer match the projected startup and prints loaded file paths and matching line numbers, symlink targets, changed-file warnings, tool provenance, and generated-file source headers where available. Built-in, CLI, and extension-generated text may have no exposed file origin; the report says so rather than guessing. It is a display-only session entry.
 
 **Ask model to remove** explicitly sends disabled text back as quoted evidence in a confirmed user request. It asks the model to verify sources, edit authoritative files rather than generated outputs, regenerate and validate, and ask about ambiguous origins. The extension itself does not edit instruction files. Reload or a new session may be necessary after those edits.
 
@@ -87,9 +89,9 @@ On a named preset, **Additional rules** can match the model automatically, use s
 - [Example · GPT-6.3 Astra](examples/gpt-6.3-astra.md) includes Git and environment policies, including automatic push and PR creation after review.
 - [Example · Delegation only](examples/delegation.md) contains only rules for the `delegate` tool with `recon` and `implement` roles. To keep your global instructions and add these as rules instead, copy the file to the shared rule folder and select it under **Additional rules**.
 
-The extension reads trusted Markdown profiles from the agent directory on each run, including non-interactive runs. Put one `- ` or `* ` bullet per rule in `model-rules/`. Indented continuations join the preceding rule. Filenames match the model ID, with `*` as a wildcard; use `__` for a slash to match provider/ID. For example, `gpt-*.md` applies across providers and `openai__gpt-*.md` is provider-specific. All matching rules are combined least specific first. Invalid matching rules are reported, not partially applied. Custom prompts get a separate `model_rules` section. A forced prompt takes precedence.
+Named presets read their selected Markdown profiles from the agent directory on each run, including non-interactive runs. Put one `- ` or `* ` bullet per rule in `model-rules/`. Indented continuations join the preceding rule. With **Match model**, filenames match the model ID, with `*` as a wildcard; use `__` for a slash to match provider/ID. For example, `gpt-*.md` applies across providers and `openai__gpt-*.md` is provider-specific. All matching rules are combined least specific first. Invalid matching rules are reported, not partially applied. Custom prompts get a separate `model_rules` section. A forced prompt takes precedence.
 
-In `model-agents/`, the most specific matching Markdown file replaces **only the loaded global AGENTS.md** in memory. A missing global file is not added, and project instructions remain unchanged. On Default, Enter on either folder accepts an absolute or `~/` path; blank resets that folder. Only point these at trusted directories: their contents become instructions. The tab shows current matches, while Default’s Startup view keeps the initial snapshot even after model or file changes.
+With **Match model** for global instructions, the most specific matching Markdown file in `model-agents/` replaces **only the loaded global AGENTS.md** in memory. A missing global file is not added, and project instructions remain unchanged. On Default, Enter on either folder accepts an absolute or `~/` path; blank resets that folder. Only point these at trusted directories: their contents become instructions.
 
 ### Extensions
 
@@ -103,11 +105,11 @@ Pi loads extensions **before** the model is available to pi-context. A fresh sta
 
 Output defaults to **Normalized YAML** and cycles through YAML and JSON. The output directory defaults to a unique temporary path. Relative paths resolve from the working directory; `~` is supported. Missing directories are created with mode `0700`. Existing directory permissions are unchanged. Esc cancels directory editing.
 
-Choosing a format or directory does not enable capture. Enable **Capture** to save each future provider request, including tool follow-ups. Capture off pauses saving. Capture settings are session-local and reset on session switch or `/reload`: capture off, Normalized YAML output, and a new temporary path. Startup exclusions and expansion state are retained. Nothing is saved retroactively.
+Choosing a format or directory does not enable capture. Enable **Capture** to save each future provider request, including tool follow-ups. Capture off pauses saving. Capture settings are session-local and reset on session switch or `/reload`: capture off, Normalized YAML output, and a new temporary path. Named presets and Default’s expansion state are retained. Nothing is saved retroactively.
 
 While capture is on, a bar below the editor shows `● capture`, the number of files saved since it was turned on, the output directory, and `open in <editor command>`. Narrow terminals drop the path, then the count. In fullscreen mode, click the capture text to stop capture and remove the bar, or click the open label to open the directory. Regular mode leaves the mouse to the terminal: use the **Capture** and **Open output directory** settings instead.
 
-**Editor command** is a shell command run in Pi's shell (bash where available; the `shellPath` setting applies), from the session's working directory, with the output directory as its last argument, for example `code` or `code -n`. It runs detached without a terminal, so use a graphical editor or a command that opens its own window. It is saved in `context-settings.json` beside the permanent exclusions and applies to all sessions; a failure to start or a non-zero exit is reported.
+**Editor command** is a shell command run in Pi's shell (bash where available; the `shellPath` setting applies), from the session's working directory, with the output directory as its last argument, for example `code` or `code -n`. It runs detached without a terminal, so use a graphical editor or a command that opens its own window. It is saved in `context-settings.json` alongside named presets and applies to all sessions; a failure to start or a non-zero exit is reported.
 
 Some providers, such as SDK bridges, expose no request payload. For those, capture saves a `transcript` file instead of a `request` file: Pi's own transcript (system prompt, tool declarations and messages) before provider conversion, with `source: context_with_system`. It is not the provider's request body, and can include entries Pi never sends to the model, such as `!!` shell output.
 
@@ -126,7 +128,7 @@ Normalization is conservative, not a general document converter. Inline syntax, 
 ## Privacy and limitations
 
 - Files contain **unredacted** requests: prompts, tool output, secrets in context, and embedded images may be included. Files use mode `0600` and unique names. They are not automatically removed or size-limited; delete them when finished.
-- The startup snapshot and exclusions contain **unredacted** instructions and tool declarations. They are stored in session entries; permanent settings and presets contain the excluded text. Treat both as sensitive. Full captured requests are not retained in memory after saving; while capture is on, a copy of the current call's transcript is held until its request or the turn's end.
+- The startup snapshot and exclusions contain **unredacted** instructions and tool declarations. The snapshot is stored in session entries; presets and legacy exclusions contain the excluded text. Treat both as sensitive. Full captured requests are not retained in memory after saving; while capture is on, a copy of the current call's transcript is held until its request or the turn's end.
 - Exclusions are not a security boundary or a tool-execution permission system. They cannot erase prior requests, assistant recollections, provider-owned prompts, or text repeated in conversation. Compaction and other auxiliary model calls are outside the normal request hook.
 - The captured payload is the request body at this hook, not HTTP headers or proof of delivery. Later extensions can modify it; load this extension after request-transforming extensions for the closest view. SDK/provider transformations and remote prompt processing are outside its scope.
 - Retries appear separately only when the provider invokes the hook again. Separate delegate processes need their own loaded extension; this package does not aggregate them.

@@ -11,7 +11,7 @@ export async function loadProfile(agentDir: string, model: ModelRef | undefined,
   let folders: Folders = {};
   let configError: string | undefined;
   try {
-    folders = await loadFolders(agentDir);
+    if (preset) folders = await loadFolders(agentDir);
   } catch (error) {
     configError = reason(error);
     if (error instanceof InvalidFolders) folders = error.valid;
@@ -22,13 +22,13 @@ export async function loadProfile(agentDir: string, model: ModelRef | undefined,
   let rules: Rule[] = [], agents: Rule[] = [];
   let active: Awaited<ReturnType<typeof rulesFor>> = [];
   let replacement: { file: string; path: string; content: string } | undefined;
-  const choice = preset?.agents ?? "auto";
+  const choice = preset?.agents ?? "original";
   const example = agentExample(choice);
   let rulesError = configError, agentsError = configError ? "Invalid folder configuration" : undefined;
-  if (!configError) {
+  if (preset && !configError) {
     try {
       rules = await listRules(rulesDir, !folders.rulesDir);
-      const selected = preset?.rules ?? "auto";
+      const selected = preset.rules;
       if (selected !== "auto") {
         const missing = selected.find(name => !rules.some(r => r.file === name));
         if (missing) throw new Error("Missing rule file: " + missing);
@@ -43,7 +43,7 @@ export async function loadProfile(agentDir: string, model: ModelRef | undefined,
   }
   // Explicit built-ins do not depend on the user's folder configuration.
   if (example) agentsError = undefined;
-  if (globalLoaded && !agentsError) {
+  if (globalLoaded && !agentsError && choice !== "original" && choice !== "off") {
     try {
       const match = choice === "auto" ? model && agents.findLast(({ pattern }) => matches(pattern, model))
         : agents.find(entry => entry.file === choice);

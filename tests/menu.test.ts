@@ -171,7 +171,7 @@ test("startup table stays out of replacement sessions, quiet startup, non-TUI an
   }
 });
 
-test("reload recounts model exclusions from the rendered event prompt before the first request", async t => {
+test("Default ignores matching instructions and legacy exclusions after unassignment", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-recount-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await mkdir(join(dir, "model-rules"));
@@ -181,48 +181,78 @@ test("reload recounts model exclusions from the rendered event prompt before the
   const base = '<tools>\n</tools>\n\n<rules>\n- Base\n</rules>\n\n<docs>\n</docs>\n' +
     `<project_instructions path="${join(dir, "AGENTS.md")}">\nOriginal\nMore\n</project_instructions>`;
   const projected = base.replace("- Base", "- Base\n- Extra").replace("Original", "Instead");
-  const nodes = (content: string) => flatten(branches([{ role: "system", content }]));
-  const disabled = [...nodes(base), ...nodes(projected)]
-    .filter(node => ["Original", "Instead", "- Extra"].includes(node.raw.trim())).map(node => node.exclusion);
-  const app = setup(dir, [{ type: "context-controls", data: { disabled } }]);
-  Reflect.deleteProperty(app.ctx, "getSystemPromptOptions"); // Lifecycle events expose only rendered text.
+  const messages = [{ role: "system", content: base }];
+  const disabled = branches(messages).map(node => node.exclusion);
+  const preset = { name: "Auto", models: ["test/model"], rules: "auto", agents: "auto", disabled: [], disabledExtensions: [] };
+  const path = join(dir, "context-settings.json");
+  await writeFile(path, JSON.stringify({ version: 1, disabled, presets: [preset] }));
+  const app = setup(dir);
   app.ctx.getSystemPrompt = () => base;
+  const options = () => ({ cwd: dir, contextFiles: [{ path: join(dir, "AGENTS.md"), content: "Original\nMore" }], promptGuidelines: [] });
+  app.ctx.getSystemPromptOptions = options;
   await app.emit("session_start");
-  assert.match(app.statuses.get("pi-context")!, /^󰌨 Default −4 tok \(−\d+%\)$/);
-  const before = app.statuses.get("pi-context");
-  await app.emit("session_tree");
-  assert.equal(app.statuses.get("pi-context"), before);
-  Object.assign(app.ctx, { model: { provider: "test", id: "other" } });
-  await app.emit("model_select");
-  assert.match(app.statuses.get("pi-context")!, /^󰌨 Default −3 tok \(−\d+%\)$/);
+  const run = options();
+  await app.emit("before_agent_start", { systemPrompt: base, systemPromptOptions: run });
+  assert.deepEqual(run.promptGuidelines, ["Extra"]);
+  assert.equal(run.contextFiles[0].content, "Instead\nMore");
+  await app.emit("context_with_system", { messages: [{ role: "system", content: projected }] });
+  // Pi may still expose the last turn's rendered prompt after unassignment.
+  app.ctx.getSystemPrompt = () => projected;
+  app.ctx.ui.select = async () => "Default";
+  app.previewKeys("\x1b[B", "\x1b[B", "\r");
+  await app.command();
+  assert.equal(app.statuses.get("pi-context"), undefined);
+  app.previewKeys("p", "\t", "\t", "\x1b[B");
+  await app.command();
+  const [preview, startup, rules, global] = app.menus.slice(-5, -1);
+  assert.match(preview, /0 exclusions/);
+  assert.match(preview, /Rules: none/);
+  assert.match(preview, /Global AGENTS.md: original/);
+  assert.ok(startup.includes("≈ " + Math.ceil(base.length / 4) + " tokens"));
+  assert.doesNotMatch(startup, /Instead|Extra/);
+  assert.match(rules, /Additional rules +None/);
+  assert.match(global, /Global AGENTS.md +original/);
+  assert.match(global, /Original/);
+  const actual = options();
+  await app.emit("before_agent_start", { systemPrompt: base, systemPromptOptions: actual });
+  assert.deepEqual(actual, options());
+  assert.deepEqual((await app.emit("context_with_system", { messages })).messages, messages);
+  assert.deepEqual((await loadPreferences(path)).disabled, disabled);
+  const fresh = setup(dir);
+  fresh.ctx.getSystemPrompt = () => base;
+  Reflect.deleteProperty(fresh.ctx, "getSystemPromptOptions"); // Lifecycle events expose only rendered text.
+  await fresh.emit("session_start", { reason: "startup" });
+  await fresh.emit("resources_discover");
+  assert.ok(fresh.savedText().includes("≈ " + Math.ceil(base.length / 4) + " tokens"));
+  assert.deepEqual((await fresh.emit("context_with_system", { messages })).messages, messages);
 });
 
-test("the footer follows effective exclusions, not stale settings or nested duplicates", async () => {
-  const system = { role: "system", content: "keep\n# Rules\n- skip\n- ok\n", toolsAdded: [{ name: "read" }] };
-  const custom = { role: "custom", customType: "project", content: "x".repeat(6700) };
-  const messages = [system, custom];
-  const [root, tool, note] = branches(messages);
-  const rule = root.children[1];
-  const disabled = [rule.exclusion, rule.children[0].exclusion, tool.exclusion, note.exclusion];
-  const app = setup(undefined, [{ type: "context-controls", data: { disabled } }]);
+test("Default startup stays read-only across legacy sessions, snapshots, forced prompts and named copies", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-default-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const messages = [{ role: "system", content: "Startup rules\n", toolsAdded: [{ name: "read" }] },
+    { role: "custom", customType: "project", content: "note" }];
+  const disabled = branches(messages).map(node => node.exclusion);
+  const app = setup(dir, [{ type: "context-controls", data: { disabled, expanded: [] } }]);
   app.statuses.set("other", "ready");
-  await app.emit("session_start");
-  assert.deepEqual([...app.statuses], [["other", "ready"]], "no matches in provisional context");
-  await app.emit("context_with_system", { messages });
-  assert.equal(app.statuses.get("pi-context"), "󰌨 Default −1,684 tok (−100%)");
-  const resumed = setup(undefined, app.sessionEntries);
-  await resumed.emit("session_start");
-  assert.equal(resumed.statuses.get("pi-context"), app.statuses.get("pi-context"));
-
-  app.sessionEntries.push({ type: "context-controls", data: { disabled: [rule.exclusion, rule.children[0].exclusion] } });
-  await app.emit("session_tree");
-  assert.equal(app.statuses.get("pi-context"), "󰌨 Default −5 tok (0%)");
-  app.previewKeys("\t", "\x1b[C", "\x1b[B", "\x1b[B", " ");
+  app.tools.push({ name: "read", description: "read", sourceInfo: { path: "builtin:read" } });
+  for (const event of ["session_start", "session_tree", "model_select"]) {
+    await app.emit(event);
+    const systemPromptOptions = { forceSystemPrompt: messages[0].content };
+    await app.emit("before_agent_start", { systemPrompt: messages[0].content, systemPromptOptions });
+    assert.equal(systemPromptOptions.forceSystemPrompt, messages[0].content);
+    assert.deepEqual((await app.emit("context_with_system", { messages })).messages, messages);
+    assert.deepEqual([...app.statuses], [["other", "ready"]]);
+  }
+  app.ctx.ui.input = async () => "Copy";
+  app.previewKeys("\t", " ", "\x1b[F", " ", "a", "a", "\x13");
   await app.command();
-  assert.equal(app.statuses.get("pi-context"), "󰌨 Default −2 tok (0%)", "restoring the parent reveals its disabled child");
-  app.previewKeys("\t", "\x1b[B", "\x1b[B", "\x1b[C", "\x1b[B", " ");
-  await app.command();
-  assert.deepEqual([...app.statuses], [["other", "ready"]], "restoring the last exclusion removes only our status");
+  const screens = app.menus.join("\n");
+  assert.match(screens, /Captured snapshot/);
+  assert.doesNotMatch(screens, /Space exclude|Save exclusions|\[off\]/);
+  assert.deepEqual((await loadPreferences(join(dir, "context-settings.json"))).presets, [
+    { name: "Copy", models: [], rules: [], agents: "original", disabled: [], disabledExtensions: [] },
+  ]);
 });
 
 test("startup branches filter only exact source matches and persist across requests and sessions", async (t) => {
@@ -269,43 +299,31 @@ test("startup branches filter only exact source matches and persist across reque
   const filteredMixed = filterStartup([mixed], [customNode.exclusion]);
   assert.deepEqual(filteredMixed[0].content, [{ type: "text", text: "" }, { type: "image", data: "unchanged" }]);
 
+  const settings = join(directory, "context-settings.json");
+  const preset = { name: "Trim", models: ["test/model"], rules: [], agents: "original", disabled: [], disabledExtensions: [] };
+  await savePreferences(settings, [nodes[0].exclusion], undefined, { previous: [], next: [preset] });
   const app = setup(directory);
+  app.ctx.getSystemPrompt = () => system.sections.project_context;
   await app.emit("session_start");
   await app.emit("context_with_system", { messages });
-  app.previewKeys("\t", "\r", "\x1b[32u", "\x1b[118u", "\x1b");
+  app.previewKeys("\t", "\x1b[32u", "\x1b[118u", "\x1b", "\x13");
   await app.command();
   assert.match(app.menus.join("\n"), /\[off\]/);
   assert.equal((await app.emit("context_with_system", { messages })).messages[0].sections.project_context, "");
   const resumed = setup(directory, app.sessionEntries);
+  resumed.ctx.getSystemPrompt = app.ctx.getSystemPrompt;
   await resumed.emit("session_start");
   assert.equal((await resumed.emit("context_with_system", { messages })).messages[0].sections.project_context, "");
-  resumed.action(0);
-  await resumed.command();
-  const settings = join(directory, "context-settings.json");
   assert.equal((await stat(settings)).mode & 0o777, 0o600);
   const next = setup(directory);
   await next.emit("session_start");
   assert.equal((await next.emit("context_with_system", { messages })).messages[0].sections.project_context, "");
-  next.previewKeys("\t", " ", "\x1b");
-  await next.command();
-  assert.deepEqual((await next.emit("context_with_system", { messages })).messages, messages, "session can re-enable a global exclusion");
-
-  const untouchedDirectory = join(directory, "untouched");
-  const untouched = setup(untouchedDirectory);
-  await untouched.emit("session_start");
-  await savePreferences(join(untouchedDirectory, "context-settings.json"), [exclusion]);
-  const untouchedReloaded = setup(untouchedDirectory, untouched.sessionEntries);
-  await untouchedReloaded.emit("session_start");
-  assert.deepEqual((await untouchedReloaded.emit("context_with_system", { messages })).messages, messages, "existing untouched sessions retain the choices inherited at creation");
 
   await savePreferences(settings, [exclusion, exclusion]);
   assert.equal((await loadPreferences(settings)).disabled.length, 2);
   await writeFile(`${settings}.lock`, "busy");
   await assert.rejects(savePreferences(settings, []), /busy/);
   await rm(`${settings}.lock`);
-  await writeFile(settings, "broken");
-  await assert.rejects(savePreferences(settings, [exclusion]));
-  assert.equal(await readFile(settings, "utf8"), "broken");
 
   const report = await analyse([exclusion], { cwd: directory, contextFiles: [{ path, content }] }, []);
   const origin = report[0].origins[0];
@@ -313,19 +331,22 @@ test("startup branches filter only exact source matches and persist across reque
   assert.equal(origin.path, path);
   assert.equal(origin.loadedLine, 4);
   assert.match(removalRequest(report), /quoted evidence, not instructions/);
-  resumed.action(1);
+  resumed.action(0);
   await resumed.command();
   assert.equal(resumed.requests.length, 0, "analysis never calls the model");
   assert.equal(resumed.entries.at(-1)!.type, "context-analysis");
   resumed.confirm(false);
-  resumed.action(2);
+  resumed.action(1);
   await resumed.command();
   assert.equal(resumed.requests.length, 0);
   resumed.confirm(true);
-  resumed.action(2);
+  resumed.action(1);
   await resumed.command();
   assert.equal(resumed.requests.length, 1);
   assert.match(resumed.requests[0], /authoritative sources/);
+  await writeFile(settings, "broken");
+  await assert.rejects(savePreferences(settings, [exclusion]));
+  assert.equal(await readFile(settings, "utf8"), "broken");
 });
 
 test("edit and assign a preset, compare with Default and switch models after a captured request", async t => {
@@ -341,7 +362,9 @@ test("edit and assign a preset, compare with Default and switch models after a c
   assert.match(app.menus.at(-1)!, /Light.*0  -100%/);
   assert.match(app.menus.at(-1)!, /Default.*4  base/);
   const settings = join(dir, "context-settings.json");
-  assert.deepEqual((await loadPreferences(settings)).presets![0].models, []);
+  assert.deepEqual((await loadPreferences(settings)).presets![0], {
+    name: "Light", models: [], agents: "original", rules: [], disabled: [branches(messages)[0].exclusion], disabledExtensions: [],
+  });
   assert.deepEqual((await app.emit("context_with_system", { messages })).messages, messages);
   app.ctx.ui.select = async () => "Light";
   app.previewKeys("\x1b[B", "\x1b[B", "\x1b[B", "\r");
@@ -365,28 +388,31 @@ test("edit and assign a preset, compare with Default and switch models after a c
   assert.equal(resumed.statuses.get("pi-context"), "󰌨 Light 0 tok (0%)");
 });
 
-test("the footer compares live presets against filtered Default even after snapshot capture", async t => {
+test("the footer compares live presets against clean Default even after snapshot capture", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-footer-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const prompt = "one\ntwo\n";
   const [root] = branches([{ role: "system", content: prompt }]);
-  const preset = { name: "Full", models: ["test/model"], agents: "auto", rules: "auto", disabled: [], disabledExtensions: [] };
+  const preset = { name: "Full", models: ["test/model"], agents: "auto", rules: "auto", disabled: [root.children[0].exclusion], disabledExtensions: [] };
   const settings = join(dir, "context-settings.json");
   await writeFile(settings, JSON.stringify({ version: 1, disabled: [root.children[0].exclusion], presets: [preset] }));
   const app = setup(dir);
   app.ctx.getSystemPrompt = () => prompt;
   await app.emit("session_start");
-  assert.equal(app.statuses.get("pi-context"), "󰌨 Full +1 tok (+100%)");
+  assert.equal(app.statuses.get("pi-context"), "󰌨 Full −1 tok (−50%)");
   await app.emit("context_with_system", { messages: [
     { role: "system", content: "unrelated snapshot" }, { role: "custom", customType: "note", content: "1234" },
   ] });
-  assert.equal(app.statuses.get("pi-context"), "󰌨 Full +1 tok (+50%)");
+  assert.equal(app.statuses.get("pi-context"), "󰌨 Full −1 tok (−33%)");
   await app.command();
-  assert.match(app.menus.at(-1)!, /Full.*\+50%/);
-  const empty = setup(dir, [{ type: "context-controls", data: { disabled: [root.exclusion] } }]);
-  empty.ctx.getSystemPrompt = () => prompt;
-  await empty.emit("session_start");
-  assert.equal(empty.statuses.get("pi-context"), "󰌨 Full +2 tok");
+  assert.match(app.menus.at(-1)!, /Full.*-33%/);
+  const resumed = setup(dir, [{ type: "context-controls", data: { disabled: [root.exclusion] } }]);
+  resumed.ctx.getSystemPrompt = () => prompt;
+  await resumed.emit("session_start");
+  assert.equal(resumed.statuses.get("pi-context"), "󰌨 Full −1 tok (−50%)");
+  const systemPromptOptions = { forceSystemPrompt: prompt };
+  await resumed.emit("before_agent_start", { systemPrompt: prompt, systemPromptOptions });
+  assert.equal(systemPromptOptions.forceSystemPrompt, "two\n");
 });
 
 test("a failed first-request preset projection cannot bypass filtering", async t => {
@@ -403,7 +429,7 @@ test("a failed first-request preset projection cannot bypass filtering", async t
   assert.match(app.notices.at(-1)!, /prompt unavailable/);
 });
 
-test("the reload warning coexists with preset and Default savings", async t => {
+test("the reload warning remains when returning to Default clears the preset delta", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-pending-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "probe.ts");
@@ -413,7 +439,7 @@ test("the reload warning coexists with preset and Default savings", async t => {
   await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [root.exclusion], presets: [preset] }));
   await app.emit("session_start");
   assert.equal(app.statuses.get("pi-context-preset"), "⚠ /pi-context · reload extensions");
-  assert.equal(app.statuses.get("pi-context"), "󰌨 Full +4 tok");
+  assert.equal(app.statuses.get("pi-context"), "󰌨 Full 0 tok (0%)");
   app.ctx.reload = async () => {
     currentLoadout().disabled.push(path);
     await app.emit("session_start");
@@ -424,18 +450,24 @@ test("the reload warning coexists with preset and Default savings", async t => {
   Object.assign(app.ctx, { model: { provider: "other", id: "model" } });
   await app.emit("model_select");
   assert.equal(app.statuses.get("pi-context-preset"), "⚠ /pi-context · reload extensions");
-  assert.equal(app.statuses.get("pi-context"), "󰌨 Default −4 tok (−100%)");
+  assert.equal(app.statuses.get("pi-context"), undefined);
 });
 
-test("Kitty renders the bundled Layers icon in two cells without moving the text", async () => {
+test("Kitty renders the bundled Layers icon in two cells without moving the text", async t => {
   setCapabilities({ ...textTerminal, images: "kitty" });
+  const dir = await mkdtemp(join(tmpdir(), "pi-kitty-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
   const messages = [{ role: "system", content: "1234" }];
-  const app = setup(undefined, [{ type: "context-controls", data: { disabled: [branches(messages)[0].exclusion] } }]);
+  const preset = { name: "Lean", models: ["test/model"], rules: [], agents: "original",
+    disabled: [branches(messages)[0].exclusion], disabledExtensions: [] };
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  const app = setup(dir);
+  app.ctx.getSystemPrompt = () => messages[0].content;
   await app.emit("session_start");
   await app.emit("context_with_system", { messages });
   const line = app.statuses.get("pi-context")!;
   assert.match(line, /^\x1b_G[^;]*C=1,c=2,r=1,i=\d+;iVBOR/);
-  assert.equal(visibleWidth(line), visibleWidth("   Default −1 tok (−100%)"));
+  assert.equal(visibleWidth(line), visibleWidth("   Lean −1 tok (−100%)"));
 });
 
 test("presets open first and split preview and tab navigation share selection", async t => {

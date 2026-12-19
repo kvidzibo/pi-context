@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { agentExample } from "./examples.ts";
 import { modelKey, startupDelta, type startupControls } from "./controls.ts";
-import { validName, type Preset } from "./preferences.ts";
+import { defaultPreset, validName, type Preset } from "./preferences.ts";
 import { tokens, type Item, type Navigation, type Panel } from "./preview.ts";
 import { reloadExtensions } from "./reload.ts";
 import { terminalSafe } from "./capture.ts";
@@ -17,10 +17,6 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
   const saved = () => controls.presets.find(p => p.name === draft?.name);
   const dirty = () => !!draft && !isDeepStrictEqual(draft, saved());
   const discard = async () => !dirty() || await ctx.ui.confirm("Discard unsaved changes?", draft!.name);
-  const defaults = (): Preset => ({
-    name: "Default", models: [], rules: "auto", agents: "auto", disabledExtensions: [],
-    disabled: structuredClone(controls.sessionDisabled),
-  });
   async function askName() {
     const name = (await ctx.ui.input("Preset name"))?.trim();
     if (name === undefined) return;
@@ -33,14 +29,14 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     if (!copy && preset?.name === draft?.name) { nav.tab = "Startup"; return; }
     const name = copy ? await askName() : undefined;
     if ((copy && !name) || !await discard()) return;
-    draft = name ? { ...structuredClone(preset ?? defaults()), name, models: [] } : structuredClone(preset);
+    draft = name ? { ...structuredClone(preset ?? defaultPreset()), name, models: [] } : structuredClone(preset);
     folds.clear();
     nav.tab = "Startup";
     delete nav.selected.Startup;
   }
   async function save() {
     const previous = saved();
-    const value = draft ?? defaults();
+    const value = draft ?? defaultPreset();
     const name = draft?.name ?? await askName();
     if (!name) return;
     if (previous?.models.length && !await ctx.ui.confirm("Update shared preset?", previous.models.join(", "))) return;
@@ -106,8 +102,8 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       items.push({ id: "save", label: "Save draft · " + draft.name, chars: estimate.chars, value: "Ctrl+S",
         source: "Unsaved changes", raw: "Save before assigning to a model.", enter: save });
     }
-    const list = [defaults(), ...controls.presets];
-    const estimates = await Promise.all(list.map(p => controls.estimate(ctx, p)));
+    const list = [defaultPreset(), ...controls.presets];
+    const estimates = await Promise.all(list.map((p, i) => controls.estimate(ctx, i ? p : undefined)));
     list.forEach((p, i) => {
       const { chars, error, instructions, declarations, messages } = estimates[i];
       const { difference, percent } = startupDelta(chars, estimates[0].chars);
@@ -142,10 +138,15 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     overview, discard, folds,
     get draft() { return draft; },
     async decorate(panel: Panel) {
+      if (nav.tab !== "Startup") controls.hideSnapshot();
       if (nav.tab === "Presets" || nav.tab === "Capture") return;
-      panel.title = (draft?.name ?? "Default · session") + (dirty() ? " *" : "") + " / " + panel.title;
-      if (draft && nav.tab === "Instructions" && pi.getCommands().some(c => c.source === "extension" && c.name === "pi-model-rules")) {
-        panel.note = "Standalone pi-model-rules controls injection. Disable it and reload to apply these choices.";
+      if (nav.tab === "Startup" && controls.showingSnapshot && !draft) {
+        panel.back = controls.hideSnapshot;
+        return;
+      }
+      panel.title = (draft?.name ?? "Default") + (dirty() ? " *" : "") + " / " + panel.title;
+      if (nav.tab === "Instructions" && pi.getCommands().some(c => c.source === "extension" && c.name === "pi-model-rules")) {
+        panel.note = "Standalone pi-model-rules controls injection. Disable it and reload to use pi-context settings.";
       }
       if (draft && nav.tab !== "Startup") panel.summary = "≈ " + tokens((await controls.estimate(ctx, draft)).chars) + " tokens";
       if (draft || nav.tab === "Startup") panel.save = save;
