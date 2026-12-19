@@ -331,6 +331,20 @@ test("the footer compares live presets against filtered Default even after snaps
   assert.equal(empty.statuses.get("pi-context"), "󰌨 Full +2 tok");
 });
 
+test("a failed first-request preset projection cannot bypass filtering", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-footer-filter-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const app = setup(dir);
+  const messages = [{ role: "system", content: app.ctx.getSystemPrompt() }];
+  const preset = { name: "Light", models: ["test/model"], agents: "auto", rules: "auto",
+    disabled: [branches(messages)[0].exclusion], disabledExtensions: [] };
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  await app.emit("session_start");
+  app.ctx.getSystemPrompt = () => { throw new Error("prompt unavailable"); };
+  assert.equal((await app.emit("context_with_system", { messages })).messages[0].content, "");
+  assert.match(app.notices.at(-1)!, /prompt unavailable/);
+});
+
 test("the reload warning coexists with preset and Default savings", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-pending-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

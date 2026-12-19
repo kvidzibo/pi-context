@@ -24,6 +24,7 @@ const STATE = "context-controls";
 const SNAPSHOT = "context-startup";
 export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir: string) {
   let layersImage: string | undefined;
+  let recountVersion = 0;
   let sessionDisabled: Exclusion[] = [];
   let presets: Preset[] = [];
   let active: Preset | undefined;
@@ -100,7 +101,8 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     }
   });
   pi.on("context_with_system", async (event, ctx) => {
-    if (!snapshot) {
+    const firstCapture = !snapshot;
+    if (firstCapture) {
       const first = event.messages.findIndex((message) => message.role === "user");
       snapshot = structuredClone(event.messages.slice(0, first < 0 ? undefined : first));
       if (forcedOriginal !== undefined && snapshot[0]) {
@@ -108,9 +110,11 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
         delete snapshot[0].sections;
       }
       pi.appendEntry(SNAPSHOT, snapshot);
-      await recount(ctx);
     }
-    return { messages: filterStartup(event.messages, exclusions(), snapshot) };
+    // A later model selection or a failed footer projection must not change this request.
+    const messages = filterStartup(event.messages, exclusions(), snapshot);
+    if (firstCapture) await recount(ctx).catch(error => warn(ctx, error));
+    return { messages };
   });
   pi.registerEntryRenderer<{ report: string }>("context-analysis", (entry, _options, theme) =>
     new Text(theme.fg("dim", (entry.data?.report ?? "").split("\n").map(terminalSafe).join("\n")), 1, 0));
@@ -160,15 +164,19 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     return { chars: instructions + declarations + messages, instructions, declarations, messages };
   }
   async function recount(ctx: ExtensionContext, roots?: Branch[]) {
+    const version = ++recountVersion;
     if (ctx.mode !== "tui") return;
-    if (active) {
-      const [current, baseline] = await Promise.all([estimate(ctx, active), estimate(ctx)]);
-      return showDelta(ctx, active.name, startupDelta(current.chars, baseline.chars));
+    const preset = active;
+    if (preset) {
+      const [current, baseline] = await Promise.all([estimate(ctx, preset), estimate(ctx)]);
+      if (version !== recountVersion) return;
+      return showDelta(ctx, preset.name, startupDelta(current.chars, baseline.chars));
     }
     if (!sessionDisabled.length) return ctx.ui.setStatus("pi-context", undefined);
     if (!roots && !snapshot) {
-      const provisional = provisionalPrompt(ctx, agentDir, await currentProfile(ctx, agentDir, undefined, base), base);
-      roots = branches(initial(ctx, provisional));
+      const profile = await currentProfile(ctx, agentDir, undefined, base);
+      if (version !== recountVersion) return;
+      roots = branches(initial(ctx, provisionalPrompt(ctx, agentDir, profile, base)));
     }
     // Default has no preset to compare against. Show only effective session
     // exclusions, relative to this same startup before filtering.
