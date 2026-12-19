@@ -145,9 +145,11 @@ function bundledItems(ctx: ExtensionCommandContext, preset: Preset): Item[] {
       children: group.rules.map(rule => {
         const value = status(rule.id);
         const on = value === "on";
+        const toggleRule = () => toggle([rule.id], !on);
+        const action = on ? "disable" : "enable";
         return { id: "rule:" + rule.id, label: rule.label, value,
           source: group.path, raw: rule.text, chars: rule.text.length + 3,
-          spaceLabel: on ? "disable" : "enable", space: () => toggle([rule.id], !on) };
+          enterLabel: action, enter: toggleRule, spaceLabel: action, space: toggleRule };
       }),
     };
   });

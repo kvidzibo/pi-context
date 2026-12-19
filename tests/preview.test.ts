@@ -71,7 +71,10 @@ test("the bundled rule footer follows selection and wraps without duplicating sp
   terminal.rows = 16;
   terminal.columns = 80;
   assert.match(render(), /› +Delegate implementation/);
-  assert.match(footer(), /… Enter to read.*Space enable.*Tab section.*Esc close/);
+  assert.match(footer(), /… v to read.*Enter enable.*Space enable.*Tab section.*Esc close/);
+  menu.handleInput!("v");
+  assert.match(render(), /Read-only/);
+  menu.handleInput!("\x1b");
   terminal.rows = 32;
   terminal.columns = 120;
   menu.handleInput!("p");

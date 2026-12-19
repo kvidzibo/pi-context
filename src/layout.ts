@@ -145,7 +145,7 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
     // Keep warnings and shortcuts, with at least one line for the reader hint.
     const room = Math.max(1, footerLimit - footer.length - keys.length);
     const rule = wrapTextWithAnsi(terminalSafe(current.raw), inner);
-    if (rule.length > room) rule.splice(room - 1, rule.length, accent("… Enter to read"));
+    if (rule.length > room) rule.splice(room - 1, rule.length, accent("… v to read"));
     footer.push(...rule);
   }
   footer.push(...keys);
