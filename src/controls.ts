@@ -76,7 +76,9 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   }
   async function select(ctx: ExtensionContext) {
     active = presets.find(p => p.models.includes(modelKey(ctx.model)));
-    if (ctx.mode !== "tui" && pending()) console.error("pi-context: preset extension changes need an interactive preset reload.");
+    if (ctx.mode === "tui") {
+      ctx.ui.setStatus("pi-context-preset", pending() ? "⚠ /pi-context · reload extensions" : undefined);
+    } else if (pending()) console.error("pi-context: preset extension changes need an interactive preset reload.");
     await recount(ctx);
   }
   pi.on("session_start", async (_event, ctx) => { loadout = currentLoadout(); await restore(ctx); });
@@ -159,7 +161,6 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   }
   async function recount(ctx: ExtensionContext, roots?: Branch[]) {
     if (ctx.mode !== "tui") return;
-    if (pending()) return ctx.ui.setStatus("pi-context", "⚠ /pi-context · reload extensions");
     if (active) {
       const [current, baseline] = await Promise.all([estimate(ctx, active), estimate(ctx)]);
       return showDelta(ctx, active.name, startupDelta(current.chars, baseline.chars));

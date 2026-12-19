@@ -10,6 +10,7 @@ import { stripVTControlCharacters } from "node:util";
 import { getKeybindings, setCapabilities, visibleWidth } from "@earendil-works/pi-tui";
 import { branches, filterStartup, flatten } from "../src/startup.ts";
 import { loadPreferences, savePreferences } from "../src/preferences.ts";
+import { currentLoadout } from "../src/reload.ts";
 import { analyse, removalRequest } from "../src/provenance.ts";
 
 initTheme("dark");
@@ -328,9 +329,30 @@ test("the footer compares live presets against filtered Default even after snaps
   empty.ctx.getSystemPrompt = () => prompt;
   await empty.emit("session_start");
   assert.equal(empty.statuses.get("pi-context"), "󰌨 Full +2 tok");
-  await writeFile(settings, JSON.stringify({ version: 1, disabled: [], presets: [{ ...preset, disabledExtensions: ["/some/path"] }] }));
+});
+
+test("the reload warning coexists with preset and Default savings", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-pending-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "probe.ts");
+  const app = setup(dir);
+  const [root] = branches([{ role: "system", content: app.ctx.getSystemPrompt() }]);
+  const preset = { name: "Full", models: ["test/model"], agents: "auto", rules: "auto", disabled: [], disabledExtensions: [path] };
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [root.exclusion], presets: [preset] }));
+  await app.emit("session_start");
+  assert.equal(app.statuses.get("pi-context-preset"), "⚠ /pi-context · reload extensions");
+  assert.equal(app.statuses.get("pi-context"), "󰌨 Full +4 tok");
+  app.ctx.reload = async () => {
+    currentLoadout().disabled.push(path);
+    await app.emit("session_start");
+  };
+  app.previewKeys("\r");
+  await app.command();
+  assert.ok(!app.statuses.has("pi-context-preset"));
+  Object.assign(app.ctx, { model: { provider: "other", id: "model" } });
   await app.emit("model_select");
-  assert.equal(app.statuses.get("pi-context"), "⚠ /pi-context · reload extensions");
+  assert.equal(app.statuses.get("pi-context-preset"), "⚠ /pi-context · reload extensions");
+  assert.equal(app.statuses.get("pi-context"), "󰌨 Default −4 tok (−100%)");
 });
 
 test("Kitty renders the bundled Layers icon in two cells without moving the text", async () => {
