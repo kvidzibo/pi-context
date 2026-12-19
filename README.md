@@ -34,8 +34,8 @@ This is a projection before the first request (about four characters per token),
 
 | Tab | Controls |
 | --- | --- |
-| Presets | Compare startup costs. Enter a preset to edit it, or a model to assign a preset. **a** opens preset actions. |
-| Startup | Expand sources with Enter. On named presets, **e** edits a tool description, Space excludes or restores a branch and **a** opens exclusion actions. Default is read-only. |
+| Presets | Compare startup costs. Enter a preset to inspect it, or a model to assign a preset. **a** opens preset actions. |
+| Startup | Expand sources with Enter. On local presets, **e** edits a tool description, Space excludes or restores a branch and **a** opens exclusion actions. Default and bundled presets are read-only. |
 | Live | Inspect the current session. Enter expands a source or reads an entry. **s** switches between groups and the largest individual entries. |
 | Instructions | Toggle bundled rules, select rule files and choose how to handle the global AGENTS.md. Default shows the original global file and shared folder settings. |
 | Extensions | Enter expands tool definitions. Space toggles user extensions for a preset, or asks to change Pi settings on Default. |
@@ -53,14 +53,24 @@ The window meter uses Pi’s context usage, which can be unknown after compactio
 
 1. Choose **+ New preset**, name it and edit **Startup**, **Instructions** and **Extensions**. The draft starts from Default: no exclusions, no additional rules, the original global AGENTS.md and Pi's configured extensions. Alternatively, press **a** on a named preset to duplicate it without copying assignments.
 2. **Ctrl+S** saves the draft. **Esc** returns to Presets; closing asks before discarding changes. Editing a named preset does not change the running context until saved. On Default’s Startup tab, **Ctrl+S** saves a named copy.
-3. Under **Model assignments**, press Enter on the row marked **Current** or choose **+ Assign model**. Selecting a preset saves the assignment immediately. Assignments use exact `provider/id` keys. Several models can share one preset. Editing it updates all its assignments; renaming keeps them. Choosing **Default** removes an assignment. Deleting a preset returns its models to Default.
+3. Under **Model assignments**, press Enter on the row marked **Current** or choose **+ Assign model**. Selecting a local preset or Default saves immediately. Bundled presets ask for confirmation first. Assignments use exact `provider/id` keys. Several models can share one preset. Editing it updates all its assignments; renaming keeps them. Choosing **Default** removes an assignment. Deleting a preset returns its models to Default.
 4. If the extension list changes, choose **Apply extension changes** at the top of Presets and confirm the session reload. See [Extensions](#extensions).
 
-**Default** is the baseline for unassigned models. Pi-context applies no startup exclusions, adds no rules, keeps Pi’s original global AGENTS.md (if loaded), and disables no extensions. Project instructions and Pi’s own settings still apply. Named presets store their exclusions, instruction choices and disabled user-extension paths in `context-settings.json`. Assignments are resolved at session start, model selection and when opening the menu. The active preset has a check mark. Capture is independent of presets.
+**Default** is the baseline for unassigned models. Pi-context applies no startup exclusions, adds no rules, keeps Pi’s original global AGENTS.md (if loaded), and disables no extensions. Project instructions and Pi’s own settings still apply. Local presets store their exclusions, instruction choices and disabled user-extension paths in `context-settings.json`. Assignments are resolved at session start, model selection and when opening the menu. The active preset has a check mark. Capture is independent of presets.
 
 The footer shows the active named preset and its estimated change from Default, e.g. **Minimal −266 tok (−12%)**. Green means smaller, amber means larger. If Default is zero tokens, only the token difference is defined. Pi uses the [custom Layers icon](src/layers.svg) at the full height of one row (two columns) with Kitty graphics, or the Nerd Font Layers glyph in text mode.
 
 Each estimate projects startup for the **same current model and project**, including Default. **p** shows instructions, tool declarations, startup messages and settings. Percentages are relative to Default. A warning marks instruction files that couldn't be applied. Estimates use the live prompt and known declarations, including declarations remembered across a preset reload. They don't execute extension hooks, predict dynamic tool loadouts or count conversation history. They are not billed usage. Named preset previews are projections, not edits to the recorded startup snapshot.
+
+#### Bundled presets and export
+
+**Bundled · Minimal** ships in [presets/minimal.json](presets/minimal.json). It leaves project instructions in place but omits global AGENTS.md, shortens Codemode’s description and enables development rules including **automatic local merges, version bumps, pushes and PR creation**. Its eight startup exclusions require exact matches. Your tool list and Pi version affect the savings; it can be larger than Default.
+
+Enter to inspect the read-only preset. Assign it to follow package updates, or press **a → Duplicate** for an independent editable copy. Only assignments by bundle ID (`bundledModels`) are saved locally. An existing local Minimal and its assignments stay unchanged.
+
+To share changes, save a local preset and choose **a → Export preset**. Enter a new `.json` path relative to the working directory or an absolute path. Existing files are never overwritten. **Review the JSON before committing:** exclusions and overrides include unredacted text. The export omits model assignments, rule history, personal instruction selections and unsupported local sources. It reports omitted settings before writing.
+
+Built-in overrides keep their source IDs. User extensions under the agent directory’s `extensions/`, `npm/node_modules/` and `git/` use `agent:` paths. Pi documentation exclusions use `${PI_PACKAGE}` for the running installation. Only tool declarations and `tools`, `docs` and `rules` section exclusions are exported. To update Minimal, review the diff, replace `presets/minimal.json` and run `npm test`. To ship another preset, also register its filename stem in `bundleIds` in `src/preferences.ts`. Project JSON is never auto-loaded.
 
 ### Startup preview and exclusions
 

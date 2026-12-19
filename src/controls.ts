@@ -5,6 +5,7 @@ import { terminalSafe } from "./capture.ts";
 import { layersPng } from "./layers.ts";
 import { branches, filterStartup, flatten, exclusionKey, type StartupMessage } from "./startup.ts";
 import { loadPreferences, savePreferences, type Preset } from "./preferences.ts";
+import { loadBundles } from "./bundles.ts";
 import { real, currentLoadout } from "./reload.ts";
 import { modelRules, currentProfile, provisionalPrompt, replacementSource } from "./models.ts";
 import type { Profile } from "./profile.ts";
@@ -31,6 +32,11 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   let recountVersion = 0;
   let showSnapshot = false;
   let presets: Preset[] = [];
+  let bundles = new Map<string, string>();
+  const isBundled = (p: Preset) => bundles.has(p.name);
+  const local = (list: Preset[]) => list.filter(p => !isBundled(p));
+  const assignments = (list: Preset[]) => Object.fromEntries(list.filter(p => isBundled(p) && p.models.length)
+    .map(p => [bundles.get(p.name)!, p.models]));
   let active: Preset | undefined;
   let base: string | undefined;
   const modelSection = /<model>\n[\s\S]*?\n<\/model>/;
@@ -44,8 +50,20 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
 
   async function readSettings(ctx: ExtensionContext) {
     const config = await loadPreferences(settingsPath);
-    presets = config.presets ?? [];
+    const custom = config.presets ?? [];
+    presets = custom;
+    bundles.clear();
+    try {
+      const shipped = loadBundles(agentDir, custom, config.invalidPresets === undefined ? config.bundledModels : undefined);
+      bundles = new Map(shipped.map(({ id, preset }) => [preset.name, id]));
+      presets = [...custom, ...shipped.map(b => b.preset)];
+    } catch (error) {
+      // A broken installation must not disable unrelated local presets. The settings
+      // conflict check still protects assignments to unavailable bundles on save.
+      warn(ctx, `Bundled presets unavailable: ${error}`);
+    }
     if (config.invalidPresets !== undefined) warn(ctx, "Invalid presets in " + settingsPath + ". Using Default until repaired.");
+    if (config.invalidBundledModels !== undefined) warn(ctx, "Unknown or invalid bundled assignments in " + settingsPath + ". Using local presets only.");
   }
   async function restore(ctx: ExtensionContext) {
     presets = [];
@@ -258,7 +276,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     return result;
   }
   return {
-    panel, estimate, pending, applyPreset,
+    panel, estimate, pending, applyPreset, isBundled, agentDir,
     get showingSnapshot() { return showSnapshot && !!snapshot; },
     hideSnapshot() { showSnapshot = false; },
     get loadout() { return loadout; },
@@ -270,8 +288,9 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       await select(ctx);
     },
     async commit(ctx: ExtensionContext, next: Preset[]) {
-      await savePreferences(settingsPath, [], undefined, { previous: presets, next });
-      presets = next;
+      await savePreferences(settingsPath, [], undefined, { previous: local(presets), next: local(next),
+        previousBundles: assignments(presets), nextBundles: assignments(next) });
+      presets = [...local(next), ...next.filter(isBundled)];
       await select(ctx);
     },
   };
