@@ -3,3 +3,4 @@
 - **Automatic local merge**: In local-only repositories, after review, merge into main. Build and deploy production only from main. <!-- id:automatic-local-merge confirm -->
 - **Automatic push and PR**: Once review passes, automatically push the feature branch (no force) and create or update its PR in shared repos with a clear remote and base branch. <!-- id:automatic-push-and-pr confirm -->
 - **Protect the default branch**: Never push directly to the default branch or merge PRs. <!-- id:protect-the-default-branch -->
+- **Versioning**: Bump versions when needed, following repo conventions or SemVer. <!-- id:versioning confirm -->
