@@ -1,3 +1,4 @@
 - **Isolated UI sessions**: Use isolated sessions for UI testing. <!-- id:isolated-ui-sessions -->
 - **Project Python environments**: Use project-local Python environments. <!-- id:project-python-environments -->
 - **Workspace boundaries**: Stay within the approved workspace. Ask before changing user settings or installing persistent services. <!-- id:workspace-boundaries -->
+- **Protect concurrent work**: If files change unexpectedly during your task, inspect the changes and preserve others' work. <!-- id:protect-concurrent-work -->
