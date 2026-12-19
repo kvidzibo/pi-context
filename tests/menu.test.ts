@@ -7,12 +7,14 @@ import { initTheme, type ExtensionAPI, type ExtensionCommandContext } from "@ear
 import contextInspector from "../src/index.ts";
 import { parse } from "yaml";
 import { stripVTControlCharacters } from "node:util";
-import { getKeybindings, visibleWidth } from "@earendil-works/pi-tui";
+import { getKeybindings, setCapabilities, visibleWidth } from "@earendil-works/pi-tui";
 import { branches, filterStartup, flatten } from "../src/startup.ts";
 import { loadPreferences, savePreferences } from "../src/preferences.ts";
 import { analyse, removalRequest } from "../src/provenance.ts";
 
 initTheme("dark");
+const textTerminal = { images: null, trueColor: true, hyperlinks: true };
+test.beforeEach(() => setCapabilities(textTerminal));
 const theme = { fg: (_: string, s: string) => s, bg: (_: string, s: string) => s, bold: (s: string) => s };
 
 function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`), previous: any[] = []) {
@@ -127,12 +129,13 @@ test("reload recounts model exclusions from the rendered event prompt before the
   Reflect.deleteProperty(app.ctx, "getSystemPromptOptions"); // Lifecycle events expose only rendered text.
   app.ctx.getSystemPrompt = () => base;
   await app.emit("session_start");
-  assert.equal(app.statuses.get("pi-context"), "󰈉 2 −4 tok");
+  assert.match(app.statuses.get("pi-context")!, /^󰌨 Default −4 tok \(−\d+%\)$/);
+  const before = app.statuses.get("pi-context");
   await app.emit("session_tree");
-  assert.equal(app.statuses.get("pi-context"), "󰈉 2 −4 tok");
+  assert.equal(app.statuses.get("pi-context"), before);
   Object.assign(app.ctx, { model: { provider: "test", id: "other" } });
   await app.emit("model_select");
-  assert.equal(app.statuses.get("pi-context"), "󰈉 1 −3 tok");
+  assert.match(app.statuses.get("pi-context")!, /^󰌨 Default −3 tok \(−\d+%\)$/);
 });
 
 test("the footer follows effective exclusions, not stale settings or nested duplicates", async () => {
@@ -147,17 +150,17 @@ test("the footer follows effective exclusions, not stale settings or nested dupl
   await app.emit("session_start");
   assert.deepEqual([...app.statuses], [["other", "ready"]], "no matches in provisional context");
   await app.emit("context_with_system", { messages });
-  assert.equal(app.statuses.get("pi-context"), "󰈉 3 −1.7k tok");
+  assert.equal(app.statuses.get("pi-context"), "󰌨 Default −1,684 tok (−100%)");
   const resumed = setup(undefined, app.sessionEntries);
   await resumed.emit("session_start");
-  assert.equal(resumed.statuses.get("pi-context"), "󰈉 3 −1.7k tok");
+  assert.equal(resumed.statuses.get("pi-context"), app.statuses.get("pi-context"));
 
   app.sessionEntries.push({ type: "context-controls", data: { disabled: [rule.exclusion, rule.children[0].exclusion] } });
   await app.emit("session_tree");
-  assert.equal(app.statuses.get("pi-context"), "󰈉 1 −5 tok");
+  assert.equal(app.statuses.get("pi-context"), "󰌨 Default −5 tok (0%)");
   app.previewKeys("\t", "\x1b[C", "\x1b[B", "\x1b[B", " ");
   await app.command();
-  assert.equal(app.statuses.get("pi-context"), "󰈉 1 −2 tok", "restoring the parent reveals its disabled child");
+  assert.equal(app.statuses.get("pi-context"), "󰌨 Default −2 tok (0%)", "restoring the parent reveals its disabled child");
   app.previewKeys("\t", "\x1b[B", "\x1b[B", "\x1b[C", "\x1b[B", " ");
   await app.command();
   assert.deepEqual([...app.statuses], [["other", "ready"]], "restoring the last exclusion removes only our status");
@@ -285,9 +288,11 @@ test("edit and assign a preset, compare with Default and switch models after a c
   app.previewKeys("\x1b[B", "\x1b[B", "\x1b[B", "\r");
   await app.command();
   assert.deepEqual((await loadPreferences(settings)).presets![0].models, ["test/model"]);
+  assert.deepEqual([...app.statuses], [["pi-context", "󰌨 Light −4 tok (−100%)"]]);
   assert.equal((await app.emit("context_with_system", { messages })).messages[0].content, "");
   Object.assign(app.ctx, { model: { provider: "other", id: "model" } });
   await app.emit("model_select");
+  assert.equal(app.statuses.size, 0);
   assert.deepEqual((await app.emit("context_with_system", { messages })).messages, messages);
   const resumed = setup(dir, app.sessionEntries);
   await resumed.emit("session_start");
@@ -298,6 +303,45 @@ test("edit and assign a preset, compare with Default and switch models after a c
   resumed.previewKeys("\t", " ", "\x13");
   await resumed.command();
   assert.deepEqual((await resumed.emit("context_with_system", { messages })).messages, messages, "save replaces the exclusion list");
+  assert.equal(resumed.statuses.get("pi-context"), "󰌨 Light 0 tok (0%)");
+});
+
+test("the footer compares live presets against filtered Default even after snapshot capture", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-footer-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const prompt = "one\ntwo\n";
+  const [root] = branches([{ role: "system", content: prompt }]);
+  const preset = { name: "Full", models: ["test/model"], agents: "auto", rules: "auto", disabled: [], disabledExtensions: [] };
+  const settings = join(dir, "context-settings.json");
+  await writeFile(settings, JSON.stringify({ version: 1, disabled: [root.children[0].exclusion], presets: [preset] }));
+  const app = setup(dir);
+  app.ctx.getSystemPrompt = () => prompt;
+  await app.emit("session_start");
+  assert.equal(app.statuses.get("pi-context"), "󰌨 Full +1 tok (+100%)");
+  await app.emit("context_with_system", { messages: [
+    { role: "system", content: "unrelated snapshot" }, { role: "custom", customType: "note", content: "1234" },
+  ] });
+  assert.equal(app.statuses.get("pi-context"), "󰌨 Full +1 tok (+50%)");
+  await app.command();
+  assert.match(app.menus.at(-1)!, /Full.*\+50%/);
+  const empty = setup(dir, [{ type: "context-controls", data: { disabled: [root.exclusion] } }]);
+  empty.ctx.getSystemPrompt = () => prompt;
+  await empty.emit("session_start");
+  assert.equal(empty.statuses.get("pi-context"), "󰌨 Full +2 tok");
+  await writeFile(settings, JSON.stringify({ version: 1, disabled: [], presets: [{ ...preset, disabledExtensions: ["/some/path"] }] }));
+  await app.emit("model_select");
+  assert.equal(app.statuses.get("pi-context"), "⚠ /pi-context · reload extensions");
+});
+
+test("Kitty renders the bundled Layers icon in two cells without moving the text", async () => {
+  setCapabilities({ ...textTerminal, images: "kitty" });
+  const messages = [{ role: "system", content: "1234" }];
+  const app = setup(undefined, [{ type: "context-controls", data: { disabled: [branches(messages)[0].exclusion] } }]);
+  await app.emit("session_start");
+  await app.emit("context_with_system", { messages });
+  const line = app.statuses.get("pi-context")!;
+  assert.match(line, /^\x1b_G[^;]*C=1,c=2,r=1,i=\d+;iVBOR/);
+  assert.equal(visibleWidth(line), visibleWidth("   Default −1 tok (−100%)"));
 });
 
 test("presets open first and split preview and tab navigation share selection", async t => {
