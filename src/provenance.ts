@@ -3,12 +3,15 @@ import type { BuildSystemPromptOptions, ToolInfo } from "@earendil-works/pi-codi
 import type { Exclusion } from "./preferences.ts";
 
 /** Evidence, not guessed ownership. Read only files already supplied by Pi's resource metadata. */
-export async function analyse(disabled: Exclusion[], options: BuildSystemPromptOptions, tools: ToolInfo[]) {
+export async function analyse(disabled: Exclusion[], options: BuildSystemPromptOptions, tools: ToolInfo[],
+  replacement?: { original: string; path: string; content: string }) {
   return Promise.all(disabled.map(async (item) => {
     const text = item.text.replace(/^<project_instructions[^>]*>\r?\n/, "").replace(/\r?\n<\/project_instructions>\s*$/, "");
-    const files = (options.contextFiles ?? []).filter((file) =>
-      item.source === `file:${file.path}` || (!item.source.startsWith("file:") &&
-        (file.content.includes(text.trim()) || item.text.includes(file.content.trim()))));
+    const files = (options.contextFiles ?? []).flatMap(original => {
+      const file = replacement?.original === original.path ? replacement : original;
+      if (item.source.startsWith("file:") && item.source !== "file:" + original.path) return [];
+      return file.content.includes(text.trim()) || (file.content.trim() && item.text.includes(file.content.trim())) ? [file] : [];
+    });
     const origins = await Promise.all(files.map(async (file) => {
       const needle = item.text.includes(file.content.trim()) ? file.content.trim() : text.trim();
       const matches: number[] = [];

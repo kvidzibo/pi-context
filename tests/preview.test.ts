@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import { stripVTControlCharacters } from "node:util";
 import { initTheme, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, visibleWidth, type Component } from "@earendil-works/pi-tui";
-import { preview } from "../src/preview.ts";
+import { preview, type Navigation } from "../src/preview.ts";
+import { startupPanel } from "../src/tree.ts";
 import { branches, flatten } from "../src/startup.ts";
 
 initTheme("dark");
+const theme = { fg: (_: string, s: string) => s, bg: (_: string, s: string) => s, bold: (s: string) => s };
 
 test("preview exposes mixed/inherited states and reads full branches without changing exclusions", async () => {
   const roots = branches([{ role: "system", content: `<project_instructions path="/example/AGENTS.md">\n# Rules\n- keep\n- omit\n${Array.from({ length: 45 }, (_, i) => `- Instruction ${i}`).join("\n")}\n</project_instructions>\n` }]);
@@ -17,11 +19,16 @@ test("preview exposes mixed/inherited states and reads full branches without cha
   let saves = 0;
   let closed = false;
   let menu!: Component;
-  const terminal = { rows: 40 };
-  const ctx = { ui: { custom: async (factory: any) => {
-    menu = factory({ terminal, requestRender() {} }, { fg: (_: string, text: string) => text }, getKeybindings(), () => { closed = true; });
+  const terminal = { rows: 40, columns: 100 };
+  const nav: Navigation = { tab: "Startup", split: false, selected: {} };
+  const ctx = { isIdle: () => true, ui: { custom: async (factory: any) => {
+    menu = factory({ terminal, requestRender() {} }, theme, getKeybindings(), (action?: () => void) => {
+      if (!action) closed = true;
+      else { action(); void open(); }
+    });
   } } } as unknown as ExtensionCommandContext;
-  await preview(ctx, roots, disabled, expanded, () => { saves++; });
+  const open = (captured = false) => preview(ctx, nav, startupPanel(roots, [], disabled, expanded, () => { saves++; }, captured));
+  await open();
   const render = (width = 100) => {
     const lines = menu.render(width);
     assert.ok(lines.every((line) => visibleWidth(line) <= width));
@@ -69,13 +76,13 @@ test("preview exposes mixed/inherited states and reads full branches without cha
   assert.match(render(), /sections:/);
   key("\x1b[H"); // Home.
   key("\x1b");
-  assert.match(render(), /→ \[mixed\].*System instructions/);
+  assert.match(render(), /› .*\[mixed\].*System instructions/);
   assert.deepEqual(disabled, before, "reading does not change filters");
   assert.equal(saves, saved, "reading does not persist spurious changes");
   key("\x1b");
   assert.equal(closed, true);
 
-  await preview(ctx, roots, disabled, expanded, () => {}, true);
+  await open(true);
   assert.match(render(), /Captured snapshot/);
   assert.doesNotMatch(render(), /May change before/);
 });

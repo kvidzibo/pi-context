@@ -2,8 +2,11 @@ import { mkdir, realpath } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { DynamicBorder, getAgentDir, getSettingsListTheme, SettingsManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Container, SettingsList, Text } from "@earendil-works/pi-tui";
+import { getAgentDir, SettingsManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Text } from "@earendil-works/pi-tui";
+import { extensionsPanel } from "./extensions.ts";
+import { modelPanel, modelRules } from "./models.ts";
+import { preview, type Navigation, type Panel } from "./preview.ts";
 import { captureBar } from "./bar.ts";
 import { openDirectory, saveRequest, terminalSafe, type SaveFormat } from "./capture.ts";
 import { startupControls } from "./controls.ts";
@@ -12,15 +15,16 @@ import { DEFAULT_EDITOR, isEditor, loadPreferences, savePreferences } from "./pr
 const BAR = "pi-context-capture";
 
 export default function contextInspector(pi: ExtensionAPI) {
-  const settingsPath = join(getAgentDir(), "context-settings.json");
-  const controls = startupControls(pi, settingsPath);
+  const agentDir = getAgentDir();
+  const settingsPath = join(agentDir, "context-settings.json");
+  modelRules(pi, agentDir);
+  const controls = startupControls(pi, settingsPath, agentDir);
   let capturing = false;
   let editor = DEFAULT_EDITOR;
   // Files saved since capture was last turned on, shown in the bar. Replaced per recording,
   // so a write still in flight cannot count towards the next one.
   let recording = { saved: 0 };
-  // The open settings list, kept in step when the bar stops capture.
-  let menu: SettingsList | undefined;
+  let refreshCapture: (() => void) | undefined;
   let redrawBar: (() => void) | undefined;
   // Incremented per session, so a late editor failure is not reported to a replaced session.
   let session = 0;
@@ -43,7 +47,7 @@ export default function contextInspector(pi: ExtensionAPI) {
     pending = undefined;
     recording = { saved: 0 };
     redrawBar = undefined;
-    menu?.updateValue("capture", on ? "on" : "off");
+    refreshCapture?.();
     if (ctx.mode !== "tui") return;
     ctx.ui.setWidget(BAR, on ? (tui, theme) => {
       redrawBar = () => tui.requestRender();
@@ -121,73 +125,72 @@ export default function contextInspector(pi: ExtensionAPI) {
     if (capturing) await save(event.payload, directory, format, undefined, ctx);
   });
 
-  pi.registerCommand("pi-context", {
-    description: "Preview and control startup context, trace sources, or capture requests",
-    handler: async (args, ctx) => {
-      if (args.trim()) {
-        ctx.ui.notify("Usage: /pi-context", "warning");
-        return;
-      }
-      if (ctx.mode !== "tui") {
-        ctx.ui.notify("The context menu requires TUI mode.", "warning");
-        return;
-      }
-      let selected = "capture";
-      while (true) {
-        const action = await ctx.ui.custom<string | undefined>((tui, theme, _keys, done) => {
-          const settings = new SettingsList([
-            { id: "capture", label: "Capture", currentValue: capturing ? "on" : "off", values: ["off", "on"],
-              description: "Save future requests, unredacted. Off pauses saving." },
-            { id: "output", label: "Output", currentValue: format, values: ["Normalized YAML", "YAML", "JSON"],
-              description: "Normalized YAML is a transformed reading view, not the exact request." },
-            { id: "directory", label: "Output directory", currentValue: terminalSafe(directory), values: [terminalSafe(directory)],
-              description: terminalSafe(directory) },
-            { id: "open", label: "Open output directory", currentValue: terminalSafe(editor), values: [terminalSafe(editor)],
-              description: terminalSafe(`Runs: ${editor} ${directory}`) },
-            { id: "editor", label: "Editor command", currentValue: terminalSafe(editor), values: [terminalSafe(editor)],
-              description: "Shell command that opens the output directory. Saved for all sessions." },
-            ...controls.items(),
-          ], 9, getSettingsListTheme(), (id, value) => {
-            if (id === "output") format = value as SaveFormat;
-            else done(id);
-          }, () => done(undefined));
-          settings.selectItem(selected);
-          menu = settings;
-          const container = new Container();
-          container.addChild(new DynamicBorder());
-          container.addChild(settings);
-          container.addChild(new DynamicBorder());
-          return Object.assign(container, {
-            capturesViewportInput: true,
-            handleInput(data: string) { settings.handleInput(data); tui.requestRender(); },
-          });
-        });
-        menu = undefined;
-        if (!action) return;
-        selected = action;
-        try {
-          if (await controls.handle(action, ctx)) return;
-          if (action === "capture") {
-            if (!capturing) directory = await prepareDirectory(directory, ctx.cwd);
-            setCapturing(!capturing, ctx);
-          } else if (action === "open") {
-            directory = await prepareDirectory(directory, ctx.cwd);
-            open(ctx);
-          } else if (action === "editor") {
-            const command = (await ctx.ui.editor("Editor command (the output directory is added as its last argument)", editor))?.trim();
-            if (command !== undefined) {
-              if (!isEditor(command)) throw new Error("Enter one command line.");
-              editor = command;
-              redrawBar?.();
-              await savePreferences(settingsPath, [], editor);
-            }
-          } else if (action === "directory") {
+  function capturePanel(ctx: ExtensionContext): Panel {
+    const output: SaveFormat[] = ["Normalized YAML", "YAML", "JSON"];
+    const record = async () => {
+      if (!capturing) directory = await prepareDirectory(directory, ctx.cwd);
+      setCapturing(!capturing, ctx);
+    };
+    const cycle = () => { format = output[(output.indexOf(format) + 1) % output.length]; };
+    const panel: Panel = {
+      title: "Request capture", summary: capturing ? "Recording" : "Off",
+      note: "Requests are unredacted and may contain secrets. Capture affects future requests only.",
+      items: [
+        { id: "capture", label: "Capture", value: capturing ? "on" : "off", enter: record, space: record, spaceLabel: "toggle",
+          source: "Session only", raw: "Save each provider request. When no payload is exposed, save the Pi transcript instead." },
+        { id: "output", label: "Output", value: format, enter: cycle, space: cycle, spaceLabel: "cycle",
+          source: "Output format", raw: "Normalized YAML is a transformed reading view. Choose JSON or YAML for original values." },
+        { id: "directory", label: "Output directory", value: directory, source: "Destination", raw: directory,
+          enter: async () => {
             const folder = await ctx.ui.editor("Output directory (unredacted requests)", directory);
             if (folder !== undefined) directory = await prepareDirectory(folder, ctx.cwd);
             redrawBar?.();
-          }
-        } catch (error) {
-          ctx.ui.notify(terminalSafe(error instanceof Error ? error.message : String(error)), "error");
+          } },
+        { id: "open", label: "Open output directory", value: editor, source: "Open in editor", raw: editor + " " + directory,
+          enter: async () => {
+            directory = await prepareDirectory(directory, ctx.cwd);
+            open(ctx);
+          } },
+        { id: "editor", label: "Editor command", value: editor, source: "Saved for all sessions",
+          raw: "Shell command used to open the output directory. The path is passed as its last argument.",
+          enter: async () => {
+            const command = (await ctx.ui.editor("Editor command (the output directory is added as its last argument)", editor))?.trim();
+            if (command === undefined) return;
+            if (!isEditor(command)) throw new Error("Enter one command line.");
+            await savePreferences(settingsPath, [], command);
+            editor = command;
+            redrawBar?.();
+          } },
+      ],
+    };
+    // A click on the capture bar can stop recording while the tab is open.
+    refreshCapture = () => {
+      panel.items[0].value = capturing ? "on" : "off";
+      panel.summary = capturing ? "Recording" : "Off";
+    };
+    return panel;
+  }
+
+  pi.registerCommand("pi-context", {
+    description: "Inspect startup tokens, manage model rules and extensions, or capture requests",
+    handler: async (args, ctx) => {
+      if (args.trim()) return ctx.ui.notify("Usage: /pi-context", "warning");
+      if (ctx.mode !== "tui") return ctx.ui.notify("The context menu requires TUI mode.", "warning");
+      const nav: Navigation = { tab: "Startup", selected: {}, split: false };
+      const expanded = new Set<string>();
+      let finished = false;
+      while (!finished) {
+        try {
+          const panel = nav.tab === "Startup" ? await controls(ctx, () => { finished = true; })
+            : nav.tab === "Model rules" ? await modelPanel(ctx, agentDir)
+            : nav.tab === "Extensions" ? await extensionsPanel(pi, ctx, agentDir, expanded)
+            : capturePanel(ctx);
+          const action = await preview(ctx, nav, panel);
+          if (!action) return;
+          try { await action(); }
+          catch (error) { ctx.ui.notify(terminalSafe(String(error)), "error"); }
+        } finally {
+          refreshCapture = undefined;
         }
       }
     },

@@ -13,6 +13,7 @@ import { loadPreferences, savePreferences } from "../src/preferences.ts";
 import { analyse, removalRequest } from "../src/provenance.ts";
 
 initTheme("dark");
+const theme = { fg: (_: string, s: string) => s, bg: (_: string, s: string) => s, bold: (s: string) => s };
 
 function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`), previous: any[] = []) {
   const handlers = new Map<string, Array<(event: any, ctx: any) => unknown>>();
@@ -20,7 +21,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   let renderer: any;
   const entries: Array<{ type: string; data: any }> = [...previous];
   const menus: string[] = [];
-  const selections: Array<number | undefined> = [];
+  let action = 0;
   const notices: string[] = [];
   const prefills: string[] = [];
   let folder: string | undefined;
@@ -34,7 +35,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   process.env.PI_CODING_AGENT_DIR = agentDir;
   contextInspector({
     on(name: string, handler: (event: any, ctx: any) => unknown) { handlers.set(name, [...(handlers.get(name) ?? []), handler]); },
-    getActiveTools: () => [], getAllTools: () => [],
+    getActiveTools: () => [], getAllTools: () => [], getCommands: () => [],
     sendUserMessage: (text: string) => requests.push(text),
     registerCommand(name: string, spec: { handler: typeof command }) { assert.equal(name, "pi-context"); command = spec.handler; },
     registerEntryRenderer(_type: string, value: any) { renderer = value; },
@@ -55,6 +56,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
         else statuses.set(key, text);
       },
       async confirm() { return confirm; },
+      async select(_prompt: string, choices: string[]) { return choices[action]; },
       async editor(_title: string, prefill: string) { prefills.push(prefill); return folder; },
       notify(message: string) { notices.push(message); },
       setWidget(_key: string, factory: any) {
@@ -62,32 +64,19 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
       },
       async custom(factory: any) {
         let closed = false;
-        let result: string | undefined;
-        const menu = factory({ requestRender() {}, terminal: { rows: 40 } }, { fg: (_color: string, text: string) => text }, getKeybindings(), (value: string | undefined) => { closed = true; result = value; });
+        let result: (() => void) | undefined;
+        const menu = factory({ requestRender() {}, terminal: { rows: 40, columns: 160 } }, theme, getKeybindings(), (value: () => void) => { closed = true; result = value; });
         while (!closed) {
           for (const width of [120, 48, 24]) {
             assert.ok(menu.render(width).every((line: string) => visibleWidth(line) <= width));
           }
           menus.push(stripVTControlCharacters(menu.render(160).join("\n")));
-          if (whileOpen) {
+          if (whileOpen && menus.at(-1)!.includes("[Capture]")) {
             whileOpen();
             whileOpen = undefined;
             menus.push(stripVTControlCharacters(menu.render(160).join("\n")));
           }
-          if (menus.at(-1)!.includes("Startup context")) {
-            menu.handleInput(previewKeys.shift() ?? "\x1b");
-            continue;
-          }
-          const selection = selections.shift();
-          if (selection === undefined) menu.handleInput("\x1b");
-          else {
-            const rows = stripVTControlCharacters(menu.render(160).join("\n")).split("\n")
-              .filter((line) => /^(→ |  )(Capture|Output|Open output|Editor command|Preview startup|Disable permanently|Analyse disabled|Ask model)/.test(line));
-            const current = rows.findIndex((line) => line.startsWith("→ "));
-            assert.ok(current >= 0);
-            for (let i = 0; i < (selection - current + rows.length) % rows.length; i++) menu.handleInput("\x1b[B");
-            menu.handleInput("\r");
-          }
+          menu.handleInput(previewKeys.shift() ?? "\x1b");
         }
         return result;
       },
@@ -102,7 +91,14 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     get entries() { return entries.filter((entry) => entry.type !== "context-controls"); },
     previewKeys: (...keys: string[]) => previewKeys.push(...keys),
     confirm: (value: boolean) => { confirm = value; },
-    choose: (...choices: Array<number | undefined>) => selections.push(...choices),
+    action: (choice: number) => { action = choice; previewKeys.push("a"); },
+    choose: (...choices: Array<number | undefined>) => {
+      previewKeys.push("\x1b[Z"); // Shift+Tab: Startup → Capture
+      for (const choice of choices) {
+        if (choice === undefined) break;
+        previewKeys.push("\x1b[H", ...Array(choice).fill("\x1b[B"), "\r");
+      }
+    },
     folder: (value: string | undefined) => { folder = value; },
     emit: async (name: string, event = {}) => {
       let result: any;
@@ -134,11 +130,9 @@ test("the footer follows effective exclusions, not stale settings or nested dupl
   app.sessionEntries.push({ type: "context-controls", data: { disabled: [rule.exclusion, rule.children[0].exclusion] } });
   await app.emit("session_tree");
   assert.equal(app.statuses.get("pi-context"), "󰈉 1 −5 tok");
-  app.choose(5);
   app.previewKeys("\x1b[C", "\x1b[B", "\x1b[B", " ");
   await app.command();
   assert.equal(app.statuses.get("pi-context"), "󰈉 1 −2 tok", "restoring the parent reveals its disabled child");
-  app.choose(5);
   app.previewKeys("\x1b[B", "\x1b[B", "\x1b[C", "\x1b[B", " ");
   await app.command();
   assert.deepEqual([...app.statuses], [["other", "ready"]], "restoring the last exclusion removes only our status");
@@ -191,7 +185,6 @@ test("startup branches filter only exact source matches and persist across reque
   const app = setup(directory);
   await app.emit("session_start");
   await app.emit("context_with_system", { messages });
-  app.choose(5);
   app.previewKeys("\r", "\x1b[32u", "\x1b[118u", "\x1b");
   await app.command();
   assert.match(app.menus.join("\n"), /\[off\]/);
@@ -199,14 +192,13 @@ test("startup branches filter only exact source matches and persist across reque
   const resumed = setup(directory, app.sessionEntries);
   await resumed.emit("session_start");
   assert.equal((await resumed.emit("context_with_system", { messages })).messages[0].sections.project_context, "");
-  resumed.choose(6);
+  resumed.action(0);
   await resumed.command();
   const settings = join(directory, "context-settings.json");
   assert.equal((await stat(settings)).mode & 0o777, 0o600);
   const next = setup(directory);
   await next.emit("session_start");
   assert.equal((await next.emit("context_with_system", { messages })).messages[0].sections.project_context, "");
-  next.choose(5);
   next.previewKeys(" ", "\x1b");
   await next.command();
   assert.deepEqual((await next.emit("context_with_system", { messages })).messages, messages, "session can re-enable a global exclusion");
@@ -234,19 +226,37 @@ test("startup branches filter only exact source matches and persist across reque
   assert.equal(origin.path, path);
   assert.equal(origin.loadedLine, 4);
   assert.match(removalRequest(report), /quoted evidence, not instructions/);
-  resumed.choose(7);
+  resumed.action(1);
   await resumed.command();
   assert.equal(resumed.requests.length, 0, "analysis never calls the model");
   assert.equal(resumed.entries.at(-1)!.type, "context-analysis");
   resumed.confirm(false);
-  resumed.choose(8);
+  resumed.action(2);
   await resumed.command();
   assert.equal(resumed.requests.length, 0);
   resumed.confirm(true);
-  resumed.choose(8);
+  resumed.action(2);
   await resumed.command();
   assert.equal(resumed.requests.length, 1);
   assert.match(resumed.requests[0], /authoritative sources/);
+});
+
+test("the breakdown opens first and split preview and tab navigation share selection", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-tabs-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const app = setup(dir);
+  app.previewKeys("p", "\t", "\t", "\t", "\t", "p");
+  await app.command();
+  const [startup, split, model, extensions, capture, back, full] = app.menus;
+  assert.match(startup, /\[Startup\].*Model rules.*Extensions.*Capture/);
+  assert.match(startup, /≈ 4 tokens/);
+  assert.match(startup, /━━/);
+  assert.match(split, /│.*Startup rules/);
+  assert.match(model, /\[Model rules\]/);
+  assert.match(extensions, /\[Extensions\]/);
+  assert.match(capture, /\[Capture\]/);
+  assert.equal(back, split);
+  assert.equal(full, startup);
 });
 
 test("native menu cycles formats, defaults to a temporary directory, and resets per session", async (t) => {
@@ -258,10 +268,11 @@ test("native menu cycles formats, defaults to a temporary directory, and resets 
   t.after(() => rm(directory, { recursive: true, force: true }));
   assert.match(directory, new RegExp(`^${tmpdir()}/pi-context-`));
   await assert.rejects(stat(directory), { code: "ENOENT" });
-  assert.match(app.menus[0], /Capture\s+off/);
-  assert.match(app.menus[0], /Output\s+Normalized YAML/);
-  assert.ok(app.menus[0].includes(directory));
-  assert.doesNotMatch(app.menus[0], /Readable|Save raw/);
+  const menu = app.menus.find(text => text.includes("[Capture]"))!;
+  assert.match(menu, /Capture\s+off/);
+  assert.match(menu, /Output\s+Normalized YAML/);
+  assert.ok(menu.includes(directory));
+  assert.doesNotMatch(menu, /Readable|Save raw/);
   await app.emit("before_provider_request", { payload: { disabled: true } });
   await assert.rejects(stat(directory), { code: "ENOENT" });
 
@@ -505,6 +516,7 @@ test("the capture bar stops capture or opens the directory with the saved editor
   assert.equal(await mode(), 0o750);
   assert.deepEqual((await readdir(project)).sort(), [".pi", "shell"]);
 
+  app.choose(undefined);
   app.whileOpen(() => app.click(0));
   await app.command();
   assert.equal(app.bar(), undefined);
@@ -514,6 +526,7 @@ test("the capture bar stops capture or opens the directory with the saved editor
 
   const next = setup(agentDir);
   await next.emit("session_start");
+  next.choose(undefined);
   await next.command();
   assert.match(next.menus.at(-1)!, /Editor command\s+chmod 0750/);
 

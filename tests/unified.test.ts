@@ -1,0 +1,108 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import type { ExtensionAPI, ExtensionCommandContext, ToolInfo } from "@earendil-works/pi-coding-agent";
+import { modelPanel, currentProfile, modelRules, provisionalPrompt, replacementSource } from "../src/models.ts";
+import { extensionsPanel } from "../src/extensions.ts";
+import type { Exclusion } from "../src/preferences.ts";
+import { analyse } from "../src/provenance.ts";
+import { branches, filterStartup, flatten } from "../src/startup.ts";
+import { startupPanel } from "../src/tree.ts";
+
+test("model rules and replacement preview match injection, preserve project instructions and trace the real file", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-context-profiles-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "AGENTS.md");
+  const project = { path: join(dir, "project/AGENTS.md"), content: "Stay" };
+  const global = { path, content: "Original" };
+  const override = join(dir, "model-agents", "demo__gpt.md");
+  await mkdir(join(dir, "model-rules"));
+  await mkdir(join(dir, "model-agents"));
+  await writeFile(path, global.content);
+  await writeFile(override, "# Project\n- New rule\n");
+  await writeFile(join(dir, "model-rules", "gpt*.md"), "- First\n- Second");
+  let start!: (event: any, ctx: any) => Promise<void>;
+  let legacy = false;
+  const pi = {
+    on: (_: string, fn: typeof start) => { start = fn; },
+    getCommands: () => legacy ? [{ name: "pi-model-rules", source: "extension" }] : [],
+  } as unknown as ExtensionAPI;
+  modelRules(pi, dir);
+  const options = { contextFiles: [global, project], sections: {}, promptGuidelines: ["First"] };
+  const prompt = '<tools>\n</tools>\n\n<rules>\n- First\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>\n\n<docs>\n</docs>\n' +
+    options.contextFiles.map(file => `<project_instructions path="${file.path}">\n${file.content}\n</project_instructions>`).join("\n");
+  const ctx = { model: { provider: "demo", id: "gpt" }, getSystemPrompt: () => prompt,
+    getSystemPromptOptions: () => options } as unknown as ExtensionCommandContext;
+  const p = await currentProfile(ctx, dir);
+  const preview = provisionalPrompt(ctx, dir, p);
+  assert.match(preview, /<rules>\n- First\n- Second\n- Be concise/);
+  assert.match(preview, /# Project\n- New rule/);
+  assert.doesNotMatch(preview, /Original/);
+  const roots = branches([{ role: "system", content: preview }]);
+  const source = replacementSource(dir, p, roots);
+  const node = flatten(roots).find(node => node.raw === "- New rule\n")!;
+  const report = await analyse([node.exclusion], { ...options, cwd: dir }, [], source);
+  assert.equal((report[0].origins[0] as { path: string }).path, override);
+  assert.equal(replacementSource(dir, p, branches([{ role: "system", content: prompt }])), undefined);
+  const run = structuredClone(options);
+  await start({ systemPromptOptions: run }, ctx);
+  assert.equal(run.contextFiles[0].content, await readFile(override, "utf8"));
+  assert.deepEqual(run.contextFiles[1], project);
+  assert.equal(global.content, "Original");
+  assert.equal(await readFile(path, "utf8"), "Original");
+  assert.ok(run.promptGuidelines.includes("Second"));
+  assert.equal((await modelPanel(ctx, dir)).items[0].label, "gpt*.md");
+  const custom = { ...structuredClone(options), customPrompt: "custom" };
+  await start({ systemPromptOptions: custom }, ctx);
+  assert.deepEqual(custom.sections, { model_rules: "- First\n- Second" });
+  legacy = true;
+  const other = structuredClone(options);
+  await start({ systemPromptOptions: other }, ctx);
+  assert.deepEqual(other, options, "legacy hook applies the profile instead");
+});
+
+test("tool totals count children once, group exclusions are exact and do not disable the extension", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-context-extensions-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, "extensions"));
+  const path = join(dir, "extensions", "tools.ts");
+  const self = join(dir, "extensions", "context.ts");
+  for (const file of [path, self]) await writeFile(file, "export default () => {};");
+  const toolsAdded = ["first", "second"].map(name => ({ name, description: "example", parameters: {} }));
+  const tools = toolsAdded.map(tool => ({ ...tool, sourceInfo: { path } })) as unknown as ToolInfo[];
+  const pi = {
+    getActiveTools: () => ["first", "second"],
+    getAllTools: () => tools,
+    getCommands: () => [{ name: "pi-context", source: "extension", sourceInfo: { path: self } }],
+  } as unknown as ExtensionAPI;
+  const messages = [{ role: "system", content: "", toolsAdded }];
+  const disabled: Exclusion[] = [];
+  const panel = () => startupPanel(branches(messages), tools, disabled, new Set(), () => {}, true);
+  const chars = toolsAdded.reduce((n, tool) => n + JSON.stringify(tool).length, 0);
+  assert.equal(panel().items.length, 1);
+  assert.equal(panel().items[0].chars, chars);
+  await panel().items[0].children![1].space!();
+  assert.equal(panel().items[0].state, "mixed");
+  assert.equal(panel().items[0].chars, JSON.stringify(toolsAdded[0]).length);
+  await panel().items[0].space!();
+  assert.equal(panel().items[0].chars, 0);
+  assert.deepEqual(filterStartup(messages, disabled)[0].toolsAdded, []);
+  const changed = [{ ...messages[0], toolsAdded: [{ ...toolsAdded[0], description: "changed" }] }];
+  assert.deepEqual(filterStartup(changed, disabled), changed);
+  await panel().items[0].space!();
+  assert.deepEqual(disabled, []);
+  let confirm = false;
+  const ctx = { cwd: dir, ui: { confirm: async () => confirm, notify() {} } } as unknown as ExtensionCommandContext;
+  const extensions = () => extensionsPanel(pi, ctx, dir, new Set());
+  const first = await extensions();
+  assert.deepEqual(first.items.map(row => row.label), ["tools"]);
+  assert.equal(first.items[0].children?.length, 2);
+  await first.items[0].space!();
+  assert.match((await extensions()).items[0].value!, /on$/);
+  confirm = true;
+  await first.items[0].space!();
+  assert.match((await extensions()).items[0].value!, /off$/);
+  assert.deepEqual(disabled, []);
+});
