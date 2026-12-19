@@ -213,7 +213,7 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
   }
   return { title: "Default  ·  Original instructions", summary: ctx.model ? ctx.model.provider + "/" + ctx.model.id : "No model", items, expanded,
     note: errors(p) || (ctx.getSystemPromptOptions().forceSystemPrompt !== undefined ? "Forced prompt overrides these rules."
-      : previewOnly ? "Preview only · Pi did not load a global AGENTS.md to replace."
-      : preset ? "Bundled rules add to your instructions. Space toggles a group, rule or file."
-      : "To choose rules or replace global instructions, edit a preset.") };
+      : previewOnly ? "Preview only · Pi did not load a global AGENTS.md to replace." : undefined),
+    hint: preset ? "Bundled rules add to your instructions. Space toggles a group, rule or file."
+      : "To choose rules or replace global instructions, edit a preset." };
 }

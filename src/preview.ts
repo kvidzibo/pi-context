@@ -36,6 +36,7 @@ export interface Panel {
   summary: string;
   items: Item[];
   note?: string;
+  hint?: string;
   banner?: string;
   savings?: string;
   unsaved?: boolean;
