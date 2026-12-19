@@ -64,7 +64,7 @@ Each estimate projects startup for the **same current model and project**, inclu
 
 #### Bundled presets and export
 
-**Bundled · Minimal** ships in [presets/minimal.json](presets/minimal.json). It leaves project instructions in place but omits global AGENTS.md, shortens Codemode’s description and enables development rules including **automatic local merges, version bumps, pushes and PR creation**. Its eight startup exclusions require exact matches. Your tool list and Pi version affect the savings; it can be larger than Default.
+**Bundled · Minimal** ships in [presets/minimal.json](presets/minimal.json). It leaves project instructions in place but omits global AGENTS.md, shortens Codemode’s description while keeping Pi’s rule for batching calls and filtering output, and enables development rules including **automatic local merges, version bumps, pushes and PR creation**. Its seven startup exclusions require exact matches. Your tool list and Pi version affect the savings; it can be larger than Default.
 
 Enter to inspect the read-only preset. Assign it to follow package updates, or press **a → Duplicate** for an independent editable copy. Only assignments by bundle ID (`bundledModels`) are saved locally. An existing local Minimal and its assignments stay unchanged.
 
