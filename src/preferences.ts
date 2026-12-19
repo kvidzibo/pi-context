@@ -21,6 +21,10 @@ export interface Preset {
   disabledExtensions: string[];
 }
 
+export function defaultPreset(): Preset {
+  return { name: "Default", models: [], rules: [], agents: "original", disabledExtensions: [], disabled: [] };
+}
+
 export function validName(name: unknown): name is string {
   return isEditor(name) && name.trim() === name && name.toLowerCase() !== "default";
 }

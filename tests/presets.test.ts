@@ -121,7 +121,8 @@ test("bundled global examples are explicit, previewable and independent of same-
   const folder = join(dir, "model-agents");
   await mkdir(folder);
   await writeFile(join(folder, "gpt-6.3-astra.md"), "User version");
-  assert.equal((await currentProfile(ctx, dir)).replacement?.content, "User version");
+  assert.equal((await currentProfile(ctx, dir)).replacement, undefined);
+  assert.equal((await currentProfile(ctx, dir, draft)).replacement?.content, "User version");
   let inject!: (event: any, ctx: ExtensionCommandContext) => Promise<void>;
   modelRules({ getCommands: () => [], on: (_: string, handler: typeof inject) => { inject = handler; } } as unknown as ExtensionAPI, dir, () => draft);
   for (const [label, file] of [["GPT-6.3 Astra", "gpt-6.3-astra.md"], ["Delegation only", "delegation.md"]]) {

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { agentExamples } from "./examples.ts";
-import type { Preset } from "./preferences.ts";
+import { defaultPreset, type Preset } from "./preferences.ts";
 import { terminalSafe } from "./capture.ts";
 import { defaultFolder, resolveRulesDir, saveFolders, type Folder } from "./config.ts";
 import { loadProfile, type Profile } from "./profile.ts";
@@ -11,16 +11,18 @@ import { flatten, type Branch } from "./startup.ts";
 
 const globalPath = (agentDir: string) => join(agentDir, "AGENTS.md");
 
-export function modelRules(pi: ExtensionAPI, agentDir: string, active?: () => Preset | undefined,
+export function modelRules(pi: ExtensionAPI, agentDir: string, active: () => Preset | undefined,
   basePrompt?: (prompt: string) => void) {
   let reported: string | undefined;
   pi.on("before_agent_start", async (event, ctx) => {
     // During migration the standalone extension still owns this hook.
     if (pi.getCommands().some(command => command.source === "extension" && command.name === "pi-model-rules")) return;
+    basePrompt?.(event.systemPrompt);
+    const preset = active();
+    if (!preset) return;
     const options = event.systemPromptOptions;
     const global = options.contextFiles?.find(file => file.path === globalPath(agentDir));
-    basePrompt?.(event.systemPrompt);
-    const profile = await loadProfile(agentDir, ctx.model, !!global, active?.());
+    const profile = await loadProfile(agentDir, ctx.model, !!global, preset);
     const issues = errors(profile);
     if (issues && issues !== reported) {
       const warning = "pi-context: " + terminalSafe(issues);
@@ -109,7 +111,8 @@ export function replacementSource(agentDir: string, profile: Profile, roots: Bra
 }
 
 export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string, preset?: Preset): Promise<Panel> {
-  const p = await currentProfile(ctx, agentDir, preset);
+  // The shared folder editor lists available files even on Default.
+  const p = await currentProfile(ctx, agentDir, preset ?? defaultPreset());
   const items: Item[] = [];
   const global = ctx.getSystemPromptOptions().contextFiles?.find(file => file.path === globalPath(agentDir));
   if (preset) {
@@ -131,9 +134,8 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
           preset.rules = on ? files.filter(file => file !== rule.file) : [...files, rule.file];
         } });
     }
-  } else for (const active of p.active) {
-    items.push({ id: "rule:" + active.file, label: active.file, value: active.rules.length + (active.rules.length === 1 ? " rule" : " rules"),
-      source: join(p.rulesDir, active.file), raw: active.rules.map(rule => "- " + rule).join("\n") });
+  } else {
+    items.push({ id: "mode", label: "Additional rules", value: "None", source: "Default", raw: "No additional rules." });
   }
   const choices = [
     { id: "auto", label: "Match model" }, { id: "original", label: "Original" }, { id: "off", label: "Off" },
@@ -170,5 +172,5 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
     note: errors(p) || (ctx.getSystemPromptOptions().forceSystemPrompt !== undefined ? "Forced prompt overrides these rules."
       : previewOnly ? "Preview only · Pi did not load a global AGENTS.md to replace."
       : preset ? "Space selects rule files · Only the global AGENTS.md can be replaced."
-      : "Automatic model matching · Create a preset to choose files. Folders are shared.") };
+      : "Create a preset to match a model or choose files. Folders are shared.") };
 }

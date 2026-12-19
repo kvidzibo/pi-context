@@ -29,13 +29,14 @@ test("model rules and replacement preview match injection, preserve project inst
     on: (_: string, fn: typeof start) => { start = fn; },
     getCommands: () => legacy ? [{ name: "pi-model-rules", source: "extension" }] : [],
   } as unknown as ExtensionAPI;
-  modelRules(pi, dir);
+  const preset = { name: "Automatic", rules: "auto" as const, agents: "auto", disabled: [], disabledExtensions: [], models: ["demo/gpt"] };
+  modelRules(pi, dir, () => preset);
   const options = { contextFiles: [global, project], sections: {}, promptGuidelines: ["First"] };
   const prompt = '<tools>\n</tools>\n\n<rules>\n- First\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>\n\n<docs>\n</docs>\n' +
     options.contextFiles.map(file => `<project_instructions path="${file.path}">\n${file.content}\n</project_instructions>`).join("\n");
   const ctx = { model: { provider: "demo", id: "gpt" }, getSystemPrompt: () => prompt,
     getSystemPromptOptions: () => options } as unknown as ExtensionCommandContext;
-  const p = await currentProfile(ctx, dir);
+  const p = await currentProfile(ctx, dir, preset);
   const preview = provisionalPrompt(ctx, dir, p);
   assert.match(preview, /<rules>\n- First\n- Second\n- Be concise/);
   assert.match(preview, /# Project\n- New rule/);
@@ -53,7 +54,7 @@ test("model rules and replacement preview match injection, preserve project inst
   assert.equal(global.content, "Original");
   assert.equal(await readFile(path, "utf8"), "Original");
   assert.ok(run.promptGuidelines.includes("Second"));
-  assert.equal((await modelPanel(ctx, dir)).items[0].label, "gpt*.md");
+  assert.equal((await modelPanel(ctx, dir, preset)).items.find(row => row.id === "file:gpt*.md")?.value, "on");
   const custom = { ...structuredClone(options), customPrompt: "custom" };
   await start({ systemPromptOptions: custom }, ctx);
   assert.deepEqual(custom.sections, { model_rules: "- First\n- Second" });

@@ -30,9 +30,9 @@ function title(node: Branch): string {
 
 // Costs are computed on the same exact matches as filtering. A parent includes
 // its children plus its own wrapper; a disabled subtree is subtracted only once.
-export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclusion[], expanded: Set<string>,
+export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclusion[] | undefined, expanded: Set<string>,
   save: (changed: boolean) => void, captured: boolean, replacement?: { original: string; path: string }): Panel {
-  const off = new Set(disabled.map(exclusionKey));
+  const off = new Set(disabled?.map(exclusionKey));
   const byName = new Map(tools.map(tool => [tool.name, tool]));
   function visit(node: Branch, inherited = false): Item {
     const key = exclusionKey(node.exclusion);
@@ -48,7 +48,7 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
       item.source = "file:" + replacement.path;
       if (node.label.startsWith("file:")) item.label = "Global AGENTS.md → " + basename(replacement.path);
     }
-    if (!inherited) item.space = () => {
+    if (disabled && !inherited) item.space = () => {
       const index = disabled.findIndex(value => exclusionKey(value) === key);
       if (index >= 0) disabled.splice(index, 1); else disabled.push(node.exclusion);
       save(true);
@@ -86,7 +86,7 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
       chars: children.reduce((n, child) => n + child.chars!, 0),
       state: restore ? "off" : children.some(child => child.state === "off") ? "mixed" : "on",
       spaceLabel: restore ? "restore tools" : "exclude tools",
-      space: () => {
+      space: disabled && (() => {
         for (const child of children) {
           const value = declarations.get(child)!;
           const index = disabled.findIndex(entry => exclusionKey(entry) === exclusionKey(value));
@@ -94,7 +94,7 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
           else if (!restore && index < 0) disabled.push(value);
         }
         save(true);
-      },
+      }),
     });
   }
   const saved = original - remaining;
