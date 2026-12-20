@@ -241,11 +241,11 @@ test("automatic Git instructions require explicit consent, including group selec
 });
 
 // Saved presets reference these instructions by ID. Treat changes to their
-// policies as intentional updates: review the text and update the README pin.
-test("bundled policies match the pi-model-rules Git blobs at ce76b8a2e8824e372600171949dcc18d44762a14", async () => {
+// policies as intentional updates: review the text and document deviations in README.
+test("bundled global profiles match the reviewed policy snapshots", async () => {
   for (const [file, blob] of [
     ["delegation.md", "fd7c82024dc00b3f994988314bbd573dc1dc72d4"],
-    ["gpt-6.3-astra.md", "a464134e6ab63a68931a1bed962054b2d63a88de"],
+    ["gpt-6.3-astra.md", "ee657271b2b303670a48d7a8fb68c80902298724"],
   ]) {
     const content = (await readFile(new URL("../instructions/global/" + file, import.meta.url), "utf8")).replaceAll("\r\n", "\n");
     const header = "blob " + Buffer.byteLength(content) + "\0";
@@ -286,6 +286,12 @@ test("bundled global profiles are explicit, previewable and independent of same-
     await (await row()).enter!();
     const content = await readFile(new URL("../instructions/global/" + file, import.meta.url), "utf8");
     const profile = await currentProfile(ctx, dir, draft);
+    if (file === "gpt-6.3-astra.md") {
+      const policy = "Never push directly to the default branch. Never merge PRs unless explicitly approved by the user.";
+      const git = await currentProfile(ctx, dir, { ...preset(), bundledRules: ["git/protect-the-default-branch"] });
+      assert.deepEqual(git.bullets, [policy]);
+      assert.ok(profile.replacement?.content.includes(policy));
+    }
     const projected = provisionalPrompt(ctx, dir, profile);
     assert.equal(projected, prompt.replace("Original", () => content));
     const source = replacementSource(dir, profile, branches([{ role: "system", content: projected }]));
