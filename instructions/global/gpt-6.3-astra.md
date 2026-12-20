@@ -17,7 +17,7 @@
 - After committing, get independent review. Fix findings and re-review substantive fixes.
 - Local-only repos: after review, merge into main. Build and deploy production only from main.
 - Once review passes, automatically push the feature branch (no force) and create or update its PR in shared repos with a clear remote and base branch.
-- Never push directly to the default branch or merge PRs.
+- Never push directly to the default branch. Never merge PRs unless explicitly approved by the user.
 
 ## Environment
 - Use isolated sessions for UI testing.
