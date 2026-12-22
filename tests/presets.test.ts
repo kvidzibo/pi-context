@@ -247,7 +247,7 @@ test("old branch protection and Minimal keep explicit approval; cycling Off leav
   const base = "<tools>\n</tools>\n\n<rules>\n- Other rule\n</rules>\n\n<docs>\n</docs>";
   for (const text of ["- " + combined + "\n", "<rules>\n- Other rule\n- " + combined + "\n</rules>"]) {
     const disabled = [{ source: "section:rules", text, count: 1, occurrence: 0 }];
-    const cycling = { ...draft, disabled };
+    const cycling = { ...draft, disabled, knownBundledRules: [] };
     for (let i = 0; i < 3; i++) {
       const panel = await modelPanel(ctx, dir, cycling);
       const git = panel.items.find(row => row.id === "group:git")!;
@@ -270,12 +270,22 @@ test("old branch protection and Minimal keep explicit approval; cycling Off leav
   await (await review()).enter!();
   await (await merge()).enter!();
   assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, [direct]);
+  draft.disabled.push({ source: "section:rules", text: "- " + direct + "\n", count: 1, occurrence: 0 });
   await savePreferences(path, [], undefined, { previous: [old], next: [draft] });
   const [saved] = (await loadPreferences(path)).presets!;
   assert.deepEqual(saved.bundledRules, ["git/no-direct-push"]);
   assert.deepEqual((await currentProfile(ctx, dir, saved)).bullets, [direct]);
-  await (await merge()).enter!();
-  await (await merge()).enter!();
+  // Both the current draft and the reloaded preset must honor the standalone exclusion.
+  for (const p of [draft, saved]) {
+    for (let i = 0; i < 2; i++) {
+      const group = (await modelPanel(ctx, dir, p)).items.find(row => row.id === "group:git")!;
+      await group.children!.find(row => row.id === "rule:git/merge-prs")!.enter!();
+    }
+    assert.deepEqual(p.bundledRules, ["git/no-direct-push", "git/merge-prs/approval"]);
+    const content = provisionalPrompt(ctx, dir, await currentProfile(ctx, dir, p), base);
+    const [filtered] = filterStartup([{ role: "system", content }], p.disabled);
+    assert.ok(!filtered.content.includes(direct) && filtered.content.includes(approval));
+  }
   await (await git()).space!();
   assert.equal((await merge()).value, "Explicit approval");
   const exported = portablePreset(draft, dir).preset;

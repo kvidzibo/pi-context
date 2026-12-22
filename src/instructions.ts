@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import type { Exclusion, Preset } from "./preferences.ts";
 import { parseRules } from "./rules.ts";
 
 // Keep saved replacement IDs and their original policies independent of the rule library.
@@ -102,33 +103,37 @@ function expandRuleIds(ids: string[], merge = approval) {
   return ids.flatMap(id => id === combined ? [direct, merge] : [id]);
 }
 
-function combinedText(selected: Map<string, Choice>) {
-  return selected.get(direct)!.text + " " + selected.get("git/merge-prs")!.text;
-}
+// A cycle passes through Off. Remember its starting point only for this
+// draft: saving a split policy creates a new draft with independent rules.
+const combinedDrafts = new WeakMap<Preset, Set<Exclusion>>();
 
-export function savedRuleIds(selected: Map<string, Choice>, known: Set<string>) {
+export function savedRuleIds(selected: Map<string, Choice>, draft: Preset) {
+  if (draft.bundledRules?.includes(combined)) combinedDrafts.set(draft, new Set(draft.disabled));
   const ids = instructionLibrary().rules.flatMap(rule => selected.get(rule.id)?.id ?? []);
-  if (known.has(combined) && ids.includes(direct) && ids.includes(approval)) {
-    return ids.filter(id => id !== approval).map(id => id === direct ? combined : id);
-  }
-  return ids;
+  const before = combinedDrafts.get(draft);
+  if (!before || !ids.includes(direct) || !ids.includes(approval)) return ids;
+
+  // Don't undo a Startup exclusion added while these bullets were separate.
+  const bullets = [direct, "git/merge-prs"].map(id => "- " + selected.get(id)!.text);
+  const excluded = draft.disabled.some(entry => !before.has(entry) &&
+    ["prompt", "section:rules", "section:model_rules"].includes(entry.source) &&
+    entry.text.split("\n").some(line => bullets.includes(line)));
+  if (excluded) return ids;
+  return ids.filter(id => id !== approval).map(id => id === direct ? combined : id);
 }
 
 export function bundledTexts(ids: string[]) {
   const selected = selectedRules(ids);
   if (ids.includes(combined)) {
-    selected.set(direct, { id: combined, text: combinedText(selected) });
+    const text = selected.get(direct)!.text + " " + selected.get("git/merge-prs")!.text;
+    selected.set(direct, { id: combined, text });
     selected.delete("git/merge-prs");
   }
   return [...selected.values()].map(choice => choice.text);
 }
 
-export function knownRules(ids = legacyBundledRules, enabled: string[] = []) {
-  const known = new Set(expandRuleIds(ids, "git/merge-prs"));
-  // Remember the retired ID alongside its successors only for presets that
-  // used the combined policy. Off loses the selection, not its history.
-  if (enabled.includes(combined) || (ids.includes(combined) && ids.includes(direct))) known.add(combined);
-  return known;
+export function knownRules(ids = legacyBundledRules) {
+  return new Set(expandRuleIds(ids, "git/merge-prs"));
 }
 
 export function selectedRules(ids: string[] = []) {
