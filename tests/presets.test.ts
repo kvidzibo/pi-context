@@ -255,6 +255,7 @@ test("old branch protection and Minimal keep explicit approval; cycling Off leav
       if (!i && text.startsWith("<rules>")) {
         // A second exclusion for the temporary Off section must not
         // invalidate the original full-section exclusion on restoration.
+        disabled[0] = { ...disabled[0] }; // Restore and re-exclude the same exact section.
         disabled.push({ ...disabled[0], text: text.replace(combined, direct) });
         disabled.push({ ...disabled[0], text: "- " + direct + "\n", count: 2 });
         disabled.push({ ...disabled[0], text: "- " + direct + "\n" });

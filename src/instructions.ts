@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { Exclusion, Preset } from "./preferences.ts";
+import type { Preset } from "./preferences.ts";
+import { exclusionKey } from "./startup.ts";
 import { parseRules } from "./rules.ts";
 
 // Keep saved replacement IDs and their original policies independent of the rule library.
@@ -105,16 +106,16 @@ function expandRuleIds(ids: string[], merge = approval) {
 
 // Keep a legacy exclusion's original representation across a round trip in
 // this draft. Temporary exclusions must not decide how other rules render.
-const legacyExclusions = new WeakMap<Preset, Set<Exclusion>>();
+const legacyExclusions = new WeakMap<Preset, Set<string>>();
 
 export function savedRuleIds(selected: Map<string, Choice>, draft: Preset) {
   const legacy = draft.bundledRules?.includes(combined);
-  if (legacy) legacyExclusions.set(draft, new Set(draft.disabled));
+  if (legacy) legacyExclusions.set(draft, new Set(draft.disabled.map(exclusionKey)));
   const ids = instructionLibrary().rules.flatMap(rule => selected.get(rule.id)?.id ?? []);
   if (!ids.includes(direct) || !ids.includes(approval)) return ids;
   const before = legacyExclusions.get(draft);
   const original = "- " + combinedText(selected);
-  if (legacy || draft.disabled.some(entry => before?.has(entry) &&
+  if (legacy || draft.disabled.some(entry => before?.has(exclusionKey(entry)) &&
       ["prompt", "section:rules", "section:model_rules"].includes(entry.source) && entry.text.split("\n").includes(original))) {
     return ids.filter(id => id !== approval).map(id => id === direct ? combined : id);
   }
