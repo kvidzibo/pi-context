@@ -4,12 +4,13 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parseBundledRules } from "../src/instructions.ts";
 import { expandPreset, loadBundles, portablePreset } from "../src/bundles.ts";
 import { DefaultResourceLoader, getDocsPath, SettingsManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { loadPreferences, savePreferences, validPresets, type Preset } from "../src/preferences.ts";
 import { extensionsPanel } from "../src/extensions.ts";
 import { currentLoadout, reloadExtensions } from "../src/reload.ts";
-import { branches } from "../src/startup.ts";
+import { branches, filterStartup } from "../src/startup.ts";
 import { currentProfile, modelPanel, modelRules, provisionalPrompt, replacementSource } from "../src/models.ts";
 
 function preset(): Preset {
@@ -206,6 +207,119 @@ test("bundled rules keep legacy choices and remember Off separately from New acr
   assert.deepEqual(await statuses(saved), ["on", "new"]);
 });
 
+test("bundled variants use stable IDs and reject incomplete or conflicting choices", () => {
+  const wrapped = "- **Review**: Get an independent\n  review. <!-- id:review confirm -->";
+  assert.deepEqual(parseBundledRules(wrapped, "test", "test.md"), [{
+    id: "test/review", label: "Review", confirm: true, choices: [{ id: "test/review", text: "Get an independent review." }],
+  }]);
+  const bare = wrapped + "\n-\n  **Second**: Keep this. <!-- id:second -->";
+  assert.deepEqual(parseBundledRules(bare, "test", "test.md").map(r => r.id), ["test/review", "test/second"]);
+  const header = "- **Style**: <!-- id:style -->";
+  const first = "  1. **Short**: Be brief. <!-- id:brief -->";
+  const second = "  2. **Long**: Explain fully. <!-- id:full -->";
+  const parse = (...lines: string[]) => parseBundledRules([header, ...lines].join("\r\n"), "test", "test.md");
+  assert.deepEqual(parse(first, second)[0].choices, [
+    { id: "test/style/brief", label: "Short", text: "Be brief." },
+    { id: "test/style/full", label: "Long", text: "Explain fully." },
+  ]);
+  assert.throws(() => parse(first), /Invalid variants/);
+  assert.throws(() => parse(first, first), /Duplicate variant/);
+  assert.throws(() => parse(first, "  2. Missing metadata"), /Invalid variant/);
+  const never = "git/merge-prs/never", approval = "git/merge-prs/approval";
+  for (const bundledRules of [["git/merge-prs"], ["git/merge-prs/unknown"], [never, approval],
+    ["git/protect-the-default-branch", never]]) {
+    assert.equal(validPresets([{ ...preset(), bundledRules }]), false);
+  }
+});
+
+test("old branch protection and Minimal keep explicit approval; cycling Off leaves direct pushes prohibited", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-merge-policy-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const ctx = { getSystemPromptOptions: () => ({}), ui: { select: async () => "Enable automation" } } as unknown as ExtensionCommandContext;
+  const old = { ...preset(), bundledRules: ["git/protect-the-default-branch"] };
+  await savePreferences(path, [], undefined, { previous: [], next: [old] });
+  const [draft] = (await loadPreferences(path)).presets!;
+  const direct = "Never push directly to the default branch.";
+  const approval = "Never merge PRs unless explicitly approved by the user.";
+  const combined = direct + " " + approval;
+  assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, [combined]);
+  const base = "<tools>\n</tools>\n\n<rules>\n- Other rule\n</rules>\n\n<docs>\n</docs>";
+  for (const text of ["- " + combined + "\n", "<rules>\n- Other rule\n- " + combined + "\n</rules>"]) {
+    const disabled = [{ source: "section:rules", text, count: 1, occurrence: 0 }];
+    const cycling = { ...draft, disabled, knownBundledRules: [] };
+    for (let i = 0; i < 3; i++) {
+      const panel = await modelPanel(ctx, dir, cycling);
+      const git = panel.items.find(row => row.id === "group:git")!;
+      await git.children!.find(row => row.id === "rule:git/merge-prs")!.enter!();
+      if (!i && text.startsWith("<rules>")) {
+        // A second exclusion for the temporary Off section must not
+        // invalidate the original full-section exclusion on restoration.
+        disabled[0] = { ...disabled[0] }; // Restore and re-exclude the same exact section.
+        disabled.push({ ...disabled[0], text: text.replace(combined, direct) });
+        disabled.push({ ...disabled[0], text: "- " + direct + "\n", count: 2 });
+        disabled.push({ ...disabled[0], text: "- " + direct + "\n" });
+      }
+    }
+    assert.deepEqual(cycling.bundledRules, old.bundledRules);
+    if (text.startsWith("<rules>")) disabled.pop(); // Undo the temporary standalone exclusion.
+    const content = provisionalPrompt(ctx, dir, await currentProfile(ctx, dir, cycling), base);
+    assert.equal(filterStartup([{ role: "system", content }], disabled)[0].content,
+      base.replace("</rules>", "- " + combined + "\n</rules>").replace(text, ""));
+  }
+  const [{ preset: minimal }] = loadBundles(dir, []);
+  const bullets = (await currentProfile(ctx, dir, minimal)).bullets;
+  assert.ok(bullets.includes(direct) && bullets.includes(approval) && !bullets.includes("Never merge PRs."));
+  const git = async () => (await modelPanel(ctx, dir, draft)).items.find(row => row.id === "group:git")!;
+  const merge = async () => (await git()).children!.find(row => row.id === "rule:git/merge-prs")!;
+  assert.equal((await merge()).value, "Explicit approval");
+  const review = async () => (await git()).children!.find(row => row.id === "rule:git/independent-review")!;
+  await (await review()).enter!();
+  assert.ok((await currentProfile(ctx, dir, draft)).bullets.includes(combined));
+  await (await review()).enter!();
+  await (await merge()).enter!();
+  assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, [direct]);
+  draft.disabled.push({ source: "section:rules", text: "- " + direct + "\n", count: 1, occurrence: 0 });
+  await savePreferences(path, [], undefined, { previous: [old], next: [draft] });
+  const [saved] = (await loadPreferences(path)).presets!;
+  assert.deepEqual(saved.bundledRules, ["git/no-direct-push"]);
+  assert.deepEqual((await currentProfile(ctx, dir, saved)).bullets, [direct]);
+  // Both the current draft and the reloaded preset must honor the standalone exclusion.
+  for (const p of [draft, saved]) {
+    for (let i = 0; i < 2; i++) {
+      const group = (await modelPanel(ctx, dir, p)).items.find(row => row.id === "group:git")!;
+      await group.children!.find(row => row.id === "rule:git/merge-prs")!.enter!();
+    }
+    assert.deepEqual(p.bundledRules, ["git/no-direct-push", "git/merge-prs/approval"]);
+    const content = provisionalPrompt(ctx, dir, await currentProfile(ctx, dir, p), base);
+    const [filtered] = filterStartup([{ role: "system", content }], p.disabled);
+    assert.ok(!filtered.content.includes(direct) && filtered.content.includes(approval));
+  }
+  await (await git()).space!();
+  assert.equal((await merge()).value, "Explicit approval");
+  const exported = portablePreset(draft, dir).preset;
+  assert.deepEqual(expandPreset(exported, dir).bundledRules, draft.bundledRules);
+});
+
+test("excluding an identical personal bullet never converts split Git policies into a legacy selection", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-personal-git-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, "model-rules"));
+  const text = "- Never push directly to the default branch. Never merge PRs unless explicitly approved by the user.\n";
+  await writeFile(join(dir, "model-rules/personal.md"), text);
+  const draft = { ...preset(), rules: ["personal.md"], bundledRules: ["git/no-direct-push", "git/merge-prs/approval"],
+    disabled: [{ source: "section:rules", text, count: 1, occurrence: 0 }] };
+  const ctx = { getSystemPromptOptions: () => ({}) } as unknown as ExtensionCommandContext;
+  const panel = await modelPanel(ctx, dir, draft);
+  await panel.items.find(row => row.id === "group:git")!.children!.find(row => row.id === "rule:git/independent-review")!.enter!();
+  assert.deepEqual(draft.bundledRules, ["git/independent-review", "git/no-direct-push", "git/merge-prs/approval"]);
+  const base = "<tools>\n</tools>\n\n<rules>\n- Base\n</rules>\n\n<docs>\n</docs>";
+  const content = provisionalPrompt(ctx, dir, await currentProfile(ctx, dir, draft), base);
+  const [filtered] = filterStartup([{ role: "system", content }], draft.disabled);
+  assert.ok(!filtered.content.includes(text));
+  assert.match(filtered.content, /- Never push directly to the default branch\.\n- Never merge PRs unless explicitly approved by the user\./);
+});
+
 test("automatic Git instructions require explicit consent, including group selection", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-bundled-git-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -233,7 +347,8 @@ test("automatic Git instructions require explicit consent, including group selec
   await push.space!();
   assert.deepEqual(draft.bundledRules, ["git/automatic-push-and-pr"]);
   await (await git()).space!();
-  assert.equal((await git()).value, "6/6");
+  assert.equal((await git()).value, "7/7");
+  assert.equal((await git()).children!.find(rule => rule.id === "rule:git/merge-prs")!.value, "Never");
   await (await git()).space!();
   assert.equal(draft.bundledRules, undefined);
   assert.ok((await git()).children!.every(rule => rule.value === "off"));
@@ -288,8 +403,6 @@ test("bundled global profiles are explicit, previewable and independent of same-
     const profile = await currentProfile(ctx, dir, draft);
     if (file === "gpt-6.3-astra.md") {
       const policy = "Never push directly to the default branch. Never merge PRs unless explicitly approved by the user.";
-      const git = await currentProfile(ctx, dir, { ...preset(), bundledRules: ["git/protect-the-default-branch"] });
-      assert.deepEqual(git.bullets, [policy]);
       assert.ok(profile.replacement?.content.includes(policy));
     }
     const projected = provisionalPrompt(ctx, dir, profile);

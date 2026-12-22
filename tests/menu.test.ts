@@ -175,6 +175,31 @@ test("startup table stays out of replacement sessions, quiet startup, non-TUI an
   }
 });
 
+test("Enter and Space cycle PR policy, update the footer and save only the chosen variant", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-variants-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const app = setup(dir);
+  app.ctx.ui.input = async () => "Policy";
+  await app.emit("session_start");
+  const down = "\x1b[B";
+  app.previewKeys(down, down, "\r", "\t", "\t", ...Array(4).fill(down), "\r", ...Array(6).fill(down),
+    "\r", " ", "\r", " ", "\r", "\x13");
+  await app.command();
+  const views = app.menus.filter(menu => /› +Merge PRs/.test(menu));
+  const [fresh, never, approval, off] = views;
+  assert.match(fresh, /Merge PRs +\d+ +○ New/);
+  assert.match(never, /› +Merge PRs +\d+ +Never/);
+  assert.match(never, /Never merge PRs\.\s+Enter cycle +Space cycle/);
+  assert.doesNotMatch(never, /explicitly approved/);
+  assert.match(approval, /› +Merge PRs +\d+ +Explicit approval/);
+  assert.match(approval, /Never merge PRs unless explicitly approved by the user\./);
+  assert.doesNotMatch(approval, /Never merge PRs\./);
+  assert.match(off, /Merge PRs +\d+ +○ Off/);
+  assert.match(off, /1\. Never merge PRs\.\s+2\. Never merge PRs unless explicitly approved by the user\./);
+  const [saved] = (await loadPreferences(join(dir, "context-settings.json"))).presets!;
+  assert.deepEqual(saved.bundledRules, ["git/merge-prs/approval"]);
+});
+
 test("bundled groups expand, toggle individually and save only the selected rules on a named preset", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-bundled-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

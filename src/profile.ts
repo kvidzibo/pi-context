@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { globalProfile, instructionLibrary } from "./instructions.ts";
+import { bundledTexts, globalProfile } from "./instructions.ts";
 import { defaultFolder, InvalidFolders, loadFolders, type Folders } from "./config.ts";
 import type { Preset } from "./preferences.ts";
 import { listRules, matches, rulesFor, type ModelRef, type Rule } from "./rules.ts";
@@ -60,8 +60,8 @@ export async function loadProfile(agentDir: string, model: ModelRef | undefined,
   }
   const bullets = active.flatMap(entry => entry.rules);
   if (preset?.bundledRules?.length) {
-    for (const rule of instructionLibrary().rules) {
-      if (preset.bundledRules.includes(rule.id) && !bullets.includes(rule.text)) bullets.push(rule.text);
+    for (const text of bundledTexts(preset.bundledRules)) {
+      if (!bullets.includes(text)) bullets.push(text);
     }
   }
   return {

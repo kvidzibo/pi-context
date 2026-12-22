@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { globalProfile, instructionLibrary } from "./instructions.ts";
+import { globalProfile, instructionLibrary, selectedRules } from "./instructions.ts";
 import { exportPreset } from "./bundles.ts";
 import { modelKey, startupDelta, type startupControls } from "./controls.ts";
 import { defaultPreset, validName, type Preset } from "./preferences.ts";
@@ -29,10 +29,11 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     return name;
   }
   async function confirmBundle(p: Preset, model?: string) {
-    const automatic = instructionLibrary().rules.filter(r => r.confirm && p.bundledRules?.includes(r.id));
+    const selected = selectedRules(p.bundledRules);
+    const automatic = instructionLibrary().rules.filter(r => r.confirm && selected.has(r.id));
     const action = model ? `Assign ${p.name} to ${terminalSafe(model)}?` : `Duplicate ${p.name}?`;
     return confirmAction(ctx, [action, `Global AGENTS.md: ${p.agents}.`,
-      ...automatic.map(r => r.text)].join("\n"), model ? "Assign preset" : "Duplicate");
+      ...automatic.map(r => selected.get(r.id)!.text)].join("\n"), model ? "Assign preset" : "Duplicate");
   }
   async function edit(preset?: Preset, copy = false) {
     if (copy && preset && controls.isBundled(preset) && !await confirmBundle(preset)) return;
@@ -143,7 +144,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         p.descriptions?.length && "Saved description overrides: " + p.descriptions.length,
         p.codemode && "Codemode output limit: " + p.codemode.maxOutputTokens.toLocaleString("en-US") + " tokens",
         "Rule files: " + (p.rules === "auto" ? "match model" : p.rules.join(", ") || "none"),
-        p.bundledRules?.length && "Bundled rules: " + p.bundledRules.length,
+        p.bundledRules?.length && "Bundled rules: " + selectedRules(p.bundledRules).size,
         "Global AGENTS.md: " + (globalProfile(p.agents)?.label ?? p.agents), "Disabled extensions: "];
       const describe = (extensions: string[]) => details.filter(Boolean).join("\n") + (extensions.join(", ") || "none");
       items.push({ id: "preset:" + p.name, label: p.name, badge: p.name === active ? "active" : undefined,

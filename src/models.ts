@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { globalProfiles, instructionLibrary, legacyBundledRules } from "./instructions.ts";
+import { globalProfiles, instructionLibrary, knownRules, savedRuleIds, selectedRules, type BundledRule } from "./instructions.ts";
 import { defaultPreset, type Preset } from "./preferences.ts";
 import { terminalSafe } from "./capture.ts";
 import { defaultFolder, resolveRulesDir, saveFolders, type Folder } from "./config.ts";
@@ -111,46 +111,58 @@ export function replacementSource(agentDir: string, profile: Profile, roots: Bra
 }
 
 function bundledItems(ctx: ExtensionCommandContext, preset: Preset): Item[] {
-  const selected = new Set(preset.bundledRules);
-  const known = new Set(preset.knownBundledRules ?? legacyBundledRules);
-  const status = (id: string) => selected.has(id) ? "on" : known.has(id) ? "off" : "new";
-  const { groups, rules } = instructionLibrary();
-  async function toggle(ids: string[], enable: boolean) {
-    const automation = rules.filter(rule => rule.confirm && ids.includes(rule.id) && !selected.has(rule.id));
-    if (enable && automation.length && !await confirmAction(ctx,
-      "Enable automatic Git actions in " + preset.name + "?\n" + automation.map(rule => rule.text).join("\n"),
+  const selected = selectedRules(preset.bundledRules);
+  const known = knownRules(preset.knownBundledRules);
+  const { groups } = instructionLibrary();
+  async function change(targets: BundledRule[], action: "enable" | "disable" | "cycle") {
+    const changes = targets.map(rule => {
+      const current = selected.get(rule.id);
+      const next = action === "disable" ? undefined
+        : action === "enable" || !current ? current ?? rule.choices[0]
+        : rule.choices[rule.choices.indexOf(current) + 1];
+      return { rule, current, next };
+    });
+    const automation = changes.flatMap(({ rule, current, next }) =>
+      rule.confirm && next && next !== current ? [next.text] : []);
+    if (automation.length && !await confirmAction(ctx,
+      "Enable automatic Git actions in " + preset.name + "?\n" + automation.join("\n"),
       "Enable automation")) return;
     const previousSize = known.size;
-    for (const id of ids) {
-      known.add(id);
-      if (enable) selected.add(id); else selected.delete(id);
+    for (const { rule, next } of changes) {
+      known.add(rule.id);
+      if (next) selected.set(rule.id, next); else selected.delete(rule.id);
     }
     if (known.size !== previousSize) preset.knownBundledRules = [...known];
-    if (selected.size) preset.bundledRules = rules.filter(rule => selected.has(rule.id)).map(rule => rule.id);
+    const ids = savedRuleIds(selected, preset);
+    if (ids.length) preset.bundledRules = ids;
     else delete preset.bundledRules;
   }
 
   return groups.map((group, index) => {
-    const ids = group.rules.map(rule => rule.id);
-    const count = ids.filter(id => selected.has(id)).length;
-    const newCount = ids.filter(id => status(id) === "new").length;
-    const all = count === ids.length;
-    const raw = group.rules.map(rule => "- " + rule.text).join("\n");
+    const children = group.rules.map(rule => {
+      const choice = selected.get(rule.id);
+      const variants = rule.choices.length > 1;
+      const raw = choice?.text ?? (variants
+        ? rule.choices.map((c, i) => (i + 1) + ". " + c.text).join("\n")
+        : rule.choices[0].text);
+      const value = choice ? choice.label ?? "on" : known.has(rule.id) ? "off" : "new";
+      const cycle = () => change([rule], "cycle");
+      const action = variants ? "cycle" : choice ? "disable" : "enable";
+      return { id: "rule:" + rule.id, label: rule.label, value,
+        source: group.path, raw, chars: (choice ?? rule.choices[0]).text.length + 3,
+        enterLabel: action, enter: cycle, spaceLabel: action, space: cycle };
+    });
+    const count = group.rules.filter(rule => selected.has(rule.id)).length;
+    const newCount = group.rules.filter(rule => !selected.has(rule.id) && !known.has(rule.id)).length;
+    const all = count === children.length;
+    const raw = children.map(child => "- " + child.raw).join("\n");
     return {
       section: index === 0 ? ["Bundled rules", "≈ Tokens   Status"] : undefined,
       id: "group:" + group.id, label: group.label + (newCount ? "  ·  " + newCount + " new" : ""),
-      value: count + "/" + ids.length,
-      source: group.path, raw, chars: raw.length + 1,
-      spaceLabel: all ? "disable all" : "enable all", space: () => toggle(ids, !all),
-      children: group.rules.map(rule => {
-        const value = status(rule.id);
-        const on = value === "on";
-        const toggleRule = () => toggle([rule.id], !on);
-        const action = on ? "disable" : "enable";
-        return { id: "rule:" + rule.id, label: rule.label, value,
-          source: group.path, raw: rule.text, chars: rule.text.length + 3,
-          enterLabel: action, enter: toggleRule, spaceLabel: action, space: toggleRule };
-      }),
+      value: count + "/" + children.length,
+      source: group.path, raw, chars: children.reduce((sum, child) => sum + child.chars, 0),
+      spaceLabel: all ? "disable all" : "enable all", space: () => change(group.rules, all ? "disable" : "enable"),
+      children,
     };
   });
 }
