@@ -117,6 +117,29 @@ test("restored bundle docs use the portable package root and still match exactly
   assert.deepEqual(resolveLink(local, { ...base, disabled: [changed] }).preset.disabled, [changed]);
 });
 
+test("literal and portable overrides that coincide at one install root remain independently stored", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-coincident-docs-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const base = minimal();
+  const draft = customize(base, "minimal", "Mine");
+  const docs = draft.disabled.find(d => d.text.startsWith("- Additional docs:"))!;
+  draft.disabled = draft.disabled.filter(d => d !== docs);
+  const local = editedLink(draft, base);
+  // A literal exclusion saved before the bundle added the portable docs line.
+  local.link.overrides.unshift({ kind: "exclusion", entry: docs, value: true });
+  const independent = { ...base, name: "Independent" };
+  const next = [local, independent];
+  await savePreferences(path, [], undefined, { previous: [], next });
+  assert.deepEqual((await loadPreferences(path)).presets, next);
+  const { preset } = resolveLink(local, base);
+  assert.deepEqual(preset.disabled, draft.disabled);
+  preset.agents = "original";
+  assert.deepEqual(editedLink(preset, base).link.overrides.slice(0, 2), local.link.overrides);
+  preset.disabled.push(docs);
+  assert.deepEqual(editedLink(preset, base).link.overrides, [{ kind: "agents", value: "original" }]);
+});
+
 test("link storage enforces assignment and override validation, preserves editor writes and rejects concurrent updates", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-link-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

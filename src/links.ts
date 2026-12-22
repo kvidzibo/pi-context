@@ -20,7 +20,16 @@ function exclusion(o: Extract<Override, { kind: "exclusion" }>) {
   return !o.value && o.entry.source === "section:docs" ? { ...o.entry, text: expandDocs(o.entry.text) } : o.entry;
 }
 
-export function overrideKey(o: Override) {
+// Storage identity must never depend on the active Pi installation. A literal
+// exclusion and a portable restoration can coincide under just one install root.
+export function storedOverrideKey(o: Override) {
+  if (o.kind === "exclusion" && !o.value && o.entry.source === "section:docs") {
+    return "restore:" + exclusionKey(o.entry);
+  }
+  return overrideKey(o);
+}
+
+function overrideKey(o: Override) {
   switch (o.kind) {
     case "rule": return "rule:" + o.id;
     case "extension": return "extension:" + o.path;
@@ -113,26 +122,30 @@ export function editedLink(draft: Preset, base: Preset): LinkedPreset {
   const local = linkedSettings(draft);
   const before = settings(resolveLink(local, base).preset);
   const inherited = settings(base), after = settings(draft);
-  const overrides = new Map(local.link.overrides.map(o => [overrideKey(o), o]));
+  const changed = new Set<string>();
+  const additions: Override[] = [];
   for (const id of new Set([...before.keys(), ...after.keys()])) {
     const next = after.get(id);
     if (isDeepStrictEqual(next, before.get(id))) continue;
-    if (isDeepStrictEqual(next, inherited.get(id))) overrides.delete(id);
-    else if (next) overrides.set(id, next);
+    changed.add(id);
+    if (isDeepStrictEqual(next, inherited.get(id))) continue;
+    if (next) additions.push(next);
     else {
       const old = before.get(id)!;
-      if (old.kind === "description") overrides.set(id, { ...old, value: null });
-      if (old.kind === "extension") overrides.set(id, { ...old, value: false });
+      if (old.kind === "description") additions.push({ ...old, value: null });
+      if (old.kind === "extension") additions.push({ ...old, value: false });
       if (old.kind === "exclusion") {
         const entry = old.entry;
-        overrides.set(id, { kind: "exclusion", value: false, entry: entry.source === "section:docs"
+        additions.push({ kind: "exclusion", value: false, entry: entry.source === "section:docs"
           ? { ...entry, text: portableDocs(entry.text) } : entry });
       }
     }
   }
+  // Preserve even temporarily overlapping entries until that setting is edited.
+  const overrides = local.link.overrides.filter(o => !changed.has(overrideKey(o))).concat(additions);
   // Enabling a rule or bundled profile in Instructions already requires confirmation.
   return { ...local, link: { bundle: local.link.bundle, approved: automation(draft).map(a => a.fingerprint),
-    overrides: [...overrides.values()] } };
+    overrides } };
 }
 
 export function overrideLabel(o: Override) {

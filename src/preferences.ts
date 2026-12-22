@@ -3,7 +3,7 @@ import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { dirname, isAbsolute } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { globalProfile, validBundledRules } from "./instructions.ts";
-import { overrideKey } from "./links.ts";
+import { storedOverrideKey } from "./links.ts";
 
 export interface Exclusion {
   source: string;
@@ -138,7 +138,7 @@ function validStored(value: unknown, assignments?: BundleModels): value is Store
     const { name, models, knownBundledRules, link } = p;
     const seen = new Set<string>();
     if ("agents" in p || !isEditor(link?.bundle) || !Array.isArray(link.approved) || !link.approved.every(isEditor) ||
-        !Array.isArray(link.overrides) || !link.overrides.every((o: Override) => validOverride(o) && unique(seen, overrideKey(o)))) return false;
+        !Array.isArray(link.overrides) || !link.overrides.every((o: Override) => validOverride(o) && unique(seen, storedOverrideKey(o)))) return false;
     locals.push({ ...defaultPreset(), name, models, knownBundledRules });
   }
   return validPresets(locals, assignments);
