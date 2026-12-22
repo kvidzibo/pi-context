@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { Preset } from "./preferences.ts";
 import { parseRules } from "./rules.ts";
 
 // Keep saved replacement IDs and their original policies independent of the rule library.
@@ -107,15 +106,9 @@ function combinedText(selected: Map<string, Choice>) {
   return selected.get(direct)!.text + " " + selected.get("git/merge-prs")!.text;
 }
 
-export function savedRuleIds(selected: Map<string, Choice>, preset: Preset) {
+export function savedRuleIds(selected: Map<string, Choice>, known: Set<string>) {
   const ids = instructionLibrary().rules.flatMap(rule => selected.get(rule.id)?.id ?? []);
-  if (!ids.includes(direct) || !ids.includes(approval)) return ids;
-  // A full cycle passes through Off, so the previous selection alone cannot
-  // tell us whether an exact bullet or enclosing section needs the old form.
-  const bullet = "- " + combinedText(selected);
-  const excluded = preset.disabled.some(({ source, text }) =>
-    ["prompt", "section:rules", "section:model_rules"].includes(source) && text.split("\n").includes(bullet));
-  if (preset.bundledRules?.includes(combined) || excluded) {
+  if (known.has(combined) && ids.includes(direct) && ids.includes(approval)) {
     return ids.filter(id => id !== approval).map(id => id === direct ? combined : id);
   }
   return ids;
@@ -130,8 +123,12 @@ export function bundledTexts(ids: string[]) {
   return [...selected.values()].map(choice => choice.text);
 }
 
-export function knownRules(ids = legacyBundledRules) {
-  return new Set(expandRuleIds(ids, "git/merge-prs"));
+export function knownRules(ids = legacyBundledRules, enabled: string[] = []) {
+  const known = new Set(expandRuleIds(ids, "git/merge-prs"));
+  // Remember the retired ID alongside its successors only for presets that
+  // used the combined policy. Off loses the selection, not its history.
+  if (enabled.includes(combined) || (ids.includes(combined) && ids.includes(direct))) known.add(combined);
+  return known;
 }
 
 export function selectedRules(ids: string[] = []) {

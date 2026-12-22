@@ -282,6 +282,25 @@ test("old branch protection and Minimal keep explicit approval; cycling Off leav
   assert.deepEqual(expandPreset(exported, dir).bundledRules, draft.bundledRules);
 });
 
+test("excluding an identical personal bullet never converts split Git policies into a legacy selection", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-personal-git-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, "model-rules"));
+  const text = "- Never push directly to the default branch. Never merge PRs unless explicitly approved by the user.\n";
+  await writeFile(join(dir, "model-rules/personal.md"), text);
+  const draft = { ...preset(), rules: ["personal.md"], bundledRules: ["git/no-direct-push", "git/merge-prs/approval"],
+    disabled: [{ source: "section:rules", text, count: 1, occurrence: 0 }] };
+  const ctx = { getSystemPromptOptions: () => ({}) } as unknown as ExtensionCommandContext;
+  const panel = await modelPanel(ctx, dir, draft);
+  await panel.items.find(row => row.id === "group:git")!.children!.find(row => row.id === "rule:git/independent-review")!.enter!();
+  assert.deepEqual(draft.bundledRules, ["git/independent-review", "git/no-direct-push", "git/merge-prs/approval"]);
+  const base = "<tools>\n</tools>\n\n<rules>\n- Base\n</rules>\n\n<docs>\n</docs>";
+  const content = provisionalPrompt(ctx, dir, await currentProfile(ctx, dir, draft), base);
+  const [filtered] = filterStartup([{ role: "system", content }], draft.disabled);
+  assert.ok(!filtered.content.includes(text));
+  assert.match(filtered.content, /- Never push directly to the default branch\.\n- Never merge PRs unless explicitly approved by the user\./);
+});
+
 test("automatic Git instructions require explicit consent, including group selection", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-bundled-git-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

@@ -112,7 +112,7 @@ export function replacementSource(agentDir: string, profile: Profile, roots: Bra
 
 function bundledItems(ctx: ExtensionCommandContext, preset: Preset): Item[] {
   const selected = selectedRules(preset.bundledRules);
-  const known = knownRules(preset.knownBundledRules);
+  const known = knownRules(preset.knownBundledRules, preset.bundledRules);
   const { groups } = instructionLibrary();
   async function change(targets: BundledRule[], action: "enable" | "disable" | "cycle") {
     const changes = targets.map(rule => {
@@ -127,13 +127,12 @@ function bundledItems(ctx: ExtensionCommandContext, preset: Preset): Item[] {
     if (automation.length && !await confirmAction(ctx,
       "Enable automatic Git actions in " + preset.name + "?\n" + automation.join("\n"),
       "Enable automation")) return;
-    const previousSize = known.size;
     for (const { rule, next } of changes) {
       known.add(rule.id);
       if (next) selected.set(rule.id, next); else selected.delete(rule.id);
     }
-    if (known.size !== previousSize) preset.knownBundledRules = [...known];
-    if (selected.size) preset.bundledRules = savedRuleIds(selected, preset);
+    preset.knownBundledRules = [...known];
+    if (selected.size) preset.bundledRules = savedRuleIds(selected, known);
     else delete preset.bundledRules;
   }
 
