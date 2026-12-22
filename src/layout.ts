@@ -112,7 +112,8 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
     else if (item.badge === "warning") value = warn(value);
     if (tab === "Extensions" || (tab === "Instructions" && item.chars !== undefined)) {
       const cost = item.chars === undefined ? "—" : tokens(item.chars);
-      value = item.override && left < 50 ? cost + " " + value : cost + align(value, tab === "Instructions" ? 10 : left >= 50 ? 16 : 13);
+      const statusWidth = tab === "Instructions" ? 9 : left >= 50 ? 15 : item.override ? 0 : 12;
+      value = cost + " " + align(value, statusWidth);
     } else if (live && item.liveTokens !== undefined) {
       const cost = item.liveTokens;
       const size = left >= 68 ? 16 : left >= 50 ? 9 : 0;
@@ -184,7 +185,7 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   if (showRule && footer.length < footerLimit) {
     // Keep warnings and shortcuts, with at least one line for the reader hint.
     const room = Math.max(1, footerLimit - footer.length - keys.length);
-    const rule = wrapTextWithAnsi(terminalSafe(current.raw), inner);
+    const rule = wrapTextWithAnsi(current.raw.split("\n").map(terminalSafe).join("\n"), inner);
     if (rule.length > room) rule.splice(room - 1, rule.length, accent("… v to read"));
     footer.push(...rule);
   }

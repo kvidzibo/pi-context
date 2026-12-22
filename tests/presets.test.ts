@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parseBundledRules } from "../src/instructions.ts";
 import { expandPreset, loadBundles, portablePreset } from "../src/bundles.ts";
 import { DefaultResourceLoader, getDocsPath, SettingsManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { loadPreferences, savePreferences, validPresets, type Preset } from "../src/preferences.ts";
@@ -206,6 +207,56 @@ test("bundled rules keep legacy choices and remember Off separately from New acr
   assert.deepEqual(await statuses(saved), ["on", "new"]);
 });
 
+test("bundled variants use stable IDs and reject incomplete or conflicting choices", () => {
+  const header = "- **Style**: <!-- id:style -->";
+  const first = "  1. **Short**: Be brief. <!-- id:brief -->";
+  const second = "  2. **Long**: Explain fully. <!-- id:full -->";
+  const parse = (...lines: string[]) => parseBundledRules([header, ...lines].join("\r\n"), "test", "test.md");
+  assert.deepEqual(parse(first, second)[0].choices, [
+    { id: "test/style/brief", label: "Short", text: "Be brief." },
+    { id: "test/style/full", label: "Long", text: "Explain fully." },
+  ]);
+  assert.throws(() => parse(first), /Invalid variants/);
+  assert.throws(() => parse(first, first), /Duplicate variant/);
+  assert.throws(() => parse(first, "  2. Missing metadata"), /Invalid variant/);
+  const never = "git/merge-prs/never", approval = "git/merge-prs/approval";
+  for (const bundledRules of [["git/merge-prs"], ["git/merge-prs/unknown"], [never, approval],
+    ["git/protect-the-default-branch", never]]) {
+    assert.equal(validPresets([{ ...preset(), bundledRules }]), false);
+  }
+});
+
+test("old branch protection and Minimal keep explicit approval; cycling Off leaves direct pushes prohibited", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-merge-policy-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const ctx = { getSystemPromptOptions: () => ({}), ui: { select: async () => "Enable automation" } } as unknown as ExtensionCommandContext;
+  const old = { ...preset(), bundledRules: ["git/protect-the-default-branch"] };
+  await savePreferences(path, [], undefined, { previous: [], next: [old] });
+  const [draft] = (await loadPreferences(path)).presets!;
+  const direct = "Never push directly to the default branch.";
+  const approval = "Merge PRs only with explicit user approval.";
+  assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, [direct, approval]);
+  const [{ preset: minimal }] = loadBundles(dir, []);
+  const bullets = (await currentProfile(ctx, dir, minimal)).bullets;
+  assert.ok(bullets.includes(direct) && bullets.includes(approval) && !bullets.includes("Never merge PRs."));
+  const git = async () => (await modelPanel(ctx, dir, draft)).items.find(row => row.id === "group:git")!;
+  const merge = async () => (await git()).children!.find(row => row.id === "rule:git/merge-prs")!;
+  assert.equal((await merge()).value, "Explicit approval");
+  await (await merge()).enter!();
+  assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, [direct]);
+  await savePreferences(path, [], undefined, { previous: [old], next: [draft] });
+  const [saved] = (await loadPreferences(path)).presets!;
+  assert.deepEqual(saved.bundledRules, ["git/no-direct-push"]);
+  assert.deepEqual((await currentProfile(ctx, dir, saved)).bullets, [direct]);
+  await (await merge()).enter!();
+  await (await merge()).enter!();
+  await (await git()).space!();
+  assert.equal((await merge()).value, "Explicit approval");
+  const exported = portablePreset(draft, dir).preset;
+  assert.deepEqual(expandPreset(exported, dir).bundledRules, draft.bundledRules);
+});
+
 test("automatic Git instructions require explicit consent, including group selection", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-bundled-git-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -233,7 +284,8 @@ test("automatic Git instructions require explicit consent, including group selec
   await push.space!();
   assert.deepEqual(draft.bundledRules, ["git/automatic-push-and-pr"]);
   await (await git()).space!();
-  assert.equal((await git()).value, "6/6");
+  assert.equal((await git()).value, "7/7");
+  assert.equal((await git()).children!.find(rule => rule.id === "rule:git/merge-prs")!.value, "Never");
   await (await git()).space!();
   assert.equal(draft.bundledRules, undefined);
   assert.ok((await git()).children!.every(rule => rule.value === "off"));
@@ -288,8 +340,6 @@ test("bundled global profiles are explicit, previewable and independent of same-
     const profile = await currentProfile(ctx, dir, draft);
     if (file === "gpt-6.3-astra.md") {
       const policy = "Never push directly to the default branch. Never merge PRs unless explicitly approved by the user.";
-      const git = await currentProfile(ctx, dir, { ...preset(), bundledRules: ["git/protect-the-default-branch"] });
-      assert.deepEqual(git.bullets, [policy]);
       assert.ok(profile.replacement?.content.includes(policy));
     }
     const projected = provisionalPrompt(ctx, dir, profile);
