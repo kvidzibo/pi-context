@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadBundles, portablePreset } from "../src/bundles.ts";
 import { customize, editedLink, resolveLink, stored } from "../src/links.ts";
+import { loadProfile } from "../src/profile.ts";
 import { loadPreferences, savePreferences } from "../src/preferences.ts";
 
 const minimal = () => loadBundles("/agent", [])[0].preset;
@@ -77,6 +78,43 @@ test("new automation stays pending across unrelated edits; other new rules are i
   assert.ok(!preset.bundledRules!.includes("git/automatic-push-and-pr"));
   preset.agents = "original";
   assert.deepEqual(resolveLink(editedLink(preset, base), base).pending, pending);
+});
+
+test("new or changed bundled global profiles require consent, including when restored", async () => {
+  const base = minimal();
+  const local = editedLink(customize(base, "minimal", "Mine"), base);
+  const update = { ...base, agents: "example:astra" };
+  const { preset, pending } = resolveLink(local, update);
+  assert.equal(preset.agents, "off");
+  assert.equal((await loadProfile("/agent", undefined, true, preset)).replacement, undefined);
+  assert.equal(pending.length, 1);
+  assert.match(pending[0].text, /Global AGENTS.md.*automatic Git push/);
+  assert.deepEqual(resolveLink(editedLink(preset, update), update).pending, pending);
+  local.link.approved.push(pending[0].fingerprint);
+  const approved = resolveLink(local, update).preset;
+  assert.match((await loadProfile("/agent", undefined, true, approved)).replacement!.content, /push the feature branch/);
+  approved.agents = "original";
+  const overridden = editedLink(approved, update);
+  assert.deepEqual(resolveLink(overridden, update).pending, []);
+  overridden.link.overrides = [];
+  assert.deepEqual(resolveLink(overridden, update).pending, pending);
+  assert.equal(resolveLink(local, { ...update, agents: "example:delegation" }).preset.agents, "off");
+});
+
+test("restored bundle docs use the portable package root and still match exactly", () => {
+  const base = minimal();
+  const draft = customize(base, "minimal", "Mine");
+  const docs = draft.disabled.find(d => d.text.startsWith("- Additional docs:"))!;
+  draft.disabled = draft.disabled.filter(d => d !== docs);
+  const local = editedLink(draft, base);
+  assert.deepEqual(local.link.overrides, [{ kind: "exclusion", value: false,
+    entry: { ...docs, text: "- Additional docs: ${PI_PACKAGE}/docs\n" } }]);
+  const { preset } = resolveLink(local, base);
+  assert.deepEqual(preset.disabled, draft.disabled);
+  preset.disabled.push(docs);
+  assert.deepEqual(editedLink(preset, base).link.overrides, []);
+  const changed = { ...docs, text: docs.text.replace("Additional", "Extra") };
+  assert.deepEqual(resolveLink(local, { ...base, disabled: [changed] }).preset.disabled, [changed]);
 });
 
 test("link storage enforces assignment and override validation, preserves editor writes and rejects concurrent updates", async t => {

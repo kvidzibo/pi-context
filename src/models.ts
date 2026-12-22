@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { globalProfiles, instructionLibrary, knownRules, savedRuleIds, selectedRules, type BundledRule } from "./instructions.ts";
+import { bundledProfileText, globalProfiles, instructionLibrary, knownRules, savedRuleIds, selectedRules, type BundledRule } from "./instructions.ts";
 import { defaultPreset, type Preset } from "./preferences.ts";
 import { terminalSafe } from "./capture.ts";
 import { defaultFolder, resolveRulesDir, saveFolders, type Folder } from "./config.ts";
@@ -204,6 +204,11 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
   ];
   const selected = choices.find(c => c.id === preset?.agents);
   const previewOnly = !global && selected && "path" in selected ? selected : undefined;
+  let previewText: string | undefined;
+  if (previewOnly) {
+    try { previewText = preset?.link ? bundledProfileText(previewOnly.path) : await readFile(previewOnly.path, "utf8"); }
+    catch (error) { previewText = String(error); }
+  }
   const value = preset?.agents === "auto" && p.replacement ? "Auto · " + p.replacement.file : selected?.label ?? preset?.agents;
   items.push({ section: ["Global instructions", "Project files unchanged"], enterLabel: "choose file",
     id: "global", label: "Global AGENTS.md", value: value ?? p.replacement?.file ?? (global ? "original" : "not loaded"),
@@ -217,8 +222,7 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
       preset.agents = choice.id;
     } : undefined,
     source: previewOnly?.path ?? p.replacement?.path ?? globalPath(agentDir),
-    raw: previewOnly ? await readFile(previewOnly.path, "utf8").catch(error => String(error))
-      : p.omitGlobal ? "Global file excluded." : p.replacement?.content ?? global?.content ?? "Pi did not load a global AGENTS.md." });
+    raw: previewText ?? (p.omitGlobal ? "Global file excluded." : p.replacement?.content ?? global?.content ?? "Pi did not load a global AGENTS.md.") });
   for (const key of ["rulesDir", "agentsDir"] as const) {
     const label = key === "rulesDir" ? "Rule files" : "AGENTS.md replacements";
     const change = async (key: Folder) => {

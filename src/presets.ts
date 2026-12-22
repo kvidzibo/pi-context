@@ -95,13 +95,18 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     const { base, local, pending } = structuredClone(linkInfo(p)!);
     const { link } = local;
     if (review) {
-      const answer = await ctx.ui.select(`New or changed automation in ${p.name} (currently off)\n` +
-        pending.map(a => a.text).join("\n"), ["Cancel", "Keep off", "Enable automation"]);
-      if (answer === "Enable automation") link.approved.push(...pending.map(a => a.fingerprint));
+      const answer = await ctx.ui.select(`New or changed instructions in ${p.name} (currently off)\n` +
+        pending.map(a => a.text).join("\n"), ["Cancel", "Keep off", "Enable updates"]);
+      if (answer === "Enable updates") link.approved.push(...pending.map(a => a.fingerprint));
       else if (answer === "Keep off") {
         for (const { id } of pending) {
-          link.overrides = link.overrides.filter(o => o.kind !== "rule" || o.id !== id);
-          link.overrides.push({ kind: "rule", id, value: null });
+          if (id === "agents") {
+            link.overrides = link.overrides.filter(o => o.kind !== "agents");
+            link.overrides.push({ kind: "agents", value: "off" });
+          } else {
+            link.overrides = link.overrides.filter(o => o.kind !== "rule" || o.id !== id);
+            link.overrides.push({ kind: "rule", id, value: null });
+          }
         }
       } else return;
     } else {
@@ -110,8 +115,8 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       if (!answer) return;
       link.overrides.splice(options.indexOf(answer), 1);
       const restored = resolveLink(local, base).pending.filter(a => !pending.some(old => old.fingerprint === a.fingerprint));
-      if (restored.length && !await confirmAction(ctx, "Restore automatic Git actions?\n" +
-          restored.map(a => a.text).join("\n"), "Enable automation")) return;
+      if (restored.length && !await confirmAction(ctx, "Restore these bundled instructions?\n" +
+          restored.map(a => a.text).join("\n"), "Restore instructions")) return;
       link.approved.push(...restored.map(a => a.fingerprint));
     }
     if (p !== draft && !await discard()) return;
@@ -204,7 +209,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       items.push({ id: "preset:" + p.name, label: info ? p.name + "  " + info.summary : p.name, badge: p.name === active ? "active" : undefined,
         override: overridden.size ? {} : undefined, enterLabel: bundled ? "view preset" : i ? "edit preset" : "open startup",
         hint: bundled ? "Press a → Customize to follow updates, or Duplicate for an independent copy."
-          : info?.pending.length ? "Automation held back. Press a → Review updates."
+          : info?.pending.length ? "Instruction updates held back. Press a → Review updates."
           : info?.local.link.overrides.length ? "Press a → Reset to inherited to remove an override." : !i ? "Default applies to models without a preset assignment." : p.models.length ? "Assigned to: " + p.models.join(", ") : "Not assigned to any model.",
         chars, value: (i ? (delta > 0 ? "+" : "") + delta + (percent === undefined ? " tok" : "%") : "base") + (error ? " ⚠" : ""),
         source: "≈ " + tokens(chars) + " startup tokens · " + (p.models.length ? p.models.join(", ") : i ? "Unassigned" : "All other models"),

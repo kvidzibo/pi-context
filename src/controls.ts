@@ -77,7 +77,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
         const key = JSON.stringify([p.name, pending]);
         if (pending.length && !notified.has(key)) {
           notified.add(key);
-          const notice = `${p.name}: ${pending.length} automation rule${pending.length === 1 ? "" : "s"} held back. Open Presets → a → Review updates.`;
+          const notice = `${p.name}: ${pending.length} instruction update${pending.length === 1 ? "" : "s"} held back. Open Presets → a → Review updates.`;
           if (ctx.hasUI || ctx.mode === "tui") ctx.ui.notify(notice, "warning"); else console.error(notice);
         }
         resolved.push(preset);

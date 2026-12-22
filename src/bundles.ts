@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { getPackageDir, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { expandDocs, piDir, portableDocs } from "./package-path.ts";
 import { terminalSafe } from "./capture.ts";
 import { globalProfile } from "./instructions.ts";
 import { bundleIds, validPresets, type BundleModels, type Preset } from "./preferences.ts";
@@ -16,7 +17,6 @@ function extensionId(path: string, agentDir: string) {
 }
 
 const builtin = /^builtin:[\w.-]+$/;
-const piDir = "${PI_PACKAGE}";
 // Best effort for free text; the export dialog still requires manual review.
 const localPath = /(?:^|[\s"'`=(:])(?:~?\/(?![/>])|[a-z]:[\\/]|\\\\)|file:\/\/|\/(?:home|Users)\//i;
 
@@ -43,7 +43,7 @@ export function portablePreset(p: Preset, agentDir: string) {
     else omitted.push("local override");
   }
   for (const { source, text, occurrence, count } of p.disabled) {
-    const portable = source === "section:docs" ? text.replaceAll(getPackageDir() + sep, piDir + "/") : text;
+    const portable = source === "section:docs" ? portableDocs(text) : text;
     if (!/^(section:(tools|docs|rules)|tool:[\w.-]+)$/.test(source) || localPath.test(portable) || text.includes(piDir)) {
       omitted.push("local exclusion");
     } else preset.disabled.push({ source, text: portable, occurrence, count });
@@ -59,7 +59,7 @@ export function expandPreset(data: Portable, agentDir: string): Preset {
   };
   const preset: Preset = {
     ...data, models: [], disabledExtensions: data.disabledExtensions.map(path),
-    disabled: data.disabled.map(d => ({ ...d, text: d.text.replaceAll(piDir + "/", () => getPackageDir() + sep) })),
+    disabled: data.disabled.map(d => ({ ...d, text: expandDocs(d.text) })),
   };
   if (data.descriptions) preset.descriptions = data.descriptions.map(d => ({ ...d, source: builtin.test(d.source) ? d.source : path(d.source) }));
   // Require the canonical export shape, including path scope and absence of assignments.

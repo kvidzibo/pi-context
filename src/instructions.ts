@@ -20,6 +20,14 @@ export const globalProfiles = [
 
 export const globalProfile = (id: string) => globalProfiles.find(profile => profile.id === id);
 
+// Like the rule library, use one snapshot per extension load. Never inject
+// different instructions from those fingerprinted for a linked preset.
+const profileTexts = new Map<string, string>();
+export function bundledProfileText(path: string) {
+  if (!profileTexts.has(path)) profileTexts.set(path, readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
+  return profileTexts.get(path)!;
+}
+
 const groups = ["Development", "Reasoning", "Communication", "Verification", "Git", "Environment", "Security", "Delegation"];
 
 // Frozen at the introduction of New. Older presets already treated these IDs

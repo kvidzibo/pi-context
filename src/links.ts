@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { instructionLibrary, savedRuleIds, selectedRules } from "./instructions.ts";
+import { bundledProfileText, globalProfile, instructionLibrary, savedRuleIds, selectedRules } from "./instructions.ts";
 import type { LinkedPreset, Override, Preset, StoredPreset } from "./preferences.ts";
 import { exclusionKey } from "./startup.ts";
+import { expandDocs, portableDocs } from "./package-path.ts";
 
 export function linkedSettings({ name, models, knownBundledRules, link }: Preset): LinkedPreset {
   if (!link) throw new Error("Not a linked preset");
@@ -13,11 +14,17 @@ export function stored(p: Preset): StoredPreset {
   return p.link ? linkedSettings(p) : p;
 }
 
+// Only restorations refer to portable bundle entries. Local exclusions are
+// literal snapshots, including any placeholder-like text they might contain.
+function exclusion(o: Extract<Override, { kind: "exclusion" }>) {
+  return !o.value && o.entry.source === "section:docs" ? { ...o.entry, text: expandDocs(o.entry.text) } : o.entry;
+}
+
 export function overrideKey(o: Override) {
   switch (o.kind) {
     case "rule": return "rule:" + o.id;
     case "extension": return "extension:" + o.path;
-    case "exclusion": return "exclusion:" + exclusionKey(o.entry);
+    case "exclusion": return "exclusion:" + exclusionKey(exclusion(o));
     case "description": return "description:" + JSON.stringify([o.name, o.source]);
     default: return o.kind;
   }
@@ -40,12 +47,16 @@ function settings(p: Preset) {
 // Consent is tied to both the variant and the actual instructions shown to the user.
 export function automation(p: Preset) {
   const selected = selectedRules(p.bundledRules);
-  return instructionLibrary().rules.flatMap(rule => {
+  const hash = (...values: string[]) => createHash("sha256").update(JSON.stringify(values)).digest("hex");
+  const actions = instructionLibrary().rules.flatMap(rule => {
     const choice = selected.get(rule.id);
     if (!rule.confirm || !choice) return [];
-    const fingerprint = createHash("sha256").update(JSON.stringify([choice.id, choice.text])).digest("hex");
-    return [{ id: rule.id, text: choice.text, fingerprint }];
+    return [{ id: rule.id, text: choice.text, fingerprint: hash(choice.id, choice.text) }];
   });
+  const profile = globalProfile(p.agents);
+  if (profile) actions.push({ id: "agents", text: `Global AGENTS.md → ${profile.label}: ${profile.note}`,
+    fingerprint: hash(profile.id, profile.note, bundledProfileText(profile.path)) });
+  return actions;
 }
 
 /** Called only after the user has confirmed the bundle's current automation. */
@@ -74,10 +85,12 @@ export function resolveLink(local: LinkedPreset, base: Preset) {
         p.disabledExtensions = p.disabledExtensions.filter(path => path !== o.path);
         if (o.value) p.disabledExtensions.push(o.path);
         break;
-      case "exclusion":
-        p.disabled = p.disabled.filter(e => exclusionKey(e) !== exclusionKey(o.entry));
+      case "exclusion": {
+        const match = exclusionKey(exclusion(o));
+        p.disabled = p.disabled.filter(e => exclusionKey(e) !== match);
         if (o.value) p.disabled.push(o.entry);
         break;
+      }
       case "description":
         p.descriptions = (p.descriptions ?? []).filter(d => d.name !== o.name || d.source !== o.source);
         if (o.value !== null) p.descriptions.push({ name: o.name, source: o.source, text: o.value });
@@ -86,7 +99,10 @@ export function resolveLink(local: LinkedPreset, base: Preset) {
   }
   p.bundledRules = savedRuleIds(selected, p);
   const pending = automation(p).filter(a => !local.link.approved.includes(a.fingerprint));
-  for (const a of pending) selected.delete(a.id);
+  for (const a of pending) {
+    if (a.id === "agents") p.agents = "off";
+    else selected.delete(a.id);
+  }
   if (pending.length) p.bundledRules = savedRuleIds(selected, p);
   return { preset: p, pending };
 }
@@ -106,10 +122,15 @@ export function editedLink(draft: Preset, base: Preset): LinkedPreset {
     else {
       const old = before.get(id)!;
       if (old.kind === "description") overrides.set(id, { ...old, value: null });
-      if (old.kind === "exclusion" || old.kind === "extension") overrides.set(id, { ...old, value: false });
+      if (old.kind === "extension") overrides.set(id, { ...old, value: false });
+      if (old.kind === "exclusion") {
+        const entry = old.entry;
+        overrides.set(id, { kind: "exclusion", value: false, entry: entry.source === "section:docs"
+          ? { ...entry, text: portableDocs(entry.text) } : entry });
+      }
     }
   }
-  // Enabling a rule in Instructions already requires explicit confirmation.
+  // Enabling a rule or bundled profile in Instructions already requires confirmation.
   return { ...local, link: { bundle: local.link.bundle, approved: automation(draft).map(a => a.fingerprint),
     overrides: [...overrides.values()] } };
 }

@@ -676,11 +676,11 @@ test("linked automation updates stay out of requests until reviewed and saved", 
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "context-settings.json");
   const local = { name: "Mine", models: ["test/model"], link: { bundle: "minimal", approved: [], overrides: [] } };
-  for (const answer of ["Cancel", "Keep off", "Enable automation"]) {
+  for (const answer of ["Cancel", "Keep off", "Enable updates"]) {
     await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [local] }));
     const app = setup(dir);
     await app.emit("session_start");
-    assert.match(app.notices.join("\n"), /3 automation rules held back/);
+    assert.match(app.notices.join("\n"), /3 instruction updates held back/);
     app.ctx.ui.select = async (prompt, choices) => {
       if (choices.includes("Review updates")) return "Review updates";
       assert.match(prompt, /push the feature branch/);
@@ -692,7 +692,7 @@ test("linked automation updates stay out of requests until reviewed and saved", 
     await resumed.emit("session_start");
     const options = { contextFiles: [], promptGuidelines: [] };
     await resumed.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: options });
-    assert.equal(options.promptGuidelines.join("\n").includes("push the feature branch"), answer === "Enable automation");
+    assert.equal(options.promptGuidelines.join("\n").includes("push the feature branch"), answer === "Enable updates");
     assert.equal(resumed.notices.some(message => message.includes("held back")), answer === "Cancel");
   }
 });

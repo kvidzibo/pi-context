@@ -81,7 +81,7 @@ Press Enter to inspect the read-only bundle. Assign it directly to follow all pa
 
 Linked presets show their base and override count. Press **p** to see overrides or **a → Reset to inherited** to remove one, then **Ctrl+S**. Rules (including variant choices), tool descriptions, extension switches and exact startup exclusions are tracked individually. Choosing **Pi default** for Codemode overrides the bundle limit; resetting it follows the bundle again.
 
-After a package update, new or changed automation rules requiring confirmation stay off in linked presets. Use **a → Review updates** to enable them or keep them off, then **Ctrl+S**. Cancelling leaves them pending. The settings file stores the bundle ID, overrides, consent fingerprints and local metadata, not a copy of the bundle. Direct bundle assignments still use `bundledModels`.
+After a package update, new or changed automation rules and bundled global AGENTS.md replacements requiring confirmation stay off in linked presets. Use **a → Review updates** to enable them or keep them off, then **Ctrl+S**. Cancelling leaves them pending. The settings file stores the bundle ID, overrides, consent fingerprints and local metadata, not a copy of the bundle. Direct bundle assignments still use `bundledModels`.
 
 To share changes, save a local preset and choose **a → Export preset**. Enter a new `.json` path relative to the working directory or an absolute path. Existing files are never overwritten. **Review the JSON before committing:** exclusions and overrides include unredacted text. The export omits model assignments, rule history, personal instruction selections and unsupported local sources. It reports omitted settings before writing.
 
