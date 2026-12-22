@@ -200,6 +200,7 @@ test("bundled rules keep legacy choices and remember Off separately from New acr
   await (await rules(draft))[0].space!();
   await savePreferences(path, [], undefined, { previous: [], next: [legacy, draft] });
   const [original, saved] = (await loadPreferences(path)).presets!;
+  assert.ok("agents" in original && "agents" in saved);
   assert.deepEqual(await statuses(original), ["on", "off"]);
   assert.deepEqual(await statuses(saved), ["off", "new"]);
   assert.deepEqual((await currentProfile(ctx, dir, saved)).bullets, []);
@@ -240,6 +241,7 @@ test("old branch protection and Minimal keep explicit approval; cycling Off leav
   const old = { ...preset(), bundledRules: ["git/protect-the-default-branch"] };
   await savePreferences(path, [], undefined, { previous: [], next: [old] });
   const [draft] = (await loadPreferences(path)).presets!;
+  assert.ok("agents" in draft);
   const direct = "Never push directly to the default branch.";
   const approval = "Never merge PRs unless explicitly approved by the user.";
   const combined = direct + " " + approval;
@@ -247,7 +249,7 @@ test("old branch protection and Minimal keep explicit approval; cycling Off leav
   const base = "<tools>\n</tools>\n\n<rules>\n- Other rule\n</rules>\n\n<docs>\n</docs>";
   for (const text of ["- " + combined + "\n", "<rules>\n- Other rule\n- " + combined + "\n</rules>"]) {
     const disabled = [{ source: "section:rules", text, count: 1, occurrence: 0 }];
-    const cycling = { ...draft, disabled, knownBundledRules: [] };
+    const cycling: Preset = { ...draft, disabled, knownBundledRules: [] };
     for (let i = 0; i < 3; i++) {
       const panel = await modelPanel(ctx, dir, cycling);
       const git = panel.items.find(row => row.id === "group:git")!;
@@ -282,6 +284,7 @@ test("old branch protection and Minimal keep explicit approval; cycling Off leav
   draft.disabled.push({ source: "section:rules", text: "- " + direct + "\n", count: 1, occurrence: 0 });
   await savePreferences(path, [], undefined, { previous: [old], next: [draft] });
   const [saved] = (await loadPreferences(path)).presets!;
+  assert.ok("agents" in saved);
   assert.deepEqual(saved.bundledRules, ["git/no-direct-push"]);
   assert.deepEqual((await currentProfile(ctx, dir, saved)).bullets, [direct]);
   // Both the current draft and the reloaded preset must honor the standalone exclusion.

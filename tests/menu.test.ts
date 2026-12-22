@@ -197,6 +197,7 @@ test("Enter and Space cycle PR policy, update the footer and save only the chose
   assert.match(off, /Merge PRs +\d+ +○ Off/);
   assert.match(off, /1\. Never merge PRs\.\s+2\. Never merge PRs unless explicitly approved by the user\./);
   const [saved] = (await loadPreferences(join(dir, "context-settings.json"))).presets!;
+  assert.ok("agents" in saved);
   assert.deepEqual(saved.bundledRules, ["git/merge-prs/approval"]);
 });
 
@@ -224,6 +225,7 @@ test("bundled groups expand, toggle individually and save only the selected rule
   assert.match(screens, /Make the smallest correct change\. Preserve unrelated work\./);
   const settings = join(dir, "context-settings.json");
   const [saved] = (await loadPreferences(settings)).presets!;
+  assert.ok("agents" in saved);
   assert.deepEqual(saved.bundledRules, ["development/smallest-correct-change"]);
   assert.deepEqual(saved.rules, []);
   assert.equal(saved.agents, "original");
@@ -245,7 +247,7 @@ test("bundled groups expand, toggle individually and save only the selected rule
   await resumed.command();
   assert.ok(resumed.menus.some(screen => /Smallest correct change +16 +● On/.test(screen) &&
     /Inspect the implementation +\d+ +○ Off/.test(screen) && /Reasoning +· +4 new/.test(screen)));
-  assert.deepEqual((await loadPreferences(settings)).presets![0].bundledRules, saved.bundledRules);
+  assert.deepEqual((await loadPreferences(settings)).presets![0], { ...saved, models: ["test/model"] });
 });
 
 test("Default ignores matching instructions and legacy exclusions after unassignment", async t => {
@@ -546,7 +548,9 @@ test("Extensions saves a Codemode default for the assigned preset and restores P
     app.ctx.ui.input = async () => custom;
     app.previewKeys("\t", "\t", "\t", "\t", "\r", "\x1b[B", "\x1b[B", "\r", ...(save ? ["\x13"] : []));
     await app.command();
-    return (await loadPreferences(path)).presets![0].codemode;
+    const [saved] = (await loadPreferences(path)).presets!;
+    assert.ok("agents" in saved);
+    return saved.codemode;
   }
   assert.equal(await configure("Custom…", "1.5", false), undefined);
   assert.match(app.notices.at(-1)!, /positive whole number/);
@@ -579,12 +583,13 @@ test("bundled tabs are read-only; duplicate and export a local copy without over
   assert.deepEqual(await readdir(dir), []);
   app.ctx.ui.input = async () => "Copy";
   app.ctx.ui.select = async (prompt, choices) => {
-    if (prompt.startsWith("Manage preset")) assert.deepEqual(choices, ["View", "Duplicate"]);
+    if (prompt.startsWith("Manage preset")) assert.deepEqual(choices, ["Customize", "View", "Duplicate"]);
     return "Duplicate";
   };
   app.previewKeys(down, "a", "\x13");
   await app.command();
   const [copy] = (await loadPreferences(path)).presets!;
+  assert.ok("agents" in copy);
   assert.equal(copy.name, "Copy");
   assert.deepEqual(copy.models, []);
   assert.equal(copy.descriptions![0].source, "builtin:codemode");
@@ -611,6 +616,85 @@ test("bundled tabs are read-only; duplicate and export a local copy without over
   await run();
   assert.equal(await readFile(output, "utf8"), "keep");
   assert.match(app.notices.at(-1)!, /EEXIST/);
+});
+
+test("Customize saves only overrides, assigns by name and resets a single inherited rule", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-customize-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const app = setup(dir);
+  await app.emit("session_start");
+  const down = "\x1b[B", save = "\x13";
+  app.ctx.ui.input = async () => "Mine";
+  let consent = false;
+  app.ctx.ui.select = async (prompt, choices) => {
+    if (choices.includes("Mine")) return "Mine";
+    if (choices.includes("Cancel")) {
+      assert.match(prompt, /follow package updates[\s\S]*push the feature branch/);
+      if (!consent) return "Cancel";
+    }
+    return "Customize";
+  };
+  app.previewKeys(down, "a");
+  await app.command();
+  assert.deepEqual(await readdir(dir), []);
+  consent = true;
+  app.previewKeys(down, "a", "\t", "\t", "\r", down, " ", save, down, down, down, "\r");
+  await app.command();
+  const [local] = (await loadPreferences(path)).presets!;
+  assert.deepEqual(local.models, ["test/model"]);
+  assert.equal(local.link!.bundle, "minimal");
+  assert.deepEqual(local.link!.overrides, [{ kind: "rule", id: "development/smallest-correct-change", value: null }]);
+  assert.ok(!("disabled" in local));
+  assert.match(app.menus.join("\n"), /Mine +↳ Minimal · 1 override/);
+  const resumed = setup(dir);
+  await resumed.emit("session_start");
+  async function instructions() {
+    const options = { contextFiles: [], promptGuidelines: [] };
+    await resumed.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: options });
+    return options.promptGuidelines.join("\n");
+  }
+  assert.doesNotMatch(await instructions(), /smallest correct change/);
+  assert.match(await instructions(), /push the feature branch/);
+  resumed.ctx.ui.select = async (_prompt, choices) => choices.includes("Reset to inherited") ? "Reset to inherited" : choices[0];
+  resumed.previewKeys("a", save);
+  await resumed.command();
+  assert.match(await instructions(), /smallest correct change/);
+  assert.deepEqual((await loadPreferences(path)).presets![0].link!.overrides, []);
+  resumed.ctx.ui.select = async () => "Duplicate";
+  resumed.ctx.ui.input = async () => "Detached";
+  resumed.previewKeys("a", save);
+  await resumed.command();
+  const [, copy] = (await loadPreferences(path)).presets!;
+  assert.ok("agents" in copy && !copy.link);
+  assert.deepEqual(copy.models, []);
+  assert.equal(copy.codemode?.maxOutputTokens, 2000);
+});
+
+test("linked automation updates stay out of requests until reviewed and saved", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-review-link-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const local = { name: "Mine", models: ["test/model"], link: { bundle: "minimal", approved: [], overrides: [] } };
+  for (const answer of ["Cancel", "Keep off", "Enable updates"]) {
+    await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [local] }));
+    const app = setup(dir);
+    await app.emit("session_start");
+    assert.match(app.notices.join("\n"), /3 instruction updates held back/);
+    app.ctx.ui.select = async (prompt, choices) => {
+      if (choices.includes("Review updates")) return "Review updates";
+      assert.match(prompt, /push the feature branch/);
+      return answer;
+    };
+    app.previewKeys("a", "\x13");
+    await app.command();
+    const resumed = setup(dir);
+    await resumed.emit("session_start");
+    const options = { contextFiles: [], promptGuidelines: [] };
+    await resumed.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: options });
+    assert.equal(options.promptGuidelines.join("\n").includes("push the feature branch"), answer === "Enable updates");
+    assert.equal(resumed.notices.some(message => message.includes("held back")), answer === "Cancel");
+  }
 });
 
 test("deletion shows its assignment impact and keeps the preset unless explicitly confirmed", async t => {
@@ -715,7 +799,9 @@ test("edit a preset tool description, project its cost and override only matchin
   const projected = JSON.stringify({ ...original, description: text }).length;
   assert.match(app.menus.join("\n"), /Enter a description or restore/);
   assert.ok(app.menus.some(screen => screen.includes("Override · ") && screen.includes("→ " + Math.ceil(projected / 4) + " tokens")));
-  assert.deepEqual((await loadPreferences(path)).presets![0].descriptions, [
+  const [saved] = (await loadPreferences(path)).presets!;
+  assert.ok("agents" in saved);
+  assert.deepEqual(saved.descriptions, [
     { name: tool.name, source: tool.sourceInfo.path, text },
   ]);
   const resumed = setup(dir);
@@ -744,6 +830,7 @@ test("edit a preset tool description, project its cost and override only matchin
   resumed.previewKeys(...open, "\x1bOS", "\x1b", " ", "\x13");
   await resumed.command();
   const excluded = (await loadPreferences(path)).presets![0];
+  assert.ok("agents" in excluded);
   assert.equal(excluded.descriptions![0].text, text, "cancel and exclusion keep the saved description");
   const exact = { ...system, toolsAdded: [original] };
   assert.deepEqual((await resumed.emit("context_with_system", { messages: [exact] })).messages[0].toolsAdded, []);

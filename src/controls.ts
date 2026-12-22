@@ -6,6 +6,7 @@ import { layersPng } from "./layers.ts";
 import { branches, filterStartup, flatten, exclusionKey, type StartupMessage } from "./startup.ts";
 import { loadPreferences, savePreferences, type Preset } from "./preferences.ts";
 import { loadBundles } from "./bundles.ts";
+import { resolveLink, stored } from "./links.ts";
 import { withOutputLimit } from "./codemode.ts";
 import { real, currentLoadout } from "./reload.ts";
 import { modelRules, currentProfile, provisionalPrompt, replacementSource } from "./models.ts";
@@ -36,6 +37,12 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   let bundles = new Map<string, string>();
   const isBundled = (p: Preset) => bundles.has(p.name);
   const local = (list: Preset[]) => list.filter(p => !isBundled(p));
+  const bundleId = (p: Preset) => bundles.get(p.name);
+  function bundle(id: string) {
+    const base = presets.find(p => bundleId(p) === id);
+    if (!base) throw new Error("Missing bundled preset: " + id);
+    return base;
+  }
   const assignments = (list: Preset[]) => Object.fromEntries(list.filter(p => isBundled(p) && p.models.length)
     .map(p => [bundles.get(p.name)!, p.models]));
   let active: Preset | undefined;
@@ -49,15 +56,33 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   const persist = () => pi.appendEntry(STATE, { expanded: [...expanded] });
   const warn = (ctx: ExtensionContext, error: unknown) => ctx.ui.notify(terminalSafe(String(error)), "error");
 
+  const notified = new Set<string>();
   async function readSettings(ctx: ExtensionContext) {
     const config = await loadPreferences(settingsPath);
     const custom = config.presets ?? [];
-    presets = custom;
+    presets = custom.filter(p => "agents" in p);
     bundles.clear();
     try {
       const shipped = loadBundles(agentDir, custom, config.invalidPresets === undefined ? config.bundledModels : undefined);
       bundles = new Map(shipped.map(({ id, preset }) => [preset.name, id]));
-      presets = [...custom, ...shipped.map(b => b.preset)];
+      const resolved: Preset[] = [];
+      for (const p of custom) {
+        if ("agents" in p) { resolved.push(p); continue; }
+        const base = shipped.find(b => b.id === p.link.bundle);
+        if (!base) {
+          warn(ctx, `Missing bundle for ${p.name}. Check your pi-context version before saving presets.`);
+          continue;
+        }
+        const { preset, pending } = resolveLink(p, base.preset);
+        const key = JSON.stringify([p.name, pending]);
+        if (pending.length && !notified.has(key)) {
+          notified.add(key);
+          const notice = `${p.name}: ${pending.length} instruction update${pending.length === 1 ? "" : "s"} held back. Open Presets → a → Review updates.`;
+          if (ctx.hasUI || ctx.mode === "tui") ctx.ui.notify(notice, "warning"); else console.error(notice);
+        }
+        resolved.push(preset);
+      }
+      presets = [...resolved, ...shipped.map(b => b.preset)];
     } catch (error) {
       // A broken installation must not disable unrelated local presets. The settings
       // conflict check still protects assignments to unavailable bundles on save.
@@ -283,7 +308,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     return result;
   }
   return {
-    panel, estimate, pending, applyPreset, isBundled, agentDir,
+    panel, estimate, pending, applyPreset, isBundled, bundle, bundleId, agentDir,
     get showingSnapshot() { return showSnapshot && !!snapshot; },
     hideSnapshot() { showSnapshot = false; },
     get loadout() { return loadout; },
@@ -295,7 +320,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       await select(ctx);
     },
     async commit(ctx: ExtensionContext, next: Preset[]) {
-      await savePreferences(settingsPath, [], undefined, { previous: local(presets), next: local(next),
+      await savePreferences(settingsPath, [], undefined, { previous: local(presets).map(stored), next: local(next).map(stored),
         previousBundles: assignments(presets), nextBundles: assignments(next) });
       presets = [...local(next), ...next.filter(isBundled)];
       await select(ctx);

@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { bundledTexts, globalProfile } from "./instructions.ts";
+import { bundledProfileText, bundledTexts, globalProfile } from "./instructions.ts";
 import { defaultFolder, InvalidFolders, loadFolders, type Folders } from "./config.ts";
 import type { Preset } from "./preferences.ts";
 import { listRules, matches, rulesFor, type ModelRef, type Rule } from "./rules.ts";
@@ -50,7 +50,8 @@ export async function loadProfile(agentDir: string, model: ModelRef | undefined,
       const path = bundledGlobal?.path ?? (match && join(agentsDir, match.file));
       if (choice.endsWith(".md") && !path) throw new Error("Missing replacement: " + choice);
       if (path) {
-        const content = (await readFile(path, "utf8")).replace(/^\uFEFF/, "");
+        const content = bundledGlobal && preset?.link ? bundledProfileText(path)
+          : (await readFile(path, "utf8")).replace(/^\uFEFF/, "");
         if (!content.trim()) throw new Error(`${basename(path)} is empty`);
         replacement = { file: basename(path), path, content };
       }
