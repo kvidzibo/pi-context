@@ -435,6 +435,44 @@ test("startup branches filter only exact source matches and persist across reque
   assert.equal(await readFile(settings, "utf8"), "broken");
 });
 
+test("Assign model uses /model scope and search without switching models", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-assign-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const settings = join(dir, "context-settings.json");
+  const preset = { name: "Light", models: [], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  await writeFile(settings, JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  const app = setup(dir);
+  const current = { provider: "test", id: "model", name: "Model" };
+  const other = { provider: "proxy", id: "vendor/model", name: "Bright Star" };
+  Object.assign(app.settings, { defaultProvider: other.provider, defaultModel: other.id });
+  Object.assign(app.ctx, {
+    model: current, scopedModels: [{ model: current }],
+    modelRegistry: {
+      getAvailable: () => [current, other], find: () => current, getError: () => undefined,
+      refresh: async () => ({ errors: new Map(), aborted: false }),
+    },
+  });
+  await app.emit("session_start");
+  const prompts: string[] = [];
+  app.ctx.ui.select = async prompt => { prompts.push(prompt); return "Light"; };
+  app.previewKeys("\x1b[F", "\r", "\x13", "\x1b"); // Ctrl+S must not select or set a default.
+  await app.command();
+  assert.deepEqual(prompts, []);
+  const scoped = app.menus.find(menu => menu.includes("Scope:"))!;
+  assert.match(scoped, /✓ model \[test\]/);
+  assert.doesNotMatch(scoped, /proxy|set as default/);
+  assert.deepEqual((await loadPreferences(settings)).presets![0].models, []);
+
+  app.previewKeys("\x1b[F", "\r", "\t", ..."brst", "\r");
+  await app.command();
+  assert.ok(app.menus.some(menu => menu.includes("Bright Star") && menu.includes("[proxy] · default") && !menu.includes("[test]")));
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /^Assign preset to proxy\/vendor\/model\n/);
+  assert.deepEqual((await loadPreferences(settings)).presets![0].models, ["proxy/vendor/model"]);
+  assert.equal(app.ctx.model, current);
+  assert.match(app.menus.at(-1)!, /test\/model +Current +Default/);
+});
+
 test("edit and assign a preset, compare with Default and switch models after a captured request", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-presets-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

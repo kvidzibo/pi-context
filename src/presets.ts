@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
-import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { keyHint, ModelSelectorComponent, type ExtensionAPI, type ExtensionCommandContext, type ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { Text } from "@earendil-works/pi-tui";
 import { globalProfile, selectedRules } from "./instructions.ts";
 import { exportPreset } from "./bundles.ts";
 import { automation, customize, editedLink, linkedSettings, overrideLabel, resolveLink } from "./links.ts";
@@ -11,6 +12,27 @@ import { extensionName } from "./tree.ts";
 import { terminalSafe } from "./capture.ts";
 
 type Controls = ReturnType<typeof startupControls>;
+
+function chooseAssignmentModel(pi: ExtensionAPI, ctx: ExtensionCommandContext) {
+  // Pi exposes the session registry to extensions, not the ModelRuntime used by /model.
+  const registry = ctx.modelRegistry;
+  const catalog: Pick<ModelRuntime, "getAvailableSnapshot" | "getModel" | "getError" | "refresh"> = {
+    getAvailableSnapshot: () => registry.getAvailable(),
+    getModel: (provider, id) => registry.find(provider, id),
+    getError: () => registry.getError(),
+    refresh: options => registry.refresh(options),
+  };
+  const { defaultProvider, defaultModel } = pi.getSettings();
+  const preferred = defaultProvider && defaultModel ? { provider: defaultProvider, id: defaultModel } : undefined;
+  return ctx.ui.custom<string | undefined>((tui, theme, _keys, done) => {
+    const selector = new ModelSelectorComponent(tui, ctx.model, catalog as ModelRuntime, ctx.scopedModels,
+      model => done(modelKey(model)), () => done(undefined), undefined, undefined, preferred);
+    // Put the assignment hint before the bottom border, in place of /model’s save-default hint.
+    selector.children.splice(-1, 0, new Text(theme.fg("dim", "  Assign model  ·  ") + keyHint("tui.select.confirm", "choose preset")
+      + theme.fg("dim", "  ·  ") + keyHint("tui.select.cancel", "cancel"), 0, 0));
+    return selector;
+  }, { blocked: { kind: "question", message: "Choose a model to assign a preset" } });
+}
 
 export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, controls: Controls, nav: Navigation, finish: () => void) {
   const current = modelKey(ctx.model);
@@ -228,10 +250,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     }
     items.push({ id: "assign", enterLabel: "choose model", badge: "action", label: "+ Assign model", source: "All unassigned models use Default",
       raw: "Select an available provider/model, then choose its preset.", enter: async () => {
-        const keys = [...new Set([current, ...ctx.modelRegistry.getAvailable().map(modelKey)].filter(Boolean))].sort();
-        if (!keys.length) throw new Error("No available models.");
-        const key = await ctx.ui.select("Assign model  /  1 of 2   ·   Choose a model, then a preset",
-          current ? [current, ...keys.filter(k => k !== current)] : keys);
+        const key = await chooseAssignmentModel(pi, ctx);
         if (key) await assign(key);
       } });
     items[firstModel].section = ["Model assignments", "Preset"];
