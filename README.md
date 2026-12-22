@@ -125,7 +125,7 @@ Overrides are stored in `context-settings.json` by tool name and registered sour
 
 For rules with variants, **Enter** or **Space** cycles through the choices and back to **Off**. For example, [Git → Merge PRs](instructions/git.md) cycles **Never → Explicit approval → Off**. The preview shows the selected instruction, or all numbered choices when disabled. Only the selected text is added to the prompt. Enabling a group keeps existing selections and uses the first variant for disabled rules. The token estimate uses that first variant when disabled.
 
-**Protect the default branch** now only prohibits direct pushes. Bundled Minimal and presets with the old combined rule keep both direct-push protection and **Explicit approval**. The old rule keeps its exact Startup text for saved exclusions until either policy changes. Turning **Merge PRs** off adds no merge instruction; it does not remove restrictions from other sources.
+**Protect the default branch** now only prohibits direct pushes. Bundled Minimal and presets with the old combined rule keep both direct-push protection and **Explicit approval**. If you cycle back to the original policy before saving, an existing exclusion for the combined rule or section takes precedence over temporary exclusions. Saving a changed policy makes the rules independent. Turning **Merge PRs** off adds no merge instruction; it does not remove restrictions from other sources.
 
 Bundled rules work with any model, even without a global AGENTS.md. They supplement rule files and global instructions rather than replacing them. To use just a few rules instead of a full global profile, set **Global AGENTS.md** to **Off** and enable the rules you want. Project instructions stay in place.
 

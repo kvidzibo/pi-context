@@ -256,9 +256,12 @@ test("old branch protection and Minimal keep explicit approval; cycling Off leav
         // A second exclusion for the temporary Off section must not
         // invalidate the original full-section exclusion on restoration.
         disabled.push({ ...disabled[0], text: text.replace(combined, direct) });
+        disabled.push({ ...disabled[0], text: "- " + direct + "\n", count: 2 });
+        disabled.push({ ...disabled[0], text: "- " + direct + "\n" });
       }
     }
     assert.deepEqual(cycling.bundledRules, old.bundledRules);
+    if (text.startsWith("<rules>")) disabled.pop(); // Undo the temporary standalone exclusion.
     const content = provisionalPrompt(ctx, dir, await currentProfile(ctx, dir, cycling), base);
     assert.equal(filterStartup([{ role: "system", content }], disabled)[0].content,
       base.replace("</rules>", "- " + combined + "\n</rules>").replace(text, ""));

@@ -103,30 +103,32 @@ function expandRuleIds(ids: string[], merge = approval) {
   return ids.flatMap(id => id === combined ? [direct, merge] : [id]);
 }
 
-// A cycle passes through Off. Remember its starting point only for this
-// draft: saving a split policy creates a new draft with independent rules.
-const combinedDrafts = new WeakMap<Preset, Set<Exclusion>>();
+// Keep a legacy exclusion's original representation across a round trip in
+// this draft. Temporary exclusions must not decide how other rules render.
+const legacyExclusions = new WeakMap<Preset, Set<Exclusion>>();
 
 export function savedRuleIds(selected: Map<string, Choice>, draft: Preset) {
-  if (draft.bundledRules?.includes(combined)) combinedDrafts.set(draft, new Set(draft.disabled));
+  const legacy = draft.bundledRules?.includes(combined);
+  if (legacy) legacyExclusions.set(draft, new Set(draft.disabled));
   const ids = instructionLibrary().rules.flatMap(rule => selected.get(rule.id)?.id ?? []);
-  const before = combinedDrafts.get(draft);
-  if (!before || !ids.includes(direct) || !ids.includes(approval)) return ids;
+  if (!ids.includes(direct) || !ids.includes(approval)) return ids;
+  const before = legacyExclusions.get(draft);
+  const original = "- " + combinedText(selected);
+  if (legacy || draft.disabled.some(entry => before?.has(entry) &&
+      ["prompt", "section:rules", "section:model_rules"].includes(entry.source) && entry.text.split("\n").includes(original))) {
+    return ids.filter(id => id !== approval).map(id => id === direct ? combined : id);
+  }
+  return ids;
+}
 
-  // Only an exact standalone exclusion needs a separate bullet. A temporary
-  // section containing it cannot match once the other policy is restored.
-  const bullets = [direct, "git/merge-prs"].map(id => "- " + selected.get(id)!.text + "\n");
-  const excluded = draft.disabled.some(entry => !before.has(entry) &&
-    ["section:rules", "section:model_rules"].includes(entry.source) && bullets.includes(entry.text));
-  if (excluded) return ids;
-  return ids.filter(id => id !== approval).map(id => id === direct ? combined : id);
+function combinedText(selected: Map<string, Choice>) {
+  return selected.get(direct)!.text + " " + selected.get("git/merge-prs")!.text;
 }
 
 export function bundledTexts(ids: string[]) {
   const selected = selectedRules(ids);
   if (ids.includes(combined)) {
-    const text = selected.get(direct)!.text + " " + selected.get("git/merge-prs")!.text;
-    selected.set(direct, { id: combined, text });
+    selected.set(direct, { id: combined, text: combinedText(selected) });
     selected.delete("git/merge-prs");
   }
   return [...selected.values()].map(choice => choice.text);
