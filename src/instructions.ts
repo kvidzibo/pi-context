@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { parseRules } from "./rules.ts";
 
 // Keep saved replacement IDs and their original policies independent of the rule library.
 export const globalProfiles = [
@@ -53,12 +54,19 @@ export interface BundledRule {
 export function parseBundledRules(source: string, group: string, path: string): BundledRule[] {
   return source.trim().split(/\r?\n(?=[-*] )/).map(block => {
     const [header, ...lines] = block.trimEnd().split(/\r?\n/);
-    const match = /^[-*] \*\*(.+?)\*\*:(?: (.+))? <!-- id:([a-z0-9-]+)( confirm)? -->$/.exec(header);
-    if (!match) throw new Error("Invalid bundled rule in " + path + ": " + header);
-    const [, label, text, key, confirm] = match;
+    const variants = /^[-*] \*\*(.+?)\*\*: <!-- id:([a-z0-9-]+)( confirm)? -->$/.exec(header);
+    if (!variants) {
+      const [line] = parseRules(block, path);
+      const match = /^\*\*(.+?)\*\*: (.+) <!-- id:([a-z0-9-]+)( confirm)? -->$/.exec(line);
+      if (!match) throw new Error("Invalid bundled rule in " + path + ": " + header);
+      const [, label, text, key, confirm] = match;
+      const id = group + "/" + key;
+      return { id, label, confirm: !!confirm, choices: [{ id, text }] };
+    }
+    const [, label, key, confirm] = variants;
     const id = group + "/" + key;
-    if (text ? lines.length > 0 : lines.length < 2) throw new Error("Invalid variants for " + id);
-    const choices: Choice[] = text ? [{ id, text }] : lines.map(line => {
+    if (lines.length < 2) throw new Error("Invalid variants for " + id);
+    const choices = lines.map(line => {
       const variant = /^\s+\d+\. \*\*(.+?)\*\*: (.+) <!-- id:([a-z0-9-]+) -->$/.exec(line);
       if (!variant) throw new Error("Invalid variant for " + id + ": " + line);
       return { id: id + "/" + variant[3], label: variant[1], text: variant[2] };
@@ -84,10 +92,32 @@ function loadLibrary() {
 let library: ReturnType<typeof loadLibrary> | undefined;
 export const instructionLibrary = () => library ??= loadLibrary();
 
-// Older presets combined both policies under one ID. Resolve it without
-// rewriting settings; editing the rules saves the two independent choices.
-function expandRuleIds(ids: string[], merge = "git/merge-prs/approval") {
-  return ids.flatMap(id => id === "git/protect-the-default-branch" ? ["git/no-direct-push", merge] : [id]);
+// Startup exclusions match exact text. Keep the old ID and its single bullet
+// until the user changes one of the two policies, even when editing other rules.
+const combined = "git/protect-the-default-branch";
+const direct = "git/no-direct-push";
+const approval = "git/merge-prs/approval";
+
+function expandRuleIds(ids: string[], merge = approval) {
+  return ids.flatMap(id => id === combined ? [direct, merge] : [id]);
+}
+
+export function savedRuleIds(selected: Map<string, Choice>, previous?: string[]) {
+  const ids = instructionLibrary().rules.flatMap(rule => selected.get(rule.id)?.id ?? []);
+  if (previous?.includes(combined) && ids.includes(direct) && ids.includes(approval)) {
+    return ids.filter(id => id !== approval).map(id => id === direct ? combined : id);
+  }
+  return ids;
+}
+
+export function bundledTexts(ids: string[]) {
+  const selected = selectedRules(ids);
+  if (ids.includes(combined)) {
+    const text = selected.get(direct)!.text + " " + selected.get("git/merge-prs")!.text;
+    selected.set(direct, { id: combined, text });
+    selected.delete("git/merge-prs");
+  }
+  return [...selected.values()].map(choice => choice.text);
 }
 
 export function knownRules(ids = legacyBundledRules) {

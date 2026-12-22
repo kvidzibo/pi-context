@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { globalProfiles, instructionLibrary, knownRules, selectedRules, type BundledRule } from "./instructions.ts";
+import { globalProfiles, instructionLibrary, knownRules, savedRuleIds, selectedRules, type BundledRule } from "./instructions.ts";
 import { defaultPreset, type Preset } from "./preferences.ts";
 import { terminalSafe } from "./capture.ts";
 import { defaultFolder, resolveRulesDir, saveFolders, type Folder } from "./config.ts";
@@ -113,7 +113,7 @@ export function replacementSource(agentDir: string, profile: Profile, roots: Bra
 function bundledItems(ctx: ExtensionCommandContext, preset: Preset): Item[] {
   const selected = selectedRules(preset.bundledRules);
   const known = knownRules(preset.knownBundledRules);
-  const { groups, rules } = instructionLibrary();
+  const { groups } = instructionLibrary();
   async function change(targets: BundledRule[], action: "enable" | "disable" | "cycle") {
     const changes = targets.map(rule => {
       const current = selected.get(rule.id);
@@ -133,7 +133,7 @@ function bundledItems(ctx: ExtensionCommandContext, preset: Preset): Item[] {
       if (next) selected.set(rule.id, next); else selected.delete(rule.id);
     }
     if (known.size !== previousSize) preset.knownBundledRules = [...known];
-    if (selected.size) preset.bundledRules = rules.filter(rule => selected.has(rule.id)).map(rule => selected.get(rule.id)!.id);
+    if (selected.size) preset.bundledRules = savedRuleIds(selected, preset.bundledRules);
     else delete preset.bundledRules;
   }
 

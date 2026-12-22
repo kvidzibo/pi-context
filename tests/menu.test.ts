@@ -190,12 +190,12 @@ test("Enter and Space cycle PR policy, update the footer and save only the chose
   assert.match(fresh, /Merge PRs +\d+ +○ New/);
   assert.match(never, /› +Merge PRs +\d+ +Never/);
   assert.match(never, /Never merge PRs\.\s+Enter cycle +Space cycle/);
-  assert.doesNotMatch(never, /explicit user approval/);
+  assert.doesNotMatch(never, /explicitly approved/);
   assert.match(approval, /› +Merge PRs +\d+ +Explicit approval/);
-  assert.match(approval, /Merge PRs only with explicit user approval\./);
-  assert.doesNotMatch(approval, /Never merge PRs/);
+  assert.match(approval, /Never merge PRs unless explicitly approved by the user\./);
+  assert.doesNotMatch(approval, /Never merge PRs\./);
   assert.match(off, /Merge PRs +\d+ +○ Off/);
-  assert.match(off, /1\. Never merge PRs\.\s+2\. Merge PRs only with explicit user approval\./);
+  assert.match(off, /1\. Never merge PRs\.\s+2\. Never merge PRs unless explicitly approved by the user\./);
   const [saved] = (await loadPreferences(join(dir, "context-settings.json"))).presets!;
   assert.deepEqual(saved.bundledRules, ["git/merge-prs/approval"]);
 });

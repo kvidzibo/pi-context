@@ -5,5 +5,5 @@
 - **Protect the default branch**: Never push directly to the default branch. <!-- id:no-direct-push -->
 - **Merge PRs**: <!-- id:merge-prs -->
   1. **Never**: Never merge PRs. <!-- id:never -->
-  2. **Explicit approval**: Merge PRs only with explicit user approval. <!-- id:approval -->
+  2. **Explicit approval**: Never merge PRs unless explicitly approved by the user. <!-- id:approval -->
 - **Versioning**: Bump versions when needed, following repo conventions or SemVer. <!-- id:versioning confirm -->

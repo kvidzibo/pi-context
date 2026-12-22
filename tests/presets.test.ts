@@ -10,7 +10,7 @@ import { DefaultResourceLoader, getDocsPath, SettingsManager, type ExtensionAPI,
 import { loadPreferences, savePreferences, validPresets, type Preset } from "../src/preferences.ts";
 import { extensionsPanel } from "../src/extensions.ts";
 import { currentLoadout, reloadExtensions } from "../src/reload.ts";
-import { branches } from "../src/startup.ts";
+import { branches, filterStartup } from "../src/startup.ts";
 import { currentProfile, modelPanel, modelRules, provisionalPrompt, replacementSource } from "../src/models.ts";
 
 function preset(): Preset {
@@ -208,6 +208,10 @@ test("bundled rules keep legacy choices and remember Off separately from New acr
 });
 
 test("bundled variants use stable IDs and reject incomplete or conflicting choices", () => {
+  const wrapped = "- **Review**: Get an independent\n  review. <!-- id:review confirm -->";
+  assert.deepEqual(parseBundledRules(wrapped, "test", "test.md"), [{
+    id: "test/review", label: "Review", confirm: true, choices: [{ id: "test/review", text: "Get an independent review." }],
+  }]);
   const header = "- **Style**: <!-- id:style -->";
   const first = "  1. **Short**: Be brief. <!-- id:brief -->";
   const second = "  2. **Long**: Explain fully. <!-- id:full -->";
@@ -235,14 +239,26 @@ test("old branch protection and Minimal keep explicit approval; cycling Off leav
   await savePreferences(path, [], undefined, { previous: [], next: [old] });
   const [draft] = (await loadPreferences(path)).presets!;
   const direct = "Never push directly to the default branch.";
-  const approval = "Merge PRs only with explicit user approval.";
-  assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, [direct, approval]);
+  const approval = "Never merge PRs unless explicitly approved by the user.";
+  const combined = direct + " " + approval;
+  assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, [combined]);
+  const base = "<tools>\n</tools>\n\n<rules>\n- Other rule\n</rules>\n\n<docs>\n</docs>";
+  const content = provisionalPrompt(ctx, dir, await currentProfile(ctx, dir, draft), base);
+  for (const text of ["- " + combined + "\n", "<rules>\n- Other rule\n- " + combined + "\n</rules>"]) {
+    const disabled = [{ source: "section:rules", text, count: 1, occurrence: 0 }];
+    assert.equal(filterStartup([{ role: "system", content }], disabled)[0].content,
+      base.replace("</rules>", "- " + combined + "\n</rules>").replace(text, ""));
+  }
   const [{ preset: minimal }] = loadBundles(dir, []);
   const bullets = (await currentProfile(ctx, dir, minimal)).bullets;
   assert.ok(bullets.includes(direct) && bullets.includes(approval) && !bullets.includes("Never merge PRs."));
   const git = async () => (await modelPanel(ctx, dir, draft)).items.find(row => row.id === "group:git")!;
   const merge = async () => (await git()).children!.find(row => row.id === "rule:git/merge-prs")!;
   assert.equal((await merge()).value, "Explicit approval");
+  const review = async () => (await git()).children!.find(row => row.id === "rule:git/independent-review")!;
+  await (await review()).enter!();
+  assert.ok((await currentProfile(ctx, dir, draft)).bullets.includes(combined));
+  await (await review()).enter!();
   await (await merge()).enter!();
   assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, [direct]);
   await savePreferences(path, [], undefined, { previous: [old], next: [draft] });
