@@ -47,7 +47,7 @@ This is a projection before the first request (about four characters per token),
 
 In a local preset, open **Extensions → builtin:codemode → Output limit**. Press **Enter** to choose Pi default, 1,000, 2,000, 5,000 or a custom positive whole number of tokens. **Ctrl+S** saves the preset. No reload is needed for this setting.
 
-**Bundled · Minimal** uses 2,000 tokens per script (`"codemode": { "maxOutputTokens": 2000 }`). Duplicate the bundle to customize it. Default and existing presets without this setting inherit Pi’s default (currently 10,000). This does not enable Codemode.
+**Bundled · Minimal** uses 2,000 tokens per script (`"codemode": { "maxOutputTokens": 2000 }`). Use **Presets → a → Customize** to change the limit while following other bundle updates. Default and existing presets without this setting inherit Pi’s default (currently 10,000). This does not enable Codemode.
 
 The limit applies to returned text, not images, individual nested calls or direct tools. Pi estimates four characters per token, keeps the start and end of long output, and saves the full text to a temporary file. The notice adds a few tokens. An explicit first-line `// @options: {"max_output_tokens": 5000}` overrides the preset; a timeout alone preserves the preset limit.
 
@@ -59,7 +59,7 @@ The window meter uses Pi’s context usage, which can be unknown after compactio
 
 ### Presets
 
-1. Choose **+ New preset**, name it and edit **Startup**, **Instructions** and **Extensions**. The draft starts from Default: no exclusions, no additional rules, the original global AGENTS.md and Pi's configured extensions. Alternatively, press **a** on a named preset to duplicate it without copying assignments.
+1. Choose **+ New preset**, name it and edit **Startup**, **Instructions** and **Extensions**. The draft starts from Default: no exclusions, no additional rules, the original global AGENTS.md and Pi's configured extensions. Alternatively, press **a** on a bundle to customize it or on any named preset to duplicate it. Neither action copies model assignments.
 2. **Ctrl+S** saves the draft. **Esc** returns to Presets; closing asks before discarding changes. Editing a named preset does not change the running context until saved. On Default’s Startup tab, **Ctrl+S** saves a named copy.
 3. Under **Model assignments**, press Enter on the row marked **Current** or choose **+ Assign model**. Selecting a local preset or Default saves immediately. Bundled presets ask for confirmation first. Assignments use exact `provider/id` keys. Several models can share one preset. Editing it updates all its assignments; renaming keeps them. Choosing **Default** removes an assignment. Deleting a preset returns its models to Default.
 4. If the extension list changes, choose **Apply extension changes** at the top of Presets and confirm the session reload. See [Extensions](#extensions).
@@ -74,7 +74,14 @@ Each estimate projects startup for the **same current model and project**, inclu
 
 **Bundled · Minimal** ships in [presets/minimal.json](presets/minimal.json). It leaves project instructions in place but omits global AGENTS.md, shortens Codemode’s description while keeping Pi’s rule for batching calls and filtering output, and enables development rules including **automatic local merges, version bumps, pushes and PR creation**. Its seven startup exclusions require exact matches. Your tool list and Pi version affect the savings; it can be larger than Default.
 
-Enter to inspect the read-only preset. Assign it to follow package updates, or press **a → Duplicate** for an independent editable copy. Only assignments by bundle ID (`bundledModels`) are saved locally. An existing local Minimal and its assignments stay unchanged.
+Press Enter to inspect the read-only bundle. Assign it directly to follow all package updates, or press **a** and choose:
+
+- **Customize** creates a linked local preset. Name it, edit it, press **Ctrl+S** and assign it to a model. For example, changing the Codemode limit and disabling one rule leaves all other settings, including new rules, linked to Minimal.
+- **Duplicate** makes an independent copy of the current settings. Existing local presets stay independent. Duplicating or exporting a linked preset uses its effective settings, not the link.
+
+Linked presets show their base and override count. Press **p** to see overrides or **a → Reset to inherited** to remove one, then **Ctrl+S**. Rules (including variant choices), tool descriptions, extension switches and exact startup exclusions are tracked individually. Choosing **Pi default** for Codemode overrides the bundle limit; resetting it follows the bundle again.
+
+After a package update, new or changed automation rules requiring confirmation stay off in linked presets. Use **a → Review updates** to enable them or keep them off, then **Ctrl+S**. Cancelling leaves them pending. The settings file stores the bundle ID, overrides, consent fingerprints and local metadata, not a copy of the bundle. Direct bundle assignments still use `bundledModels`.
 
 To share changes, save a local preset and choose **a → Export preset**. Enter a new `.json` path relative to the working directory or an absolute path. Existing files are never overwritten. **Review the JSON before committing:** exclusions and overrides include unredacted text. The export omits model assignments, rule history, personal instruction selections and unsupported local sources. It reports omitted settings before writing.
 

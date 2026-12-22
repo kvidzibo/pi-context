@@ -20,7 +20,7 @@ const piDir = "${PI_PACKAGE}";
 // Best effort for free text; the export dialog still requires manual review.
 const localPath = /(?:^|[\s"'`=(:])(?:~?\/(?![/>])|[a-z]:[\\/]|\\\\)|file:\/\/|\/(?:home|Users)\//i;
 
-type Portable = Omit<Preset, "models" | "knownBundledRules">;
+type Portable = Omit<Preset, "models" | "knownBundledRules" | "link">;
 
 export function portablePreset(p: Preset, agentDir: string) {
   if (localPath.test(p.name)) throw new Error("Choose a preset name without local paths before exporting.");
@@ -69,7 +69,7 @@ export function expandPreset(data: Portable, agentDir: string): Preset {
   return preset;
 }
 
-export function loadBundles(agentDir: string, local: Preset[], assignments: BundleModels = {}) {
+export function loadBundles(agentDir: string, local: Pick<Preset, "name">[], assignments: BundleModels = {}) {
   const names = new Set(local.map(p => p.name.toLowerCase()));
   return bundleIds.map(id => {
     const data = JSON.parse(readFileSync(new URL(`../presets/${id}.json`, import.meta.url), "utf8"));

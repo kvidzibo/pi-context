@@ -3,6 +3,7 @@ import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { dirname, isAbsolute } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { globalProfile, validBundledRules } from "./instructions.ts";
+import { overrideKey } from "./links.ts";
 
 export interface Exclusion {
   source: string;
@@ -21,7 +22,24 @@ export function validDescription(value: unknown): value is string {
   return typeof value === "string" && !!value.trim() && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(value);
 }
 
+export type Override =
+  | { kind: "agents"; value: string }
+  | { kind: "rules"; value: Preset["rules"] }
+  | { kind: "codemode"; value: number | null }
+  | { kind: "rule"; id: string; value: string | null }
+  | { kind: "extension"; path: string; value: boolean }
+  | { kind: "exclusion"; entry: Exclusion; value: boolean }
+  | { kind: "description"; name: string; source: string; value: string | null };
+
+export interface Link {
+  bundle: string;
+  approved: string[];
+  overrides: Override[];
+}
+
 export interface Preset {
+  /** Resolved for editing and use; only the link and local metadata go to disk. */
+  link?: Link;
   name: string;
   models: string[];
   disabled: Exclusion[];
@@ -62,19 +80,22 @@ function validBundles(value: unknown, models = new Set<string>()): value is Bund
     bundleIds.includes(id) && validAssignments(keys, models));
 }
 
+const file = (v: unknown) => isEditor(v) && !/[\\/]/.test(v) && !v.startsWith(".") && v.endsWith(".md");
+const validFiles = (v: unknown) => v === "auto" || (Array.isArray(v) && v.every(file));
+const validAgents = (v: string) => ["auto", "original", "off"].includes(v) || globalProfile(v) !== undefined || file(v);
+
 export function validPresets(value: unknown, bundledModels: BundleModels = {}): value is Preset[] {
   const names = new Set<string>(), models = new Set<string>();
-  const file = (v: unknown) => isEditor(v) && !/[\\/]/.test(v) && !v.startsWith(".") && v.endsWith(".md");
   return validBundles(bundledModels, models) && Array.isArray(value) && value.every(p =>
     p && validName(p.name) && unique(names, p.name.toLowerCase()) &&
     validAssignments(p.models, models) &&
     Array.isArray(p.disabled) && p.disabled.every(isExclusion) &&
-    (p.rules === "auto" || (Array.isArray(p.rules) && p.rules.every(file))) &&
+    validFiles(p.rules) &&
     (p.descriptions === undefined || validOverrides(p.descriptions)) &&
     (p.codemode === undefined || (Number.isSafeInteger(p.codemode?.maxOutputTokens) && p.codemode.maxOutputTokens > 0)) &&
     (p.bundledRules === undefined || validBundledRules(p.bundledRules)) &&
     (p.knownBundledRules === undefined || (Array.isArray(p.knownBundledRules) && p.knownBundledRules.every(isEditor))) &&
-    (["auto", "original", "off"].includes(p.agents) || globalProfile(p.agents) !== undefined || file(p.agents)) &&
+    validAgents(p.agents) &&
     Array.isArray(p.disabledExtensions) && p.disabledExtensions.every((v: unknown) => isEditor(v) && isAbsolute(v)));
 }
 
@@ -89,8 +110,42 @@ function validOverrides(value: unknown): boolean {
   });
 }
 
+export type LinkedPreset = Pick<Preset, "name" | "models" | "knownBundledRules"> & { link: Link };
+export type StoredPreset = Preset | LinkedPreset;
+
+function validOverride(o: Override): boolean {
+  if (!o) return false;
+  switch (o.kind) {
+    case "agents": return validAgents(o.value);
+    case "rules": return validFiles(o.value);
+    case "codemode": return o.value === null || (Number.isSafeInteger(o.value) && o.value > 0);
+    // Retired rules stay dormant and resettable, without invalidating unrelated presets.
+    case "rule": return isEditor(o.id) && /^[a-z0-9-]+\/[a-z0-9-]+$/.test(o.id) &&
+      (o.value === null || o.value === o.id || (isEditor(o.value) && o.value.startsWith(o.id + "/") &&
+        /^[a-z0-9-]+$/.test(o.value.slice(o.id.length + 1))));
+    case "extension": return isEditor(o.path) && isAbsolute(o.path) && typeof o.value === "boolean";
+    case "exclusion": return isExclusion(o.entry) && typeof o.value === "boolean";
+    case "description": return isEditor(o.name) && isEditor(o.source) && (o.value === null || validDescription(o.value));
+    default: return false;
+  }
+}
+
+function validStored(value: unknown, assignments?: BundleModels): value is StoredPreset[] {
+  if (!Array.isArray(value)) return false;
+  const locals = [];
+  for (const p of value) {
+    if (p?.link === undefined) { locals.push(p); continue; }
+    const { name, models, knownBundledRules, link } = p;
+    const seen = new Set<string>();
+    if ("agents" in p || !isEditor(link?.bundle) || !Array.isArray(link.approved) || !link.approved.every(isEditor) ||
+        !Array.isArray(link.overrides) || !link.overrides.every((o: Override) => validOverride(o) && unique(seen, overrideKey(o)))) return false;
+    locals.push({ ...defaultPreset(), name, models, knownBundledRules });
+  }
+  return validPresets(locals, assignments);
+}
+
 export interface Preferences {
-  presets?: Preset[];
+  presets?: StoredPreset[];
   bundledModels?: BundleModels;
   /** Opaque on purpose: unrelated writes must preserve malformed preset data. */
   invalidPresets?: unknown;
@@ -146,7 +201,7 @@ export async function loadPreferences(path: string): Promise<Preferences> {
   const result: Preferences = { version: 1, disabled: value.disabled };
   if ("editor" in value && isEditor(value.editor)) result.editor = value.editor;
   if (presets !== undefined) {
-    if (validPresets(presets)) result.presets = presets;
+    if (validStored(presets)) result.presets = presets;
     else result.invalidPresets = presets;
   }
   // A newer install may know additional bundle IDs. Keep the whole assignment
@@ -162,10 +217,10 @@ export async function loadPreferences(path: string): Promise<Preferences> {
 
 /** Merges exclusions into the file; `editor`, when given, replaces the saved editor command. */
 export async function savePreferences(path: string, disabled: Exclusion[], editor?: string,
-  change?: { previous: Preset[]; next: Preset[]; previousBundles?: BundleModels; nextBundles?: BundleModels }): Promise<void> {
+  change?: { previous: StoredPreset[]; next: StoredPreset[]; previousBundles?: BundleModels; nextBundles?: BundleModels }): Promise<void> {
   if (change) {
     change = structuredClone(change);
-    if (!validPresets(change.next, change.nextBundles)) throw new Error("Invalid preset or duplicate name or assignment");
+    if (!validStored(change.next, change.nextBundles)) throw new Error("Invalid preset or duplicate name or assignment");
   }
   if (!Array.isArray(disabled) || !disabled.every(isExclusion)) {
     throw new Error("Invalid exclusions: refusing to save preferences");
