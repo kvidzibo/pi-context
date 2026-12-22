@@ -133,7 +133,7 @@ function bundledItems(ctx: ExtensionCommandContext, preset: Preset): Item[] {
       if (next) selected.set(rule.id, next); else selected.delete(rule.id);
     }
     if (known.size !== previousSize) preset.knownBundledRules = [...known];
-    if (selected.size) preset.bundledRules = savedRuleIds(selected, preset.bundledRules);
+    if (selected.size) preset.bundledRules = savedRuleIds(selected, preset);
     else delete preset.bundledRules;
   }
 

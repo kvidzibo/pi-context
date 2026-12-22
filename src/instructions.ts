@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import type { Preset } from "./preferences.ts";
 import { parseRules } from "./rules.ts";
 
 // Keep saved replacement IDs and their original policies independent of the rule library.
@@ -52,11 +53,11 @@ export interface BundledRule {
 // Only bundled Markdown has numbered alternatives. Personal rule files keep
 // their flat continuation syntax. Neither numbering nor labels are saved.
 export function parseBundledRules(source: string, group: string, path: string): BundledRule[] {
-  return source.trim().split(/\r?\n(?=[-*] )/).map(block => {
-    const [header, ...lines] = block.trimEnd().split(/\r?\n/);
-    const variants = /^[-*] \*\*(.+?)\*\*: <!-- id:([a-z0-9-]+)( confirm)? -->$/.exec(header);
+  return parseRules(source, path, "\n").map(block => {
+    const [header, ...lines] = block.split("\n");
+    const variants = /^\*\*(.+?)\*\*: <!-- id:([a-z0-9-]+)( confirm)? -->$/.exec(header);
     if (!variants) {
-      const [line] = parseRules(block, path);
+      const line = block.replaceAll("\n", " ");
       const match = /^\*\*(.+?)\*\*: (.+) <!-- id:([a-z0-9-]+)( confirm)? -->$/.exec(line);
       if (!match) throw new Error("Invalid bundled rule in " + path + ": " + header);
       const [, label, text, key, confirm] = match;
@@ -67,7 +68,7 @@ export function parseBundledRules(source: string, group: string, path: string): 
     const id = group + "/" + key;
     if (lines.length < 2) throw new Error("Invalid variants for " + id);
     const choices = lines.map(line => {
-      const variant = /^\s+\d+\. \*\*(.+?)\*\*: (.+) <!-- id:([a-z0-9-]+) -->$/.exec(line);
+      const variant = /^\d+\. \*\*(.+?)\*\*: (.+) <!-- id:([a-z0-9-]+) -->$/.exec(line);
       if (!variant) throw new Error("Invalid variant for " + id + ": " + line);
       return { id: id + "/" + variant[3], label: variant[1], text: variant[2] };
     });
@@ -102,9 +103,19 @@ function expandRuleIds(ids: string[], merge = approval) {
   return ids.flatMap(id => id === combined ? [direct, merge] : [id]);
 }
 
-export function savedRuleIds(selected: Map<string, Choice>, previous?: string[]) {
+function combinedText(selected: Map<string, Choice>) {
+  return selected.get(direct)!.text + " " + selected.get("git/merge-prs")!.text;
+}
+
+export function savedRuleIds(selected: Map<string, Choice>, preset: Preset) {
   const ids = instructionLibrary().rules.flatMap(rule => selected.get(rule.id)?.id ?? []);
-  if (previous?.includes(combined) && ids.includes(direct) && ids.includes(approval)) {
+  if (!ids.includes(direct) || !ids.includes(approval)) return ids;
+  // A full cycle passes through Off, so the previous selection alone cannot
+  // tell us whether an exact bullet or enclosing section needs the old form.
+  const bullet = "- " + combinedText(selected);
+  const excluded = preset.disabled.some(({ source, text }) =>
+    ["prompt", "section:rules", "section:model_rules"].includes(source) && text.split("\n").includes(bullet));
+  if (preset.bundledRules?.includes(combined) || excluded) {
     return ids.filter(id => id !== approval).map(id => id === direct ? combined : id);
   }
   return ids;
@@ -113,8 +124,7 @@ export function savedRuleIds(selected: Map<string, Choice>, previous?: string[])
 export function bundledTexts(ids: string[]) {
   const selected = selectedRules(ids);
   if (ids.includes(combined)) {
-    const text = selected.get(direct)!.text + " " + selected.get("git/merge-prs")!.text;
-    selected.set(direct, { id: combined, text });
+    selected.set(direct, { id: combined, text: combinedText(selected) });
     selected.delete("git/merge-prs");
   }
   return [...selected.values()].map(choice => choice.text);

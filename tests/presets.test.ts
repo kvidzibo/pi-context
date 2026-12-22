@@ -212,6 +212,8 @@ test("bundled variants use stable IDs and reject incomplete or conflicting choic
   assert.deepEqual(parseBundledRules(wrapped, "test", "test.md"), [{
     id: "test/review", label: "Review", confirm: true, choices: [{ id: "test/review", text: "Get an independent review." }],
   }]);
+  const bare = wrapped + "\n-\n  **Second**: Keep this. <!-- id:second -->";
+  assert.deepEqual(parseBundledRules(bare, "test", "test.md").map(r => r.id), ["test/review", "test/second"]);
   const header = "- **Style**: <!-- id:style -->";
   const first = "  1. **Short**: Be brief. <!-- id:brief -->";
   const second = "  2. **Long**: Explain fully. <!-- id:full -->";
@@ -243,9 +245,16 @@ test("old branch protection and Minimal keep explicit approval; cycling Off leav
   const combined = direct + " " + approval;
   assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, [combined]);
   const base = "<tools>\n</tools>\n\n<rules>\n- Other rule\n</rules>\n\n<docs>\n</docs>";
-  const content = provisionalPrompt(ctx, dir, await currentProfile(ctx, dir, draft), base);
   for (const text of ["- " + combined + "\n", "<rules>\n- Other rule\n- " + combined + "\n</rules>"]) {
     const disabled = [{ source: "section:rules", text, count: 1, occurrence: 0 }];
+    const cycling = { ...draft, disabled };
+    for (let i = 0; i < 3; i++) {
+      const panel = await modelPanel(ctx, dir, cycling);
+      const git = panel.items.find(row => row.id === "group:git")!;
+      await git.children!.find(row => row.id === "rule:git/merge-prs")!.enter!();
+    }
+    assert.deepEqual(cycling.bundledRules, old.bundledRules);
+    const content = provisionalPrompt(ctx, dir, await currentProfile(ctx, dir, cycling), base);
     assert.equal(filterStartup([{ role: "system", content }], disabled)[0].content,
       base.replace("</rules>", "- " + combined + "\n</rules>").replace(text, ""));
   }
