@@ -113,11 +113,11 @@ export function savedRuleIds(selected: Map<string, Choice>, draft: Preset) {
   const before = combinedDrafts.get(draft);
   if (!before || !ids.includes(direct) || !ids.includes(approval)) return ids;
 
-  // Don't undo a Startup exclusion added while these bullets were separate.
-  const bullets = [direct, "git/merge-prs"].map(id => "- " + selected.get(id)!.text);
+  // Only an exact standalone exclusion needs a separate bullet. A temporary
+  // section containing it cannot match once the other policy is restored.
+  const bullets = [direct, "git/merge-prs"].map(id => "- " + selected.get(id)!.text + "\n");
   const excluded = draft.disabled.some(entry => !before.has(entry) &&
-    ["prompt", "section:rules", "section:model_rules"].includes(entry.source) &&
-    entry.text.split("\n").some(line => bullets.includes(line)));
+    ["section:rules", "section:model_rules"].includes(entry.source) && bullets.includes(entry.text));
   if (excluded) return ids;
   return ids.filter(id => id !== approval).map(id => id === direct ? combined : id);
 }

@@ -252,6 +252,11 @@ test("old branch protection and Minimal keep explicit approval; cycling Off leav
       const panel = await modelPanel(ctx, dir, cycling);
       const git = panel.items.find(row => row.id === "group:git")!;
       await git.children!.find(row => row.id === "rule:git/merge-prs")!.enter!();
+      if (!i && text.startsWith("<rules>")) {
+        // A second exclusion for the temporary Off section must not
+        // invalidate the original full-section exclusion on restoration.
+        disabled.push({ ...disabled[0], text: text.replace(combined, direct) });
+      }
     }
     assert.deepEqual(cycling.bundledRules, old.bundledRules);
     const content = provisionalPrompt(ctx, dir, await currentProfile(ctx, dir, cycling), base);
