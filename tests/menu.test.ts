@@ -112,6 +112,12 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     click: (x: number) => bar.handleMouse({ type: "click", button: "left", x, y: 0 }),
     sessionEntries: entries,
     get entries() { return entries.filter((entry) => entry.type !== "context-controls"); },
+    assignment(role: string, edit = false) {
+      let result: Promise<string> | undefined;
+      events.emit("pi-context:assignment-v1", { role, ctx, edit, reply(value: Promise<string>) { result = value; } });
+      assert.ok(result instanceof Promise);
+      return result;
+    },
     previewKeys: (...keys: string[]) => previewKeys.push(...keys),
     confirm: (value: boolean) => { confirm = value; },
     action: (choice: number) => { action = choice; previewKeys.push("\t", "a"); },
@@ -189,11 +195,9 @@ test("startup table stays out of replacement sessions, quiet startup, non-TUI an
 
 // In single-model fixtures, count from the end so adding bundles doesn't move these targets.
 const fromEnd = (rows: number) => ["\x1b[F", ...Array<string>(rows).fill("\x1b[A"), "\r"];
-const reviewerKeys = fromEnd(1);
-const childKeys = fromEnd(2);
-const assignModelKeys = fromEnd(3);
-const currentModelKeys = fromEnd(4);
-const newPresetKeys = fromEnd(5);
+const assignModelKeys = fromEnd(0);
+const currentModelKeys = fromEnd(1);
+const newPresetKeys = fromEnd(2);
 
 test("Enter and Space cycle PR policy, update the preview and save only the chosen variant", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-variants-"));
@@ -458,17 +462,23 @@ test("startup branches filter only exact source matches and persist across reque
   assert.equal(await readFile(settings, "utf8"), "broken");
 });
 
-test("pi-review has a dedicated assignment row and an opt-in Reviewer bundle", async t => {
+function assertNoAgentRows(menu: string) {
+  assert.match(menu, /MODEL ASSIGNMENTS[\s\S]*\+ Assign model/);
+  assert.doesNotMatch(menu, /AGENT ASSIGNMENTS|\+ Assign agent|\/agent\//);
+  assert.doesNotMatch(menu, /MODEL ASSIGNMENTS[\s\S]*(?:pi-review|pi-child|BuildBot)/);
+}
+
+test("pi-review can opt into the Reviewer bundle without adding agent rows to Presets", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-reviewer-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const app = setup(dir);
   await app.emit("session_start");
   app.ctx.ui.select = async (_, choices) => choices.includes("Bundled · Reviewer") ? "Bundled · Reviewer" : "Assign preset";
-  app.previewKeys(...reviewerKeys);
-  await app.command();
+  assert.equal(await app.assignment("pi-review", true), "Bundled · Reviewer");
   assert.deepEqual((await loadPreferences(join(dir, "context-settings.json"))).bundledModels,
     { reviewer: ["/agent/pi-review"] });
-  assert.match(app.menus.at(-1)!, /pi-review +Bundled · Reviewer/);
+  await app.command();
+  assertNoAgentRows(app.menus.at(-1)!);
 });
 
 test("Bundled Worker applies only to the assigned child, keeping project context without parent automation", async t => {
@@ -483,10 +493,8 @@ test("Bundled Worker applies only to the assigned child, keeping project context
     assert.deepEqual(choices, ["Cancel", "Assign preset"]);
     return "Assign preset";
   };
-  app.previewKeys(...childKeys);
-  await app.command();
+  assert.equal(await app.assignment("pi-child", true), "Bundled · Worker");
   assert.deepEqual((await loadPreferences(path)).bundledModels, { worker: ["/agent/pi-child"] });
-  assert.match(app.menus.at(-1)!, /pi-child +Bundled · Worker/);
   const global = { path: join(dir, "AGENTS.md"), content: "Global" };
   const project = { path: join(dir, "project", "AGENTS.md"), content: "Project" };
   const options = () => ({ promptGuidelines: [] as string[], contextFiles: [global, project] });
@@ -550,44 +558,51 @@ test("agent assignments override a model only for launches and can revert to mod
     assert.ok(result);
     return result;
   }
-  const parent = await launch("pi-child");
+  const parent = await launch("BuildBot");
   assert.ok(parent);
   assert.equal(await launch("other", "other/model"), undefined);
-  app.ctx.ui.select = async () => "Worker";
-  app.previewKeys(...childKeys);
-  await app.command();
-  assert.match(app.menus.at(-1)!, /AGENT ASSIGNMENTS[\s\S]*pi-child +Worker/);
-  assert.doesNotMatch(app.menus.at(-1)!, /\/agent\//);
-  assert.deepEqual((await loadPreferences(path)).presets![1].models, ["/agent/pi-child"]);
-  const worker = await launch("pi-child");
+  async function assignRole(preset: string, whilePicking?: () => Promise<void>) {
+    const action = "Assign by agent role";
+    app.ctx.ui.input = async () => "BuildBot";
+    app.ctx.ui.select = async (prompt, choices) => {
+      if (choices.includes(action)) return action;
+      assert.match(prompt, /^Assign preset to BuildBot\n/);
+      assert.ok(choices.includes(preset));
+      await whilePicking?.();
+      return preset;
+    };
+    app.previewKeys("a");
+    await app.command();
+  }
+  await assignRole("Worker");
+  assertNoAgentRows(app.menus.at(-1)!);
+  assert.deepEqual((await loadPreferences(path)).presets![1].models, ["/agent/BuildBot"]);
+  const worker = await launch("BuildBot");
   assert.ok(worker);
   assert.notDeepEqual(worker, parent);
-  assert.deepEqual(await launch("pi-child", "other/model"), worker);
+  assert.deepEqual(await launch("BuildBot", "other/model"), worker);
+  assert.deepEqual(await launch("buildbot"), parent);
   assert.deepEqual(await launch("other"), parent);
   let current: string | undefined;
   app.events.emit("pi-context:active-v1", { reply: (value: string) => { current = value; } });
   assert.equal(current, parent.fingerprint);
 
-  app.ctx.ui.select = async () => "Default";
-  app.previewKeys(...childKeys);
-  await app.command();
+  app.previewKeys("\x1b[F"); // Also available on + Assign model.
+  await assignRole("Default");
   assert.deepEqual((await loadPreferences(path)).presets, presets);
-  assert.deepEqual(await launch("pi-child"), parent);
+  assert.deepEqual(await launch("BuildBot"), parent);
 
   // A refresh while the picker is open must not let a stale selection overwrite another session.
-  const updated = JSON.stringify({ version: 1, disabled: [], presets, bundledModels: { minimal: ["/agent/pi-child"] } });
-  app.ctx.ui.select = async () => {
+  const updated = JSON.stringify({ version: 1, disabled: [], presets, bundledModels: { minimal: ["/agent/BuildBot"] } });
+  await assignRole("Worker", async () => {
     await writeFile(path, updated);
     await app.emit("model_select");
-    return "Worker";
-  };
-  app.previewKeys(...childKeys);
-  await app.command();
+  });
   assert.match(app.notices.at(-1)!, /changed in another session/);
   assert.equal(await readFile(path, "utf8"), updated);
-  assert.notDeepEqual(await launch("pi-child"), parent);
+  assert.notDeepEqual(await launch("BuildBot"), parent);
   await writeFile(path, "invalid");
-  await assert.rejects(launch("pi-child"), SyntaxError);
+  await assert.rejects(launch("BuildBot"), SyntaxError);
 });
 
 test("assignment event reads the saved role only and shares the menu picker and confirmations", async t => {
@@ -601,16 +616,11 @@ test("assignment event reads the saved role only and shares the menu picker and 
   await app.emit("session_start");
   const choices: Array<string | undefined> = [];
   const prompts: string[] = [];
-  const ctx = { ...app.ctx, ui: { ...app.ctx.ui, select: async (title: string) => {
+  app.ctx.ui.select = async title => {
     prompts.push(title);
     return choices.shift();
-  } } };
-  function assignment(edit = false, role = "pi-child") {
-    let result: Promise<string> | undefined;
-    app.events.emit("pi-context:assignment-v1", { role, ctx, edit, reply(value: Promise<string>) { result = value; } });
-    assert.ok(result instanceof Promise);
-    return result;
-  }
+  };
+  const assignment = (edit = false, role = "pi-child") => app.assignment(role, edit);
   assert.equal(await assignment(), "Default");
   assert.deepEqual(prompts, []);
   const worker = "Bundled · Worker";
@@ -624,7 +634,7 @@ test("assignment event reads the saved role only and shares the menu picker and 
   assert.equal(await assignment(true), worker); // Escape
   assert.equal(await assignment(false, "pi-review"), "Default");
   await app.command();
-  assert.match(app.menus.at(-1)!, /pi-child +Bundled · Worker/);
+  assertNoAgentRows(app.menus.at(-1)!);
   choices.push("Parent", "Default");
   assert.equal(await assignment(true), "Parent");
   assert.deepEqual((await loadPreferences(path)).presets![0].models, ["test/model", "/agent/pi-child"]);
@@ -634,7 +644,7 @@ test("assignment event reads the saved role only and shares the menu picker and 
   const changed = JSON.stringify({ version: 1, disabled: [], presets: [preset], bundledModels: { minimal: ["/agent/pi-child"] } });
   await writeFile(path, changed);
   assert.equal(await assignment(), "Bundled · Minimal");
-  ctx.ui.select = async () => { await writeFile(path, original); return "Default"; };
+  app.ctx.ui.select = async () => { await writeFile(path, original); return "Default"; };
   await assert.rejects(assignment(true), /changed in another session/);
   assert.equal(await readFile(path, "utf8"), original);
   await assert.rejects(assignment(true, "../bad"), /agent name/);
@@ -829,7 +839,7 @@ test("bundled tabs are read-only; duplicate and export a local copy without over
   assert.deepEqual(await readdir(dir), []);
   app.ctx.ui.input = async () => "Copy";
   app.ctx.ui.select = async (prompt, choices) => {
-    if (prompt.startsWith("Manage preset")) assert.deepEqual(choices, ["Customize", "View", "Duplicate"]);
+    if (prompt.startsWith("Manage preset")) assert.deepEqual(choices, ["Customize", "View", "Duplicate", "Assign by agent role"]);
     return "Duplicate";
   };
   app.previewKeys(down, "a", "\x13");

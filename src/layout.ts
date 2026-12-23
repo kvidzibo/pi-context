@@ -3,7 +3,6 @@ import { sep } from "node:path";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { terminalSafe } from "./capture.ts";
-import { isRole } from "./roles.ts";
 import type { Navigation, Panel, Row, RuleOption, Tab } from "./preview.ts";
 
 export const tokens = (chars: number) => Math.ceil(chars / 4).toLocaleString("en-US");
@@ -77,7 +76,7 @@ export function renderList(list: List): { lines: string[]; height: number; split
   const hasExcerpt = tab === "Startup" || isRule;
   // Size settings and assignments by their content so long paths and model IDs
   // can use spare space. Four cells each for cursor/margin and the column gap.
-  const assignment = (id: string) => id.startsWith("model:") || isRole(id) || id === "assign";
+  const assignment = (id: string) => id.startsWith("model:") || id === "assign";
   let limit = listWidths[tab];
   let labelWidth = 18, valueWidth = 0;
   if (tab === "Presets" || tab === "Capture" || tab === "Instructions") {

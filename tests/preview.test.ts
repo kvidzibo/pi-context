@@ -7,7 +7,6 @@ import { stripVTControlCharacters } from "node:util";
 import { initTheme, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { preview, tabs, type Navigation, type Panel } from "../src/preview.ts";
-import { roleKey } from "../src/roles.ts";
 import { modelPanel } from "../src/models.ts";
 import { defaultPreset } from "../src/preferences.ts";
 import { startupPanel } from "../src/tree.ts";
@@ -55,22 +54,22 @@ test("wide menus keep the selection and summary compact when preview opens", asy
   }
 });
 
-test("assignment headings and values share a display column across model and agent rows", async () => {
+test("model assignments align preset names with the heading", async () => {
   const model = "provider/model-界-long-4-5";
   const menu = await layoutMenu({ tab: "Presets", selected: {}, split: false }, {
     title: "Active preset", summary: model, items: [
       { section: ["Model assignments", "Preset"], id: "model:" + model, label: model, badge: "current", value: "Minimal", source: "", raw: "" },
-      { section: ["Agent assignments", "Preset"], id: roleKey("pi-child"), label: "pi-child", value: "Use model assignment", source: "", raw: "" },
+      { id: "model:other/model", label: "other/model", value: "Long custom preset name", source: "", raw: "" },
     ],
   });
   const lines = menu.render(252).map(stripVTControlCharacters);
   const columns = lines.flatMap(line => {
-    const start = line.search(/\bPreset\b|Minimal|Use model assignment/);
+    const start = line.search(/\bPreset\b|Minimal|Long custom preset name/);
     return start < 0 ? [] : [visibleWidth(line.slice(0, start))];
   });
-  assert.deepEqual(columns, Array(4).fill(visibleWidth("     " + model + "  Current    ")));
+  assert.deepEqual(columns, Array(3).fill(visibleWidth("     " + model + "  Current    ")));
 
-  // A long agent fallback must not squeeze the current model on a different row.
+  // A long preset name must not squeeze the current model on a different row.
   for (const width of [55, 56, 64]) assert.ok(menu.render(width).some(line => line.includes(model + "  Current")));
   menu.handleInput!("p");
   assert.ok(menu.render(104).some(line => line.includes(model + "  Current")));

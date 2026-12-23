@@ -232,9 +232,9 @@ This is a one-time change for **all models and projects**, not a link to the pre
 
 ### Agent presets
 
-With Pi Child 0.15.0+ and pi-context enabled in the parent, open **/pi-child → Pi Context**, choose an existing preset such as **Bundled · Worker** and confirm. This saves the same `pi-child` assignment as **/pi-context**. No launcher command is needed.
+With Pi Child 0.15.0+ and pi-context enabled in the parent, open **/pi-child → Pi Context**, choose an existing preset such as **Bundled · Worker** and confirm. This changes the child’s preset without changing the parent, even on the same model. Choose **Default** to clear the override. Resolution order is **agent role → exact model → Default**.
 
-Alternatively, choose **/pi-context → Presets → Agent assignments → pi-child → Bundled · Worker** and confirm. A launcher requesting the `pi-child` role uses Worker without changing the parent, even on the same model. Select **Default** on the agent row to remove its override. Resolution order is **agent role → exact model → Default**. **+ Assign agent** accepts another launcher's case-sensitive role, not a command or executable path.
+For launchers without a preset picker, open **/pi-context → Presets**, press **a → Assign by agent role** and enter the launcher’s case-sensitive role, not a command or executable path. Choose a preset or **Default** to clear the override.
 
 Worker does not disable extensions by default: provider requirements and installation paths vary. For a leaner worker, highlight **Bundled · Worker**, press **a → Customize**, name the copy and open **Extensions**. Keep the child's provider (e.g. pi-claude-bridge) and branch guard. Disable parent-only tools such as review, task tracking, delegation and interactive browser or UI extensions. Press **Ctrl+S**, then assign the copy to **pi-child**. This leaves the parent's extensions unchanged.
 
@@ -242,7 +242,7 @@ Enable pi-context as a user extension in the child. When the selected preset dis
 
 #### Dedicated pi-review preset
 
-Enable pi-context 0.28.0+ in Pi’s user settings. Open **/pi-review → Pi Context**, choose **Bundled · Reviewer** and confirm. If your version of pi-review doesn’t show that row, make the same assignment under **/pi-context → Presets → Agent assignments → pi-review → Bundled · Reviewer**.
+Enable pi-context 0.28.0+ in Pi’s user settings. Open **/pi-review → Pi Context**, choose **Bundled · Reviewer** and confirm. If that row is missing, use **Assign by agent role** with `pi-review`.
 
 The `pi-review` role overrides the review model’s preset without changing the parent or `pi-child`. Choosing **Default** clears the override and follows the model assignment, if any. It doesn’t force standalone reviews.
 
