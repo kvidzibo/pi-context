@@ -24,6 +24,10 @@ Requires Node.js 22.19+ and Pi 1.5.0+. Restart Pi after installing. After editin
 
 Run **`/pi-context`** to open Presets. **Tab** and **Shift+Tab** switch sections. **↑/↓** move, **p** toggles the side preview (at least 80 columns; opens the reader on narrower terminals), **v** reads the full selection, and **Esc** goes back or closes. Startup and bundled rules preview on the right when at least 40 columns remain beside the full list, otherwise below it. If the pane is too short for the full rule, the preview stays below. A manual **p** choice carries across tabs until you close the menu. Live has a separate preview, on by default.
 
+### Project audit
+
+Run **`/audit`** for a project audit, or narrow the scope with `/audit performance` or `/audit last 5 sessions`. The [prompt template](prompts/audit.md) asks Pi to check relevant prior sessions and Git history against the current implementation. It updates an existing root `AUDIT.md` without applying fixes. If the file is missing, Pi reports in chat only. The prompt runs only when invoked, not as a preset rule.
+
 ### Startup breakdown
 
 At interactive Pi startup, a table shows the active preset and its estimated tokens. **Extension tools** groups declarations by source; **Prompt context** includes the base prompt and rules, instruction files, skills, startup messages and core tools. Parentheses show tool counts. Bars share one scale. Each side shows up to eight sources, largest first, with all sources in the totals. Below 80 columns the sections stack. Run **`/pi-context`** and press **Tab** to inspect Startup.

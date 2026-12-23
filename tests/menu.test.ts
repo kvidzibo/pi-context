@@ -232,13 +232,12 @@ test("group toggles skip New rules and save only individually acknowledged choic
     " ", up, " ", " ", down, "\r", "p", "\x13");
   await app.command();
   const screens = app.menus.join("\n");
-  assert.match(screens, /▸ Development +· +7 new +\d+ +0\/7/);
+  assert.match(screens, /▸ Development +· +6 new +\d+ +0\/6/);
   assert.match(screens, /Smallest correct change +16 +○ New/);
   assert.match(screens, /Visual drafts +\d+ +○ New/);
-  assert.match(screens, /AUDIT\.md during audits +\d+ +○ New/);
-  assert.match(screens, /▾ Development +· +6 new +\d+ +0\/7.*\n +› +Smallest correct change +16 +○ Off/);
-  assert.match(screens, /› +▾ Development +· +6 new +\d+ +1\/7/);
-  assert.match(screens, /▾ Development +· +6 new +\d+ +1\/7.*\n +› +Smallest correct change +16 +● On/);
+  assert.match(screens, /▾ Development +· +5 new +\d+ +0\/6.*\n +› +Smallest correct change +16 +○ Off/);
+  assert.match(screens, /› +▾ Development +· +5 new +\d+ +1\/6/);
+  assert.match(screens, /▾ Development +· +5 new +\d+ +1\/6.*\n +› +Smallest correct change +16 +● On/);
   assert.doesNotMatch(screens, /Inspect the implementation +\d+ +(○ Off|● On)/);
   assert.match(screens, /Make the smallest correct change\. Preserve unrelated work\./);
   const settings = join(dir, "context-settings.json");
