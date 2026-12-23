@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isAbsolute } from "node:path";
 import { DefaultPackageManager, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { Preset } from "./preferences.ts";
 import { real, selfPaths } from "./reload.ts";
@@ -13,6 +14,7 @@ interface LaunchRequest {
   role: string;
   model: string;
   cwd: string;
+  providerExtensions?: string[];
   reply: (plan: Promise<LaunchPlan | undefined>) => void;
 }
 
@@ -22,12 +24,30 @@ export function fingerprint(preset: Preset) {
   return createHash("sha256").update(JSON.stringify(preset)).digest("hex");
 }
 
-export async function launchPlan({ role, model, cwd }: Omit<LaunchRequest, "reply">, agentDir: string,
+// Extension factories can register providers dynamically. Don't run them to
+// guess which one owns the model, or load a fallback's provider on every attempt.
+function providerPaths(provider: string, mappings: string[]) {
+  const paths = new Set<string>();
+  for (const mapping of mappings) {
+    const match = /^([^=/\s]+)=(.+)$/.exec(mapping);
+    if (!match || !isAbsolute(match[2])) throw new Error("Expected --provider-extension PROVIDER=/absolute/path");
+    if (match[1] === provider) paths.add(real(match[2]));
+  }
+  return paths;
+}
+
+export async function launchPlan({ role, model, cwd, providerExtensions = [] }: Omit<LaunchRequest, "reply">, agentDir: string,
   presets: Preset[], isSelf: (path: string) => boolean): Promise<LaunchPlan | undefined> {
   const preset = selectPreset(presets, model, role);
+  const isolated = preset?.launchExtensions === "providers";
+  if (providerExtensions.length && (!isolated || !model)) {
+    throw new Error("--provider-extension requires a provider-only preset and a provider/id model.");
+  }
   if (!preset) return;
   const result = { fingerprint: fingerprint(preset) };
-  if (!preset.disabledExtensions.length) return result;
+  if (!isolated && !preset.disabledExtensions.length) return result;
+  const provider = model.split("/")[0];
+  const required = providerPaths(provider, providerExtensions);
 
   // Explicit -e bypasses project trust. Resolve only user resources, without
   // running factories or installing missing packages. Pi's package manager
@@ -44,7 +64,14 @@ export async function launchPlan({ role, model, cwd }: Omit<LaunchRequest, "repl
   const extensions = resources.extensions
     .filter(r => r.enabled && r.metadata.scope === "user")
     .map(r => r.path)
-    .filter(path => path.startsWith("builtin:") || isSelf(real(path)) || !disabled.has(real(path)));
+    .filter(path => {
+      if (path.startsWith("builtin:")) return !isolated || (provider === "llama.cpp" && path === "builtin:llama.cpp");
+      const key = real(path);
+      if (isSelf(key)) return true;
+      if (disabled.has(key)) return false;
+      return !isolated || required.delete(key);
+    });
+  if (required.size) throw new Error("Provider extension not enabled at user scope or excluded by preset: " + [...required].join(", "));
   if (!extensions.some(path => isSelf(real(path)))) {
     throw new Error("Filtered launches require pi-context enabled in user settings.");
   }

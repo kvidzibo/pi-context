@@ -17,15 +17,18 @@ function isContext(path: string) {
 }
 
 export async function launch(args: string[]) {
-  const { values: { role, model = process.env.PI_CHILD_MODEL } } = parseArgs({
-    args: args.slice(1), options: { role: { type: "string" }, model: { type: "string" } },
+  const { values: { role, model = process.env.PI_CHILD_MODEL, "provider-extension": providerExtensions } } = parseArgs({
+    args: args.slice(1), options: { role: { type: "string" }, model: { type: "string" },
+      "provider-extension": { type: "string", multiple: true } },
   });
-  if (args[0] !== "launch" || !role) throw new Error("Usage: pi-context launch --role NAME [--model PROVIDER/ID]");
+  if (args[0] !== "launch" || !role) {
+    throw new Error("Usage: pi-context launch --role NAME [--model PROVIDER/ID] [--provider-extension PROVIDER=PATH]");
+  }
   roleKey(role);
   if (model !== undefined && !/^[^/\s]+\/\S+$/.test(model)) throw new Error("Expected a provider/id model.");
   const agentDir = getAgentDir();
   const { presets } = await readCatalog(join(agentDir, "context-settings.json"), agentDir);
-  const plan = await launchPlan({ cwd: process.cwd(), role, model: model ?? "" }, agentDir, presets, isContext);
+  const plan = await launchPlan({ cwd: process.cwd(), role, model: model ?? "", providerExtensions }, agentDir, presets, isContext);
   const env = { PI_CONTEXT_ROLE: role, PI_CONTEXT_FINGERPRINT: plan?.fingerprint ?? "" };
   if (!plan) return { args: [], env };
 

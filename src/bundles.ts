@@ -31,6 +31,7 @@ export function portablePreset(p: Preset, agentDir: string) {
     preset.agents = "original";
     omitted.push("personal AGENTS.md choice (use original)");
   }
+  if (p.launchExtensions) preset.launchExtensions = p.launchExtensions;
   if (p.bundledRules?.length) preset.bundledRules = p.bundledRules;
   if (p.codemode) preset.codemode = { maxOutputTokens: p.codemode.maxOutputTokens };
   for (const path of p.disabledExtensions) {

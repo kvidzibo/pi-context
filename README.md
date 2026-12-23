@@ -94,7 +94,7 @@ Each estimate projects startup for the **same current model and project**, inclu
 
 **Bundled · Worker** ships in [presets/worker.json](presets/worker.json) for [implementation workers](#agent-presets). It keeps project instructions, omits global AGENTS.md and adds rules for scoped changes, verification, concurrent work and security. Worker shortens the built-in Read, Bash, Edit and Write descriptions without changing their schemas. It skips the standard five-tool summary and Pi documentation block only on exact matches. Custom tool lists and changed docs remain visible. The [Worker rules](instructions/worker.md) ask the child to report results and leave delegation, worktrees, commits, review, pushes, PRs and merges to the parent. These are prompt instructions, not permission controls.
 
-**Bundled · Reviewer** ships in [presets/reviewer.json](presets/reviewer.json) for [pi-review](#dedicated-pi-review-preset). It omits global AGENTS.md and adds **Challenge assumptions** and **Protect secrets** to pi-review’s own prompt. It includes no implementation, delegation or Git automation rules.
+**Bundled · Reviewer** ships in [presets/reviewer.json](presets/reviewer.json) for [pi-review](#dedicated-pi-review-preset). It omits global AGENTS.md, protects secrets and adds two [static review checks](instructions/reviewer.md) to pi-review’s prompt: compare behavior against the pinned base and trace suspected failures through callers and guards. Both checks are on by default. For a shorter version, **Customize** the preset and turn off **Instructions → Reviewer → Trace failure paths**. Neither version includes implementation, delegation or Git automation rules.
 
 Press Enter to inspect a read-only bundle. Assign it directly to follow all package updates, or press **a** and choose:
 
@@ -149,7 +149,7 @@ Overrides are stored in `context-settings.json` by tool name and registered sour
 
 ### Instructions
 
-**Bundled rules** are off by default. Edit a named preset, open **Instructions** and press **Enter** to expand a [group](instructions/): Development, Reasoning, Communication, Verification, Git, Environment, [Security](instructions/security.md), Delegation or [Worker](instructions/worker.md). Highlight a rule to preview it beside or below the list, or press **v** for the full text. The token estimate is for the entire row, even when off; the preset total reflects your selections. Enabling automatic merges, pushes, or version bumps asks for confirmation.
+**Bundled rules** are off by default. Edit a named preset, open **Instructions** and press **Enter** to expand a [group](instructions/): Development, Reasoning, Communication, Verification, Git, Environment, [Security](instructions/security.md), Delegation, [Worker](instructions/worker.md) or [Reviewer](instructions/reviewer.md). Highlight a rule to preview it beside or below the list, or press **v** for the full text. The token estimate is for the entire row, even when off; the preset total reflects your selections. Enabling automatic merges, pushes, or version bumps asks for confirmation.
 
 **New** rules are disabled. Press **Enter** or **Space** on a **New** rule to mark it **Off** without enabling it. Press again to enable it. Reading or previewing a rule leaves it **New**. **Ctrl+S** saves your choices per preset.
 
@@ -202,15 +202,14 @@ Choose **Presets → Agent assignments → pi-child → Bundled · Worker** and 
 
 Worker does not disable extensions by default: provider requirements and installation paths vary. For a leaner worker, highlight **Bundled · Worker**, press **a → Customize**, name the copy and open **Extensions**. Keep the child's provider (e.g. pi-claude-bridge) and branch guard. Disable parent-only tools such as review, task tracking, delegation and interactive browser or UI extensions. Press **Ctrl+S**, then assign the copy to **pi-child**. This leaves the parent's extensions unchanged.
 
-Enable pi-context as a user extension in the child. When the selected preset disables extensions, the launcher uses `--no-extensions` and explicit `-e` paths **before any worker extension runs**. The list includes pi-context, enabled user extensions minus exclusions, and enabled Pi built-ins. Project extensions and project extension overrides are not included, even in trusted folders: passing a project path as `-e` would bypass Pi's trust check. Keep any required provider enabled at user scope. If Pi needs to install a user package, resolve it with a normal Pi startup before retrying the filtered launch. The launcher retains its own guard. Without exclusions, normal Pi discovery applies. Neither path writes Pi settings.
+Enable pi-context as a user extension in the child. When the selected preset disables extensions, the launcher uses `--no-extensions` and explicit `-e` paths **before any worker extension runs**. The list includes pi-context, enabled user extensions minus exclusions, and enabled Pi built-ins. Project extensions and project extension overrides are not included, even in trusted folders: passing a project path as `-e` would bypass Pi's trust check. Keep any required provider enabled at user scope. If Pi needs to install a user package, resolve it with a normal Pi startup before retrying the filtered launch. The launcher retains its own guard. Without exclusions, normal Pi discovery applies unless the preset restricts launches to providers, as Reviewer does below. Neither path writes Pi settings.
 
 #### Dedicated pi-review preset
 
 With [pi-review’s worker launcher](https://github.com/kvidzibo/pi-review/pull/48), you can give reviewers their own rules without changing the parent or `pi-child`, even when they share a model. Installing pi-context alone does not opt in.
 
 1. Enable pi-context in Pi’s user settings. Choose **/pi-context → Presets → Agent assignments → pi-review → Bundled · Reviewer** and confirm.
-2. The bundle leaves extension discovery unchanged because provider paths vary. To prevent unrelated extensions from starting, highlight **Bundled · Reviewer**, press **a → Customize** and name the copy. Under **Extensions**, keep the provider extensions for the reviewer and any fallback model. Disable parent-only extensions such as pi-review itself, task tracking and delegation. Press **Ctrl+S** and assign the copy to **pi-review** instead. Don’t apply the exclusions globally.
-3. In **/pi-review → Edit raw JSON**, add this field to the existing `review.json` in Pi’s agent directory:
+2. In **/pi-review → Edit raw JSON**, add this field to the existing `review.json` in Pi’s agent directory:
 
 ```json
 {
@@ -218,7 +217,22 @@ With [pi-review’s worker launcher](https://github.com/kvidzibo/pi-review/pull/
 }
 ```
 
-If `pi-context` isn’t on PATH, use the absolute Node invocation [below](#launch-cli) with `pi-review` as the role. If you customized the extension list, check the filtered plan: run `pi-context launch --role pi-review --model provider/id` in the reviewed worktree with the actual model ID. Look for `--no-extensions` and `-e` paths for pi-context and the required provider extension, but not the disabled extensions. Pi-review supplies its own review tools. Remove `launchArgsCommand` to return to standalone reviews.
+Reviewer sets `"launchExtensions": "providers"`. The launcher disables discovery before startup and loads only its verifier, pi-context and any selected provider extension. Pi-review adds its own worker and review tools. This does not change interactive Pi sessions. Providers that need no extension work with the command above. Pi’s enabled `builtin:llama.cpp` is included only for `llama.cpp` models.
+
+**For an extension-backed provider**, add `--provider-extension` and `PROVIDER=/absolute/path/to/entrypoint` as separate arguments. For example, replace the path below with the enabled user extension’s entry point:
+
+```json
+{
+  "launchArgsCommand": [
+    "pi-context", "launch", "--role", "pi-review",
+    "--provider-extension", "claude-bridge=/absolute/path/to/pi-claude-bridge/index.ts"
+  ]
+}
+```
+
+Use the provider ID before the first `/` in `provider/model`. Repeat the pair for a fallback provider. Each attempt loads only its matching paths. The launcher never runs extensions to guess their providers. A matching path must be enabled at user scope and not excluded by the preset; a project-only path cannot be promoted. Only name trusted extensions: they run as your user.
+
+To check the plan, run the same command with `--model provider/id` in the reviewed worktree. Look for `--no-extensions` and the expected `-e` paths. If `pi-context` isn’t on PATH, use the absolute Node invocation [below](#launch-cli) with `pi-review` as the role. Remove `launchArgsCommand` to return to standalone reviews.
 
 #### Launch CLI
 
@@ -236,7 +250,7 @@ To inspect a plan, run `pi-context launch --role reviewer --model provider/id` i
 
 Stdout is a single JSON object. Append its `args` array to Pi's command line and merge its `env` strings into the child environment. Never evaluate the output as shell code. Assigned presets include a verifier extension: if the preset changed or pi-context did not load, it stops the first input before model dispatch. Default uses normal discovery. On nonzero exit, report stderr and do not launch. The command reads saved settings, not an open editor draft.
 
-**In-process integration (including pi-child 0.3):** enable pi-context in the parent as well. Emit `pi-context:launch-v1` on `pi.events` with `{ role, model, cwd, reply }` (exact `provider/id`, absolute child directory). The listener calls `reply` synchronously with a promise for `{ fingerprint: string, extensions?: string[] }` or `undefined` for Default. No listener means no integration. Propagate errors instead of retrying unfiltered. For a plan, set `PI_CONTEXT_ROLE` and `PI_CONTEXT_FINGERPRINT` on the child only. If `extensions` is present, use the explicit list above. Before accepting input, emit `pi-context:active-v1` with `{ reply }` in the child and require a synchronous reply matching the fingerprint. This detects a missing extension or a preset changed during startup. Setting the role alone selects instructions but cannot undo extension initialization.
+**In-process integration (including pi-child 0.3):** enable pi-context in the parent as well. Emit `pi-context:launch-v1` on `pi.events` with `{ role, model, cwd, reply }` (exact `provider/id`, absolute child directory). For a provider-only preset, optionally include `providerExtensions` (an array of the same `PROVIDER=PATH` strings as the CLI). The listener calls `reply` synchronously with a promise for `{ fingerprint: string, extensions?: string[] }` or `undefined` for Default. No listener means no integration. Propagate errors instead of retrying unfiltered. For a plan, set `PI_CONTEXT_ROLE` and `PI_CONTEXT_FINGERPRINT` on the child only. If `extensions` is present, use the explicit list above. Before accepting input, emit `pi-context:active-v1` with `{ reply }` in the child and require a synchronous reply matching the fingerprint. This detects a missing extension or a preset changed during startup. Setting the role alone selects instructions but cannot undo extension initialization.
 
 ### Request capture
 

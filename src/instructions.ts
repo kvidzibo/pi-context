@@ -28,7 +28,7 @@ export function bundledProfileText(path: string) {
   return profileTexts.get(path)!;
 }
 
-const groups = ["Development", "Reasoning", "Communication", "Verification", "Git", "Environment", "Security", "Delegation", "Worker"];
+const groups = ["Development", "Reasoning", "Communication", "Verification", "Git", "Environment", "Security", "Delegation", "Worker", "Reviewer"];
 
 // Frozen at the introduction of New. Older presets already treated these IDs
 // as On or Off. Do not extend this list when adding rules.

@@ -57,7 +57,9 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     const question = model ? `Assign ${p.name} to ${terminalSafe(model)}?`
       : action === "Customize" ? `Customize ${p.name}? Untouched settings follow package updates.`
       : `Duplicate ${p.name} as an independent copy?`;
-    return confirmAction(ctx, [question, `Global AGENTS.md: ${p.agents}.`, ...automation(p).map(a => a.text)].join("\n"), action);
+    const lines = [question, `Global AGENTS.md: ${p.agents}.`];
+    if (p.launchExtensions === "providers") lines.push("Worker launches: pi-context and provider only. Use --provider-extension for custom providers.");
+    return confirmAction(ctx, [...lines, ...automation(p).map(a => a.text)].join("\n"), action);
   }
   async function edit(preset?: Preset, copy?: "Customize" | "Duplicate") {
     const linked = copy === "Customize";
@@ -248,6 +250,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         overridden.size && "Override: " + [...overridden.keys()].join(", "),
         p.descriptions?.length && "Saved description overrides: " + p.descriptions.length,
         p.codemode && "Codemode output limit: " + p.codemode.maxOutputTokens.toLocaleString("en-US") + " tokens",
+        p.launchExtensions === "providers" && "Worker launches: pi-context and provider only",
         "Rule files: " + (p.rules === "auto" ? "match model" : p.rules.join(", ") || "none"),
         p.bundledRules?.length && "Bundled rules: " + selectedRules(p.bundledRules).size,
         "Global AGENTS.md: " + (globalProfile(p.agents)?.label ?? p.agents), "Disabled extensions: "];
@@ -313,6 +316,9 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       }
       if (nav.tab === "Instructions" && pi.getCommands().some(c => c.source === "extension" && c.name === "pi-model-rules")) {
         panel.note = "Standalone pi-model-rules controls injection. Disable it and reload to use pi-context settings.";
+      }
+      if (draft?.launchExtensions === "providers" && nav.tab === "Extensions") {
+        panel.note = "Worker launches only load pi-context and the provider. Use --provider-extension for custom providers.";
       }
       if (draft && nav.tab !== "Startup") {
         const { chars, overridden } = await controls.estimate(ctx, draft);

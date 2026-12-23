@@ -52,6 +52,8 @@ export interface Preset {
   /** "auto", "original", "off", a bundled profile ID, or a Markdown filename. */
   agents: string;
   disabledExtensions: string[];
+  /** Restrict worker launches, not interactive Pi sessions. */
+  launchExtensions?: "providers";
 }
 
 export function defaultPreset(): Preset {
@@ -95,6 +97,7 @@ export function validPresets(value: unknown, bundledModels: BundleModels = {}): 
     (p.codemode === undefined || (Number.isSafeInteger(p.codemode?.maxOutputTokens) && p.codemode.maxOutputTokens > 0)) &&
     (p.bundledRules === undefined || validBundledRules(p.bundledRules)) &&
     (p.knownBundledRules === undefined || (Array.isArray(p.knownBundledRules) && p.knownBundledRules.every(isEditor))) &&
+    (p.launchExtensions === undefined || p.launchExtensions === "providers") &&
     validAgents(p.agents) &&
     Array.isArray(p.disabledExtensions) && p.disabledExtensions.every((v: unknown) => isEditor(v) && isAbsolute(v)));
 }
