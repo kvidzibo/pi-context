@@ -47,7 +47,7 @@ This is a projection before the first request (about four characters per token),
 
 In a local preset, open **Extensions → builtin:codemode → Output limit**. Press **Enter** to choose Pi default, 1,000, 2,000, 5,000 or a custom positive whole number of tokens. **Ctrl+S** saves the preset. No reload is needed for this setting.
 
-**Bundled · Minimal** uses 2,000 tokens per script (`"codemode": { "maxOutputTokens": 2000 }`). Use **Presets → a → Customize** to change the limit while following other bundle updates. Default and existing presets without this setting inherit Pi’s default (currently 10,000). This does not enable Codemode.
+**Bundled · Minimal** and **Bundled · Worker** use 2,000 tokens per script (`"codemode": { "maxOutputTokens": 2000 }`). Use **Presets → a → Customize** to change the limit while following other bundle updates. Default and existing presets without this setting inherit Pi’s default (currently 10,000). This does not enable Codemode.
 
 The limit applies to returned text, not images, individual nested calls or direct tools. Pi estimates four characters per token, keeps the start and end of long output, and saves the full text to a temporary file. The notice adds a few tokens. An explicit first-line `// @options: {"max_output_tokens": 5000}` overrides the preset; a timeout alone preserves the preset limit.
 
@@ -74,7 +74,9 @@ Each estimate projects startup for the **same current model and project**, inclu
 
 **Bundled · Minimal** ships in [presets/minimal.json](presets/minimal.json). It leaves project instructions in place but omits global AGENTS.md, shortens Codemode’s description while keeping Pi’s rule for batching calls and filtering output, and enables development rules including **automatic local merges, version bumps, pushes and PR creation**. Its seven startup exclusions require exact matches. Your tool list and Pi version affect the savings; it can be larger than Default.
 
-Press Enter to inspect the read-only bundle. Assign it directly to follow all package updates, or press **a** and choose:
+**Bundled · Worker** ships in [presets/worker.json](presets/worker.json) for [implementation workers](#agent-presets). It keeps project instructions, omits global AGENTS.md and adds rules for scoped changes, verification, concurrent work and security. The [Worker rules](instructions/worker.md) ask the child to report results and leave delegation, worktrees, commits, review, pushes, PRs and merges to the parent. These are prompt instructions, not permission controls.
+
+Press Enter to inspect a read-only bundle. Assign it directly to follow all package updates, or press **a** and choose:
 
 - **Customize** creates a linked local preset. Name it, edit it, press **Ctrl+S** and assign it to a model. For example, changing the Codemode limit and disabling one rule leaves all other settings, including new rules, linked to Minimal.
 - **Duplicate** makes an independent copy of the current settings. Existing local presets stay independent. Duplicating or exporting a linked preset uses its effective settings, not the link.
@@ -126,7 +128,7 @@ Overrides are stored in `context-settings.json` by tool name and registered sour
 
 ### Instructions
 
-**Bundled rules** are off by default. Edit a named preset, open **Instructions** and press **Enter** to expand a [group](instructions/): Development, Reasoning, Communication, Verification, Git, Environment, [Security](instructions/security.md) or Delegation. Press **Enter** or **Space** on a rule to toggle it. On a group, **Space** enables all its rules (or disables all if already full). Highlight a rule to read its text below the list, or press **v** for the full text. **p** toggles a side preview on wide terminals. The token estimate is for the entire row, even when off; the preset total reflects your selections. Enabling automatic merges, pushes, or version bumps asks for confirmation.
+**Bundled rules** are off by default. Edit a named preset, open **Instructions** and press **Enter** to expand a [group](instructions/): Development, Reasoning, Communication, Verification, Git, Environment, [Security](instructions/security.md), Delegation or [Worker](instructions/worker.md). Press **Enter** or **Space** on a rule to toggle it. On a group, **Space** enables all its rules (or disables all if already full). Highlight a rule to read its text below the list, or press **v** for the full text. **p** toggles a side preview on wide terminals. The token estimate is for the entire row, even when off; the preset total reflects your selections. Enabling automatic merges, pushes, or version bumps asks for confirmation.
 
 **New** means disabled and not yet toggled in this preset. Groups show how many rules are new. Ordinary rules switch between **On** and **Off**. **Ctrl+S** saves your choices per preset.
 
@@ -169,7 +171,9 @@ Pi loads extensions **before** the model is available to pi-context. A fresh sta
 
 ### Agent presets
 
-To give workers different context even on the same model, save a preset such as **Worker**, then choose **Presets → Agent assignments → pi-child → Worker**. With pi-child 0.3.0 or later, the next child uses Worker without changing the parent. Select **Default** on the agent row to remove its override. Resolution order is **agent role → exact model → Default**. **+ Assign agent** accepts another launcher's case-sensitive role, not a command or executable path.
+Choose **Presets → Agent assignments → pi-child → Bundled · Worker** and confirm. With pi-child 0.3.0 or later, the next child uses Worker without changing the parent, even on the same model. Select **Default** on the agent row to remove its override. Resolution order is **agent role → exact model → Default**. **+ Assign agent** accepts another launcher's case-sensitive role, not a command or executable path.
+
+Worker does not disable extensions by default: provider requirements and installation paths vary. For a leaner worker, highlight **Bundled · Worker**, press **a → Customize**, name the copy and open **Extensions**. Keep the child's provider (e.g. pi-claude-bridge) and branch guard. Disable parent-only tools such as review, task tracking, delegation and interactive browser or UI extensions. Press **Ctrl+S**, then assign the copy to **pi-child**. This leaves the parent's extensions unchanged.
 
 Install pi-context as an enabled user extension in both processes. When the selected preset disables extensions, the launcher uses `--no-extensions` and explicit `-e` paths **before any worker extension runs**. The list includes pi-context, enabled user extensions minus exclusions, and enabled Pi built-ins. Project extensions and project extension overrides are not included, even in trusted folders: passing a project path as `-e` would bypass Pi's trust check. Keep any required provider enabled at user scope. If Pi needs to install a user package, resolve it with a normal Pi startup before retrying the filtered launch. The launcher retains its own guard. Without exclusions, normal Pi discovery applies. Neither path writes Pi settings.
 
