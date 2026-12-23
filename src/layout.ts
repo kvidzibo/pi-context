@@ -295,9 +295,16 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   if (split && current) {
     info.push(accent(theme.bold(fit(terminalSafe(current.label), right))),
       ...wrapTextWithAnsi(muted(terminalSafe(current.source)), right), "");
-    // The source path is also in the footer. Drop it before crowding out choices.
+    // Reserve space for each choice. Shorten the path before hiding it;
+    // the full source is always available in the reader.
     if (current.ruleOptions && maxCount - info.length <= current.ruleOptions.length) {
-      info.length = maxCount > current.ruleOptions.length ? 1 : 0;
+      const room = maxCount - current.ruleOptions.length;
+      info.length = room > 0 ? 1 : 0;
+      if (room > 1) {
+        const path = terminalSafe(shortPath(current.source));
+        const source = visibleWidth(path) <= right ? path : ["…", ...path.split(sep).slice(-2)].join(sep);
+        info.push(muted(fit(source, right)));
+      }
     }
     const lines = current.ruleOptions ? optionLines(current.ruleOptions, right, maxCount - info.length, fullView)
       : wrapTextWithAnsi(previewText(), right);

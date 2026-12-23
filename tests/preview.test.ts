@@ -203,12 +203,16 @@ test("rule previews bold only the selected option in the footer, side pane and r
   const panel = await modelPanel(ctx, dir, preset, new Set(["group:git"]));
   const nav: Navigation = { tab: "Instructions", selected: { Instructions: "rule:git/automatic-push-and-pr" }, split: true };
   const git = panel.items.find(item => item.id === "group:git")!;
-  git.children!.find(item => item.id === nav.selected.Instructions)!.source = "/long/path".repeat(8);
+  git.children!.find(item => item.id === nav.selected.Instructions)!.source = join("/long/path".repeat(6), "instructions", "git.md");
   for (const [rows, columns, split] of [[24, 90, true], [21, 90, true], [14, 100, false]] as const) {
     const menu = await layoutMenu({ ...nav, split }, panel, style, rows);
     const compact = menu.render(columns).join("\n");
     assert.ok(compact.includes("1. Explicit approval"));
     assert.ok(compact.includes(style.bold("2. Automatic after review")));
+    if (split) {
+      const pane = compact.split("\n").map(line => line.split("│")[1]?.trim()).join("");
+      assert.ok(pane.includes(join("instructions", "git.md")), pane);
+    }
     assert.match(stripVTControlCharacters(compact), /v full view|v to read/);
   }
   const menu = await layoutMenu(nav, panel, style, 24);
