@@ -18,8 +18,12 @@ try {
     process.env.PI_OFFLINE = "1";
     const stdout = process.stdout.write.bind(process.stdout);
     process.stdout.write = process.stderr.write.bind(process.stderr);
+    // Pi doesn't re-export its CLI factory list (including llama.cpp) from the SDK.
+    // Resolve the sibling module from the same host, never from the current project.
+    const sdk = host.esmResolve("@earendil-works/pi-coding-agent");
+    const { builtInExtensions } = await import(new URL("./extensions/index.js", sdk));
     const { exportContext } = await loader.import("../src/export-cli.ts");
-    const yaml = await exportContext(process.argv.slice(3));
+    const yaml = await exportContext(process.argv.slice(3), builtInExtensions);
     if (yaml) stdout(yaml);
   } else {
     const { launch } = await loader.import("../src/cli.ts");

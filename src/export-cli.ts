@@ -4,9 +4,8 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import {
-  createAgentSessionFromServices, createAgentSessionServices, createCodemodeExtension, createMcpExtension,
-  createToolSearchExtension, DefaultPackageManager, getAgentDir, SessionManager, SettingsManager,
-  type ExtensionCommandContext, type LoadExtensionsResult,
+  createAgentSessionFromServices, createAgentSessionServices, DefaultPackageManager, getAgentDir, SessionManager, SettingsManager,
+  type ExtensionCommandContext, type InlineExtension, type LoadExtensionsResult,
 } from "@earendil-works/pi-coding-agent";
 import { requestText } from "./capture.ts";
 import { namedPreset, presetNames, readCatalog } from "./catalog.ts";
@@ -60,7 +59,7 @@ async function choosePreset(names: string[]) {
   }
 }
 
-export async function exportContext(args: string[]) {
+export async function exportContext(args: string[], extensionFactories: InlineExtension[]) {
   const { values: { preset: requested, model, output } } = parseArgs({ args, options: {
     preset: { type: "string" }, model: { type: "string" }, output: { type: "string" },
   } });
@@ -82,13 +81,8 @@ export async function exportContext(args: string[]) {
   const [failure] = settings.drainErrors();
   if (failure) throw failure.error;
   const settingsManager = SettingsManager.inMemory(settings.getGlobalSettings(), { projectTrusted: false });
-  const extensionFactories = [
-    { name: "codemode", factory: createCodemodeExtension(), builtin: true, replaceable: true },
-    { name: "tool-search", factory: createToolSearchExtension(), builtin: true, replaceable: true },
-    { name: "mcp", factory: createMcpExtension(), builtin: true, replaceable: true },
-  ];
   const manager = new DefaultPackageManager({ cwd, agentDir, settingsManager,
-    builtinExtensions: extensionFactories.map(e => e.name) });
+    builtinExtensions: extensionFactories.flatMap(e => typeof e !== "function" && e.builtin ? [e.name] : []) });
   const { extensions } = await manager.resolve(async () => "skip");
   const additionalExtensionPaths = extensions.filter(r => r.enabled && r.metadata.scope === "user" &&
     !preset?.disabledExtensions.includes(real(r.path))).map(r => r.path);

@@ -37,7 +37,7 @@ pi-context export --preset Default
 
 The picker uses stderr. Without `--output`, stdout is [Normalized YAML](#output-formats). With `--output`, the CLI creates a new `.yml` or `.yaml` file (mode `0600`) and refuses to overwrite it. Use `--model` to select a specific model instead of Pi's default. See [Launch CLI](#launch-cli) if the executable or Pi dependencies aren't on PATH.
 
-The CLI starts a fresh in-memory Pi SDK session. It reads project instructions and loads enabled user extensions (excluding those disabled by the preset), Codemode, tool search and MCP. **Startup hooks run** and may have side effects, such as connecting to configured MCP servers. The CLI waits up to 10 seconds for built-in MCP startup and reports connection failures or a timeout in `warnings`. It skips project-local extensions and settings, doesn't install missing packages, and doesn't submit a prompt. For the tools and extensions already loaded in an interactive session, use the Pi command instead.
+The CLI starts a fresh in-memory Pi SDK session. It reads project instructions and loads Pi's enabled built-ins (including llama.cpp, Codemode, tool search and MCP) and user extensions, excluding those disabled by the preset. **Startup hooks run** and may have side effects, such as connecting to configured MCP servers. The CLI waits up to 10 seconds for built-in MCP startup and reports connection failures or a timeout in `warnings`. It skips project-local extensions and settings, doesn't install missing packages, and doesn't submit a prompt. For the tools and extensions already loaded in an interactive session, use the Pi command instead.
 
 **In Pi**, run **`/pi-context export`** to choose a saved preset, or type its full name without quotes:
 

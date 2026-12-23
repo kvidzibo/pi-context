@@ -45,6 +45,25 @@ test("CLI uses role before model, defaults to discovery and fails on invalid set
   assert.match(failed.stderr, /Invalid presets/);
 });
 
+test("CLI uses Pi's offline llama.cpp catalog for default and explicit models", async t => {
+  const home = await mkdtemp(join(tmpdir(), "context-llama-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const provider = "llama.cpp", baseUrl = "http://127.0.0.1:1";
+  const models = ["first", "second"].map(id => ({
+    id, name: id, provider, api: "openai-completions", baseUrl, reasoning: false, input: ["text"],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 16384, maxTokens: 4096,
+  }));
+  await writeFile(join(home, "models-store.json"), JSON.stringify({ [provider]: { models } }));
+  await writeFile(join(home, "settings.json"), JSON.stringify({ defaultProvider: provider, defaultModel: "second" }));
+  for (const [id, ...args] of [["second"], ["first", "--model", "llama.cpp/first"]]) {
+    const result = spawnSync(process.execPath, [bin, "export", "--preset", "Default", ...args],
+      { cwd: home, timeout: 15000, encoding: "utf8", env: { HOME: home, PATH: process.env.PATH,
+        PI_CODING_AGENT_DIR: home, PI_PACKAGE_DIR: getPackageDir(), LLAMA_BASE_URL: baseUrl } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(parse(result.stdout).request.model, `llama.cpp/${id}`);
+  }
+});
+
 test("CLI exports startup YAML with only trusted, preset-enabled extensions", async t => {
   const home = await realpath(await mkdtemp(join(tmpdir(), "context-export-")));
   t.after(() => rm(home, { recursive: true, force: true }));
