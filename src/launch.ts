@@ -32,7 +32,9 @@ export function registerLauncher(pi: ExtensionAPI, agentDir: string, catalog: ()
     if (failure) throw failure.error;
     const manager = new DefaultPackageManager({ cwd, agentDir, settingsManager,
       builtinExtensions: ["llama.cpp", "codemode", "tool-search", "mcp"] });
-    const resources = await manager.resolve(async () => "skip");
+    // The child might install a missing package during discovery, but its
+    // extensions would still be absent from an already-built explicit list.
+    const resources = await manager.resolve(async () => "error");
     const self = selfPaths(pi);
     const disabled = new Set(preset.disabledExtensions.map(real));
     const extensions = resources.extensions

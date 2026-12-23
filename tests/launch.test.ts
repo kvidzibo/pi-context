@@ -54,4 +54,18 @@ test("filtered Pi startup runs only enabled user factories, before the first inp
   assert.doesNotMatch(stderr, /interactive preset reload/);
   await assert.rejects(readFile(join(dir, "unexpected")), { code: "ENOENT" });
   assert.equal(await readFile(join(agent, "settings.json"), "utf8"), settings);
+
+  // Online, normal Pi discovery would install a missing configured package.
+  // Don't silently dispatch a worker whose explicit list lacks its extensions.
+  await writeFile(join(agent, "settings.json"), JSON.stringify({ packages: ["npm:pi-missing-fixture@1.2.3"] }));
+  const offline = process.env.PI_OFFLINE;
+  try {
+    delete process.env.PI_OFFLINE;
+    events.emit("pi-context:launch-v1", { role: "pi-child", cwd: dir, model: "test/model",
+      reply: (result: typeof plan) => { plan = result; } });
+    await assert.rejects(plan, /Missing source: npm:pi-missing-fixture/);
+  } finally {
+    if (offline === undefined) delete process.env.PI_OFFLINE;
+    else process.env.PI_OFFLINE = offline;
+  }
 });
