@@ -76,7 +76,7 @@
     "environment/project-python-environments",
     "environment/workspace-boundaries"
   ],
-  "codemode": { "maxOutputTokens": 2000 },
+  "codemode": { "maxOutputTokens": 3000 },
   "descriptions": [
     {
       "name": "codemode",

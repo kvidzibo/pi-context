@@ -517,7 +517,7 @@ test("Bundled Worker applies only to the assigned child, keeping project context
   assert.doesNotMatch(rules, /push the feature branch|After committing|separate feature worktrees|spawn .*recon/);
   const input = { code: "return 1" };
   await child.emit("tool_call", { toolName: "codemode", input });
-  assert.equal(input.code, '// @options: {"max_output_tokens":2000}\nreturn 1');
+  assert.equal(input.code, '// @options: {"max_output_tokens":3000}\nreturn 1');
 
   // Copying the example from the worker's tool description should keep its output limit.
   const toolsAdded = names.map(name => ({ name, description: "full", parameters: { type: "object" } }));
@@ -532,7 +532,7 @@ test("Bundled Worker applies only to the assigned child, keeping project context
   assert.ok(example);
   input.code = example[0] + "\nreturn 1";
   await child.emit("tool_call", { toolName: "codemode", input });
-  assert.deepEqual(JSON.parse(input.code.split("\n")[0].slice("// @options: ".length)), { max_output_tokens: 2000, timeout_ms: 60000 });
+  assert.deepEqual(JSON.parse(input.code.split("\n")[0].slice("// @options: ".length)), { max_output_tokens: 3000, timeout_ms: 60000 });
 });
 
 test("agent assignments override a model only for launches and can revert to model selection", async t => {
@@ -755,7 +755,7 @@ test("bundled Minimal coexists with local Minimal, requires consent and reapplie
   }
   const call = { toolName: "codemode", input: { code: "return 1" } };
   await resumed.emit("tool_call", call);
-  assert.equal(call.input.code, '// @options: {"max_output_tokens":2000}\nreturn 1');
+  assert.equal(call.input.code, '// @options: {"max_output_tokens":3000}\nreturn 1');
   const options = { contextFiles: [{ path: join(dir, "AGENTS.md"), content: "private" }], promptGuidelines: [] };
   await resumed.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: options });
   assert.deepEqual(options.contextFiles, []);
@@ -839,7 +839,7 @@ test("bundled tabs are read-only; duplicate and export a local copy without over
   assert.equal(copy.name, "Copy");
   assert.deepEqual(copy.models, []);
   assert.equal(copy.descriptions![0].source, "builtin:codemode");
-  assert.deepEqual(copy.codemode, { maxOutputTokens: 2000 });
+  assert.deepEqual(copy.codemode, { maxOutputTokens: 3000 });
   app.ctx.ui.input = async () => output;
   let confirm = false;
   app.ctx.ui.select = async (prompt, choices) => {
@@ -914,7 +914,7 @@ test("Customize saves only overrides, assigns by name and resets a single inheri
   const [, copy] = (await loadPreferences(path)).presets!;
   assert.ok("agents" in copy && !copy.link);
   assert.deepEqual(copy.models, []);
-  assert.equal(copy.codemode?.maxOutputTokens, 2000);
+  assert.equal(copy.codemode?.maxOutputTokens, 3000);
 });
 
 test("linked automation updates stay out of requests until reviewed and saved", async t => {
