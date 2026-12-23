@@ -1,0 +1,13 @@
+{
+  "name": "Reviewer",
+  "rules": [],
+  "agents": "off",
+  "launchExtensions": "providers",
+  "disabledExtensions": [],
+  "disabled": [],
+  "bundledRules": [
+    "security/protect-secrets",
+    "reviewer/check-for-regressions",
+    "reviewer/trace-failure-paths"
+  ]
+}

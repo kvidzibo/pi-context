@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseBundledRules } from "../src/instructions.ts";
+import { bundledTexts, parseBundledRules } from "../src/instructions.ts";
 import { expandPreset, loadBundles, portablePreset } from "../src/bundles.ts";
 import { DefaultResourceLoader, getDocsPath, SettingsManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { loadPreferences, savePreferences, validPresets, type Preset } from "../src/preferences.ts";
@@ -43,6 +43,16 @@ test("portable presets retain exact extension and Pi identities without local as
     { bundledRules: ["unknown"] }, { rules: ["personal.md"] }, { agents: "auto" }]) {
     assert.throws(() => expandPreset({ ...data, ...invalid }, "/other"), /Invalid bundled preset/);
   }
+});
+
+test("Reviewer enables both static checks as independently selectable rules", () => {
+  const reviewer = loadBundles("/agent", []).find(bundle => bundle.preset.name === "Bundled · Reviewer")!.preset;
+  const compare = "reviewer/check-for-regressions";
+  const trace = "reviewer/trace-failure-paths";
+  assert.deepEqual(reviewer.bundledRules, ["security/protect-secrets", compare, trace]);
+  assert.match(bundledTexts([compare])[0], /pinned base/);
+  assert.match(bundledTexts([trace])[0], /guards/);
+  assert.deepEqual(bundledTexts([compare, trace]), [...bundledTexts([compare]), ...bundledTexts([trace])]);
 });
 
 test("preset limits must be positive safe integers", () => {

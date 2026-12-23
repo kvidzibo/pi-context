@@ -188,8 +188,12 @@ test("startup table stays out of replacement sessions, quiet startup, non-TUI an
 });
 
 // In single-model fixtures, count from the end so adding bundles doesn't move these targets.
-const currentModelKeys = ["\x1b[F", "\x1b[A", "\x1b[A", "\x1b[A", "\r"];
-const newPresetKeys = ["\x1b[F", "\x1b[A", "\x1b[A", "\x1b[A", "\x1b[A", "\r"];
+const fromEnd = (rows: number) => ["\x1b[F", ...Array<string>(rows).fill("\x1b[A"), "\r"];
+const reviewerKeys = fromEnd(1);
+const childKeys = fromEnd(2);
+const assignModelKeys = fromEnd(3);
+const currentModelKeys = fromEnd(4);
+const newPresetKeys = fromEnd(5);
 
 test("Enter and Space cycle PR policy, update the preview and save only the chosen variant", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-variants-"));
@@ -453,6 +457,19 @@ test("startup branches filter only exact source matches and persist across reque
   assert.equal(await readFile(settings, "utf8"), "broken");
 });
 
+test("pi-review has a dedicated assignment row and an opt-in Reviewer bundle", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-reviewer-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const app = setup(dir);
+  await app.emit("session_start");
+  app.ctx.ui.select = async (_, choices) => choices.includes("Bundled · Reviewer") ? "Bundled · Reviewer" : "Assign preset";
+  app.previewKeys(...reviewerKeys);
+  await app.command();
+  assert.deepEqual((await loadPreferences(join(dir, "context-settings.json"))).bundledModels,
+    { reviewer: ["/agent/pi-review"] });
+  assert.match(app.menus.at(-1)!, /pi-review +Bundled · Reviewer/);
+});
+
 test("Bundled Worker applies only to the assigned child, keeping project context without parent automation", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-worker-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -465,7 +482,7 @@ test("Bundled Worker applies only to the assigned child, keeping project context
     assert.deepEqual(choices, ["Cancel", "Assign preset"]);
     return "Assign preset";
   };
-  app.previewKeys("\x1b[F", "\x1b[A", "\r");
+  app.previewKeys(...childKeys);
   await app.command();
   assert.deepEqual((await loadPreferences(path)).bundledModels, { worker: ["/agent/pi-child"] });
   assert.match(app.menus.at(-1)!, /pi-child +Bundled · Worker/);
@@ -536,7 +553,7 @@ test("agent assignments override a model only for launches and can revert to mod
   assert.ok(parent);
   assert.equal(await launch("other", "other/model"), undefined);
   app.ctx.ui.select = async () => "Worker";
-  app.previewKeys("\x1b[F", "\x1b[A", "\r");
+  app.previewKeys(...childKeys);
   await app.command();
   assert.match(app.menus.at(-1)!, /AGENT ASSIGNMENTS[\s\S]*pi-child +Worker/);
   assert.doesNotMatch(app.menus.at(-1)!, /\/agent\//);
@@ -551,7 +568,7 @@ test("agent assignments override a model only for launches and can revert to mod
   assert.equal(current, parent.fingerprint);
 
   app.ctx.ui.select = async () => "Default";
-  app.previewKeys("\x1b[F", "\x1b[A", "\r");
+  app.previewKeys(...childKeys);
   await app.command();
   assert.deepEqual((await loadPreferences(path)).presets, presets);
   assert.deepEqual(await launch("pi-child"), parent);
@@ -583,7 +600,7 @@ test("Assign model uses /model scope and search without switching models", async
   await app.emit("session_start");
   const prompts: string[] = [];
   app.ctx.ui.select = async prompt => { prompts.push(prompt); return "Light"; };
-  app.previewKeys("\x1b[F", "\x1b[A", "\x1b[A", "\r", "\x13", "\x1b"); // Ctrl+S must not select or set a default.
+  app.previewKeys(...assignModelKeys, "\x13", "\x1b"); // Ctrl+S must not select or set a default.
   await app.command();
   assert.deepEqual(prompts, []);
   const scoped = app.menus.find(menu => menu.includes("Scope:"))!;
@@ -591,7 +608,7 @@ test("Assign model uses /model scope and search without switching models", async
   assert.doesNotMatch(scoped, /proxy|set as default/);
   assert.deepEqual((await loadPreferences(settings)).presets![0].models, []);
 
-  app.previewKeys("\x1b[F", "\x1b[A", "\x1b[A", "\r", "\t", ..."brst", "\r");
+  app.previewKeys(...assignModelKeys, "\t", ..."brst", "\r");
   await app.command();
   assert.ok(app.menus.some(menu => menu.includes("Bright Star") && menu.includes("[proxy] · default") && !menu.includes("[test]")));
   assert.equal(prompts.length, 1);

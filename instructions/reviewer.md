@@ -1,0 +1,2 @@
+- **Check for regressions**: Check the committed changes for regressions by comparing behavior against the pinned base with the same input and state. <!-- id:check-for-regressions -->
+- **Trace failure paths**: For each suspected defect, trace a realistic input from a caller through the changed code to the failure. Check whether guards, error handling or fallbacks prevent the impact. <!-- id:trace-failure-paths -->
