@@ -33,6 +33,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   const prefills: string[] = [];
   let folder: string | undefined;
   let bar: any;
+  const editorSlot = new Container();
   const footer = new Container();
   let footerWidget: { dispose?(): void } | undefined;
   const statuses = new Map<string, string>();
@@ -81,7 +82,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
       setWidget(key: string, factory: any) {
         if (key === "pi-context-footer") {
           footerWidget?.dispose?.();
-          footerWidget = factory?.({ children: [footer] }, theme);
+          footerWidget = factory?.({ children: [editorSlot, new Container(), footer] }, theme);
         } else bar = factory?.({ requestRender() {} }, theme);
       },
       async custom(factory: any) {
@@ -105,7 +106,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     },
   } as unknown as ExtensionCommandContext;
   return {
-    events, ctx, menus, notices, prefills, requests, statuses, settings, commands, tools, footer,
+    events, ctx, menus, notices, prefills, requests, statuses, settings, commands, tools, editorSlot, footer,
     bar: (width = 160) => bar && stripVTControlCharacters(bar.render(width)[0]) as string | undefined,
     whileOpen: (action: () => void) => { whileOpen = action; },
     click: (x: number) => bar.handleMouse({ type: "click", button: "left", x, y: 0 }),
@@ -1133,6 +1134,8 @@ test("only clicks on the rendered context meters dispatch the Live tab", async t
     getAvailableProviderCount: () => 1, onBranchChange: () => () => {},
   });
   app.footer.addChild(native);
+  const prompt = { getText: () => "", onSubmit() {}, render: () => [], invalidate() {} };
+  app.editorSlot.addChild(prompt);
   const other = "\x1b[32m中文\x1b[0m ━━━━━━━━━··· 96k / 128k (75.0%)";
   app.statuses.set("other", other);
   app.statuses.set("zzz", "another status");
@@ -1144,6 +1147,12 @@ test("only clicks on the rendered context meters dispatch the Live tab", async t
   app.commands.push({ name: "pi-context", source: "extension" });
   const start = visibleWidth(other + " ");
   const end = start + visibleWidth(app.statuses.get("pi-context")!);
+  app.editorSlot.clear();
+  app.editorSlot.addChild(new Container());
+  assert.equal(click(1, 1), undefined, "do not replace a native dialog");
+  assert.equal(click(start, 2), undefined);
+  app.editorSlot.clear();
+  app.editorSlot.addChild(prompt);
   for (const x of [5, start - 1, end, end + 1]) assert.equal(click(x, 2), undefined);
   assert.equal(click(start, 2, 100, "right"), undefined);
   assert.equal(click(0, 0), undefined);
@@ -1155,9 +1164,12 @@ test("only clicks on the rendered context meters dispatch the Live tab", async t
   assert.ok(click(1, 1)?.handled);
   assert.deepEqual(app.requests, Array(5).fill("/pi-context live"));
   app.previewKeys("\t");
-  await app.command("live");
+  await Promise.all([app.command("live"), app.command("live")]);
+  assert.equal(app.menus.length, 2, "a second click during setup must not open a second menu");
   assert.match(app.menus[0], /\[Live\][\s\S]*96,000 \/ 128,000 tokens/);
   assert.match(app.menus[1], /\[Settings\]/);
+  await app.command();
+  assert.match(app.menus[2], /\[Presets\]/, "the menu can be reopened after closing");
   await app.emit("session_shutdown");
   assert.equal(native.handleMouse, undefined);
 });

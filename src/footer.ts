@@ -96,13 +96,18 @@ export function createFooter(settingsPath: string) {
   // and receive component-local clicks without replacing it or taking over terminal input.
   function clicks(tui: TUI, open: () => void) {
     const widget = { render: () => [], invalidate() {} };
-    const footer: Component | undefined = tui.children
-      .flatMap(child => child instanceof Container ? child.children : [])
-      .find(child => child instanceof FooterComponent);
+    // Pi's dock ends with the editor slot, below-editor widgets and the footer.
+    const [editor, , bottom] = tui.children.slice(-3);
+    if (!(editor instanceof Container) || !(bottom instanceof Container)) return widget;
+    const footer: Component | undefined = bottom.children.find(child => child instanceof FooterComponent);
     if (!footer || footer.handleMouse) return widget;
 
     const handleMouse: NonNullable<Component["handleMouse"]> = event => {
       if (closed || event.type !== "click" || event.button !== "left") return;
+      // Native dialogs (including login) temporarily replace the prompt. Opening a
+      // custom component there would discard the dialog rather than resume it.
+      const prompt = editor.children[0];
+      if (!prompt || !("getText" in prompt) || !("onSubmit" in prompt) || typeof prompt.onSubmit !== "function") return;
       const { x, y, width } = event;
       const line = footer.render(width)[y];
       if (!line) return;
