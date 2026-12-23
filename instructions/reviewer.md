@@ -1,2 +1,10 @@
 - **Check for regressions**: Check the committed changes for regressions by comparing behavior against the pinned base with the same input and state. <!-- id:check-for-regressions -->
 - **Trace failure paths**: For each suspected defect, trace a realistic input from a caller through the changed code to the failure. Check whether guards, error handling or fallbacks prevent the impact. <!-- id:trace-failure-paths -->
+- **Require concrete evidence**: Include each confirmed defect's trigger, impact and decisive evidence. <!-- id:require-evidence -->
+- **Exclude unrelated issues**: Ignore style, speculation and unrelated pre-existing issues. <!-- id:exclude-unrelated-issues -->
+- **Inspect callers and tests**: Inspect relevant callers, guards and tests before reporting. <!-- id:inspect-callers -->
+- **Assess correctness and security**: Assess the entire review range for concrete correctness and security risks. <!-- id:assess-correctness-and-security -->
+- **Reassess prior findings**: Trace the original trigger against the pinned head, including replacement code paths if the reported line moved or disappeared. <!-- id:reassess-prior-findings -->
+- **Review fix-only patches**: For a fix-only patch, check the fixes and regressions they introduce. <!-- id:review-fix-only-patches -->
+- **Check generated artifacts**: Inspect generated artifacts for consistency with the code that produces them. <!-- id:check-generated-artifacts -->
+- **Inspect non-text changes**: For binary notices (including -diff text), submodule changes or suspect encoding, inspect the relevant pinned content. Prefer format-aware decoding to a header dump. <!-- id:inspect-nontext-changes -->

@@ -45,11 +45,16 @@ test("portable presets retain exact extension and Pi identities without local as
   }
 });
 
-test("Reviewer enables both static checks as independently selectable rules", () => {
+test("Reviewer opts into replacement with independently selectable static checks", () => {
   const reviewer = loadBundles("/agent", []).find(bundle => bundle.preset.name === "Bundled · Reviewer")!.preset;
   const compare = "reviewer/check-for-regressions";
   const trace = "reviewer/trace-failure-paths";
-  assert.deepEqual(reviewer.bundledRules, ["security/protect-secrets", compare, trace]);
+  assert.equal(reviewer.reviewMethodology, "replace");
+  assert.deepEqual(reviewer.bundledRules, ["security/protect-secrets", compare, trace,
+    "reviewer/require-evidence", "reviewer/exclude-unrelated-issues", "reviewer/inspect-callers",
+    "reviewer/assess-correctness-and-security", "reviewer/reassess-prior-findings", "reviewer/review-fix-only-patches",
+    "reviewer/check-generated-artifacts", "reviewer/inspect-nontext-changes"]);
+  assert.equal(validPresets([{ ...reviewer, reviewMethodology: "unknown" }]), false);
   assert.match(bundledTexts([compare])[0], /pinned base/);
   assert.match(bundledTexts([trace])[0], /guards/);
   assert.deepEqual(bundledTexts([compare, trace]), [...bundledTexts([compare]), ...bundledTexts([trace])]);

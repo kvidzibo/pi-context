@@ -7,6 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createEventBus, getPackageDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { loadBundles } from "../src/bundles.ts";
+import { bundledTexts } from "../src/instructions.ts";
 import { customize } from "../src/links.ts";
 import { launchPlan, registerLauncher } from "../src/launch.ts";
 import { defaultPreset } from "../src/preferences.ts";
@@ -55,8 +56,27 @@ test("pi-review launch sends reviewer rules to its provider without parent tools
   assert.match(prompt, /pinned base/);
   assert.match(prompt, /trace a realistic input/);
   assert.match(prompt, /Never expose credentials/);
+  assert.match(prompt, /decisive evidence/);
+  assert.match(prompt, /generated artifacts for consistency/);
+  assert.match(prompt, /submodule changes/);
   assert.deepEqual(tools, []);
   await assert.rejects(readFile(join(dir, "unexpected")), { code: "ENOENT" });
+});
+
+test("only an isolated, explicitly assigned pi-review preset with opted-in checks replaces defaults", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-review-checks-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, "extensions"));
+  await writeFile(join(dir, "extensions", "context.ts"), "export default () => {};");
+  const request = { role: "pi-review", model: "fixture/review", cwd: dir };
+  const preset = loadBundles(dir, [], { reviewer: ["/agent/pi-review"] }).find(b => b.id === "reviewer")!.preset;
+  const plan = (p: typeof preset, role = request.role) => launchPlan({ ...request, role }, dir, [p], () => true);
+  assert.equal((await plan(preset))?.reviewMethodology, "replace");
+  assert.equal((await plan({ ...preset, launchExtensions: undefined }))?.reviewMethodology, undefined);
+  assert.equal((await plan({ ...preset, reviewMethodology: undefined }))?.reviewMethodology, undefined);
+  assert.equal((await plan({ ...preset, bundledRules: ["security/protect-secrets"] }))?.reviewMethodology, undefined);
+  assert.equal((await plan({ ...preset, models: [request.model] }))?.reviewMethodology, undefined);
+  assert.equal((await plan({ ...preset, models: ["/agent/pi-child"] }, "pi-child"))?.reviewMethodology, undefined);
 });
 
 test("Reviewer defaults to pi-context only and never elevates provider paths", async t => {
@@ -75,6 +95,11 @@ test("Reviewer defaults to pi-context only and never elevates provider paths", a
   const request = { role: "pi-review", model: "fixture/review", cwd: dir };
   const plan = (...providerExtensions: string[]) => launchPlan({ ...request, providerExtensions }, dir, [reviewer], path => path === context);
   assert.deepEqual((await plan())!.extensions, [self]);
+  assert.equal((await plan("fixture=" + provider))!.reviewMethodology, "replace");
+  const bullets = bundledTexts(reviewer.bundledRules!).map(text => "- " + text).join("\n");
+  reviewer.disabled = [{ source: "section:model_rules", text: "<model_rules>\n" + bullets + "\n</model_rules>", occurrence: 0, count: 1 }];
+  assert.equal((await plan())!.reviewMethodology, undefined);
+  reviewer.disabled = [];
   request.model = "llama.cpp/local";
   assert.deepEqual((await plan())!.extensions!.sort(), [self, "builtin:llama.cpp"].sort());
   request.model = "fixture/review";
