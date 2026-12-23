@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
-import { createEventBus, createCodemodeExtension, createReadToolDefinition, initTheme, SessionManager, type ExtensionAPI, type ExtensionCommandContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { createEventBus, createCodemodeExtension, createReadToolDefinition, FooterComponent, initTheme, SessionManager, type AgentSession, type ExtensionAPI, type ExtensionCommandContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import contextInspector from "../src/index.ts";
 import { createFooter } from "../src/footer.ts";
 import { parse } from "yaml";
 import { stripVTControlCharacters } from "node:util";
-import { getKeybindings, setCapabilities, visibleWidth } from "@earendil-works/pi-tui";
+import { Container, getKeybindings, setCapabilities, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { branches, filterStartup, flatten } from "../src/startup.ts";
 import { loadPreferences, savePreferences } from "../src/preferences.ts";
 import { currentLoadout } from "../src/reload.ts";
@@ -33,6 +33,9 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   const prefills: string[] = [];
   let folder: string | undefined;
   let bar: any;
+  const editorSlot = new Container();
+  const footer = new Container();
+  let footerWidget: { dispose?(): void } | undefined;
   const statuses = new Map<string, string>();
   let whileOpen: (() => void) | undefined;
   const previewKeys: string[] = [];
@@ -46,7 +49,10 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     on(name: string, handler: (event: any, ctx: any) => unknown) { handlers.set(name, [...(handlers.get(name) ?? []), handler]); },
     getActiveTools: () => tools.map(tool => tool.name), getAllTools: () => tools, getCommands: () => commands,
     getSettings: () => settings,
-    sendUserMessage: (text: string) => requests.push(text),
+    sendUserMessage: (text: string, options?: { expandPromptTemplates?: boolean }) => {
+      if (text.startsWith("/")) assert.equal(options?.expandPromptTemplates, true);
+      requests.push(text);
+    },
     registerCommand(name: string, spec: { handler: typeof command }) { assert.equal(name, "pi-context"); command = spec.handler; },
     registerEntryRenderer(type: string, value: any) { renderers.set(type, value); },
     appendEntry(type: string, data: { paths: string[] }) { entries.push({ type, data }); },
@@ -73,8 +79,11 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
       },
       async editor(_title: string, prefill: string) { prefills.push(prefill); return folder; },
       notify(message: string) { notices.push(message); },
-      setWidget(_key: string, factory: any) {
-        bar = factory?.({ requestRender() {} }, { fg: (_color: string, text: string) => text, bold: (text: string) => text });
+      setWidget(key: string, factory: any) {
+        if (key === "pi-context-footer") {
+          footerWidget?.dispose?.();
+          footerWidget = factory?.({ children: [editorSlot, new Container(), footer] }, theme);
+        } else bar = factory?.({ requestRender() {} }, theme);
       },
       async custom(factory: any) {
         let closed = false;
@@ -97,7 +106,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     },
   } as unknown as ExtensionCommandContext;
   return {
-    events, ctx, menus, notices, prefills, requests, statuses, settings, commands, tools,
+    events, ctx, menus, notices, prefills, requests, statuses, settings, commands, tools, editorSlot, footer,
     bar: (width = 160) => bar && stripVTControlCharacters(bar.render(width)[0]) as string | undefined,
     whileOpen: (action: () => void) => { whileOpen = action; },
     click: (x: number) => bar.handleMouse({ type: "click", button: "left", x, y: 0 }),
@@ -1110,6 +1119,59 @@ test("the reload warning remains when returning to Default clears the preset del
   await app.emit("model_select");
   assert.equal(app.statuses.get("pi-context-preset"), "⚠ /pi-context · reload extensions");
   assert.equal(app.statuses.get("pi-context"), undefined);
+});
+
+test("only clicks on the rendered context meters dispatch the Live tab", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-footer-click-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const footer = { tokensUsed: true, windowSize: true, percentUsed: true, usageBar: true };
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], footer }));
+  const app = setup(dir);
+  app.ctx.getContextUsage = () => ({ tokens: 96000, contextWindow: 128000, percent: 75 });
+  app.ctx.sessionManager = SessionManager.inMemory();
+  const native: Component = new FooterComponent({ ...app.ctx, state: {} } as unknown as AgentSession, {
+    getGitBranch: () => null, getExtensionStatuses: () => app.statuses,
+    getAvailableProviderCount: () => 1, onBranchChange: () => () => {},
+  });
+  app.footer.addChild(native);
+  const prompt = { getText: () => "", onSubmit() {}, render: () => [], invalidate() {} };
+  app.editorSlot.addChild(prompt);
+  const other = "\x1b[32m中文\x1b[0m ━━━━━━━━━··· 96k / 128k (75.0%)";
+  app.statuses.set("other", other);
+  app.statuses.set("zzz", "another status");
+  await app.emit("session_start");
+  const click = (x: number, y: number, width = 100, button = "left") =>
+    native.handleMouse?.({ type: "click", button, x, y, width } as TuiMouseEvent);
+  click(1, 1);
+  assert.deepEqual(app.requests, [], "never send the command as a prompt if it is unavailable");
+  app.commands.push({ name: "pi-context", source: "extension" });
+  const start = visibleWidth(other + " ");
+  const end = start + visibleWidth(app.statuses.get("pi-context")!);
+  app.editorSlot.clear();
+  app.editorSlot.addChild(new Container());
+  assert.equal(click(1, 1), undefined, "do not replace a native dialog");
+  assert.equal(click(start, 2), undefined);
+  app.editorSlot.clear();
+  app.editorSlot.addChild(prompt);
+  for (const x of [5, start - 1, end, end + 1]) assert.equal(click(x, 2), undefined);
+  assert.equal(click(start, 2, 100, "right"), undefined);
+  assert.equal(click(0, 0), undefined);
+  assert.equal(click(12, 1), undefined, "auto indicator");
+  assert.equal(click(start + 18, 2, start + 20), undefined, "ellipsis");
+  assert.deepEqual(app.requests, []);
+  for (const x of [start, start + 14, end - 1]) assert.ok(click(x, 2)?.handled);
+  assert.ok(click(start, 2, start + 20)?.handled);
+  assert.ok(click(1, 1)?.handled);
+  assert.deepEqual(app.requests, Array(5).fill("/pi-context live"));
+  app.previewKeys("\t");
+  await Promise.all([app.command("live"), app.command("live")]);
+  assert.equal(app.menus.length, 2, "a second click during setup must not open a second menu");
+  assert.match(app.menus[0], /\[Live\][\s\S]*96,000 \/ 128,000 tokens/);
+  assert.match(app.menus[1], /\[Settings\]/);
+  await app.command();
+  assert.match(app.menus[2], /\[Presets\]/, "the menu can be reopened after closing");
+  await app.emit("session_shutdown");
+  assert.equal(native.handleMouse, undefined);
 });
 
 test("bottom bar toggles persist independently of presets and update live usage on Default", async t => {

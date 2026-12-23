@@ -1,5 +1,6 @@
-import type { ContextUsage, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { allocateImageId, encodeKitty, getCapabilities } from "@earendil-works/pi-tui";
+import { stripVTControlCharacters } from "node:util";
+import { FooterComponent, type ContextUsage, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { allocateImageId, Container, encodeKitty, getCapabilities, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
 import type { startupDelta } from "./controls.ts";
 import { layersPng } from "./layers.ts";
 import { footerDefaults, footerKeys, saveFooter, type FooterSettings } from "./preferences.ts";
@@ -39,6 +40,9 @@ export function createFooter(settingsPath: string) {
   let show = footerDefaults;
   let preset: PresetStatus | undefined;
   let layersImage: string | undefined;
+  // Invisible separators distinguish our usage from identical text in neighboring statuses.
+  const marker = "\u2063";
+  let clickable = false;
   const tracksUsage = () => show.tokensUsed || show.percentUsed || show.usageBar;
   const live = () => show.windowSize || tracksUsage();
 
@@ -84,10 +88,59 @@ export function createFooter(settingsPath: string) {
       : v.tokensUsed ? v.tokensUsed + " tok" : v.windowSize ? v.windowSize + " max" : "";
     const bar = v.usageBar.replace(/━+|·+/g, part => theme.fg(part[0] === "━" ? "accent" : "dim", part));
     const usage = [bar, pair(count, v.percentUsed && theme.fg("accent", v.percentUsed))].filter(Boolean).join(" ");
-    ctx.ui.setStatus("pi-context", [startup, usage].filter(Boolean).join(" · ") || undefined);
+    const meter = clickable && usage ? marker + usage + marker : usage;
+    ctx.ui.setStatus("pi-context", [startup, meter].filter(Boolean).join(" · ") || undefined);
+  }
+
+  // setStatus only accepts text. Use a zero-row widget to find Pi's mounted footer
+  // and receive component-local clicks without replacing it or taking over terminal input.
+  function clicks(tui: TUI, open: () => void) {
+    const widget = { render: () => [], invalidate() {} };
+    // Pi's dock ends with the editor slot, below-editor widgets and the footer.
+    const [editor, , bottom] = tui.children.slice(-3);
+    if (!(editor instanceof Container) || !(bottom instanceof Container)) return widget;
+    const footer: Component | undefined = bottom.children.find(child => child instanceof FooterComponent);
+    if (!footer || footer.handleMouse) return widget;
+
+    const handleMouse: NonNullable<Component["handleMouse"]> = event => {
+      if (closed || event.type !== "click" || event.button !== "left") return;
+      // Native dialogs (including login) temporarily replace the prompt. Opening a
+      // custom component there would discard the dialog rather than resume it.
+      const prompt = editor.children[0];
+      if (!prompt || !("getText" in prompt) || !("onSubmit" in prompt) || typeof prompt.onSubmit !== "function") return;
+      const { x, y, width } = event;
+      const line = footer.render(width)[y];
+      if (!line) return;
+      if (y === 1) {
+        const stats = stripVTControlCharacters(line).split(/ {2,}/)[0];
+        const meter = /(?:\d+(?:\.\d+)?%|\?)\/\d+(?:\.\d+)?[kM]?/.exec(stats);
+        if (!meter) return;
+        const start = visibleWidth(stats.slice(0, meter.index));
+        if (x < start || x >= start + meter[0].length) return;
+      } else if (y === 2) {
+        const [before, usage, after] = line.split(marker);
+        if (!usage) return;
+        const start = visibleWidth(before);
+        // If Pi truncated the closing marker, exclude the trailing "...".
+        const end = start + visibleWidth(usage) - (after === undefined ? 3 : 0);
+        if (x < start || x >= end) return;
+      } else return;
+      open();
+      return { handled: true };
+    };
+    footer.handleMouse = handleMouse;
+    clickable = true;
+    return {
+      ...widget,
+      dispose() {
+        clickable = false;
+        if (footer.handleMouse === handleMouse) delete footer.handleMouse;
+      },
+    };
   }
 
   return {
+    clicks,
     start() { closed = false; },
     shutdown() {
       closed = true;
