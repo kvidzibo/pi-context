@@ -2,10 +2,11 @@ import { isDeepStrictEqual } from "node:util";
 import { keyHint, ModelSelectorComponent, type ExtensionAPI, type ExtensionCommandContext, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { globalProfile, selectedRules } from "./instructions.ts";
-import { readCatalog, saveCatalog, type Catalog } from "./catalog.ts";
+import { presetNames, readCatalog, saveCatalog, type Catalog } from "./catalog.ts";
 import { exportPreset } from "./bundles.ts";
 import { automation, customize, editedLink, linkedSettings, overrideLabel, resolveLink } from "./links.ts";
-import { modelKey, startupDelta, type startupControls } from "./controls.ts";
+import { startupDelta, type startupControls } from "./controls.ts";
+import { modelKey } from "./projection.ts";
 import { defaultPreset, validName, type Preset } from "./preferences.ts";
 import { confirmAction, tokens, type Item, type Navigation, type Panel } from "./preview.ts";
 import { assignmentLabel, isRole, roleKey } from "./roles.ts";
@@ -31,7 +32,7 @@ function assignmentName(presets: Preset[], key: string) {
 
 async function pickAssignment(ctx: ExtensionCommandContext, key: string, { presets, bundles }: Catalog) {
   const assigned = assignmentName(presets, key);
-  const choices = ["Default", ...presets.map(p => p.name)];
+  const choices = presetNames(presets);
   const hint = isRole(key) ? "\nDefault removes the agent override and follows the model assignment." : "";
   const name = await ctx.ui.select(`Assign preset to ${terminalSafe(assignmentLabel(key))}\nCurrent: ${assigned}   ·   Bundled presets require confirmation${hint}`,
     [assigned, ...choices.filter(option => option !== assigned)]);

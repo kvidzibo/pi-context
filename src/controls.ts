@@ -11,15 +11,14 @@ import { readCatalog, saveCatalog } from "./catalog.ts";
 import { withOutputLimit } from "./codemode.ts";
 import { real, currentLoadout } from "./reload.ts";
 import { loadToggles } from "./toggle.ts";
-import { modelRules, currentProfile, provisionalPrompt, replacementSource } from "./models.ts";
+import { modelKey, projectedStartup, startupContext } from "./projection.ts";
+import { modelRules, currentProfile, replacementSource } from "./models.ts";
 import type { Profile } from "./profile.ts";
 import { renderBreakdown, startupCosts, type Breakdown } from "./breakdown.ts";
 import { startupPanel } from "./tree.ts";
 import { applyDescriptions, descriptionFor } from "./descriptions.ts";
 import { confirmAction, type Panel } from "./preview.ts";
 import { analyse, removalRequest } from "./provenance.ts";
-
-export const modelKey = (model: ExtensionContext["model"]) => model ? model.provider + "/" + model.id : "";
 
 // Round each projection before comparing, just as the Presets rows do.
 export function startupDelta(chars: number, defaultChars: number) {
@@ -211,25 +210,14 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   pi.registerEntryRenderer<{ report: string }>("context-analysis", (entry, _options, theme) =>
     new Text(theme.fg("dim", (entry.data?.report ?? "").split("\n").map(terminalSafe).join("\n")), 1, 0));
 
-  function startupMessages(ctx: ExtensionContext): StartupMessage[] {
-    if (snapshot) return snapshot.filter(m => m.role === "custom");
-    const messages: StartupMessage[] = [];
-    for (const entry of ctx.sessionManager.getBranch()) {
-      if (entry.type === "message" && entry.message.role === "user") break;
-      if (entry.type === "custom_message") messages.push({ role: "custom", customType: entry.customType, content: entry.content, timestamp: new Date(entry.timestamp).getTime() });
-    }
-    return messages;
-  }
+  const sources = () => ({ base, snapshot, omitted: loadout.omitted });
   // All alternatives use the same live project, prompt and tool inventory.
   // Never compare an old session snapshot against a new preset projection.
   async function project(ctx: ExtensionContext, preset?: Preset) {
     return projection(ctx, await currentProfile(ctx, agentDir, preset, base), preset);
   }
   function projection(ctx: ExtensionContext, profile: Profile, preset?: Preset) {
-    const prompt = provisionalPrompt(ctx, agentDir, profile, base);
-    const names = new Set(pi.getActiveTools());
-    const tools = [...pi.getAllTools().filter(t => names.has(t.name)), ...loadout.omitted]
-      .filter(t => t.exposure !== "hidden" && (!preset?.disabledExtensions.length || !preset.disabledExtensions.includes(real(t.sourceInfo.path))));
+    const { messages, tools } = projectedStartup(pi, ctx, agentDir, profile, preset, sources());
     const descriptions = new Map<string, string>();
     if (preset?.descriptions?.length) {
       for (const tool of tools) {
@@ -237,8 +225,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
         if (text !== undefined) descriptions.set(tool.name, text);
       }
     }
-    const roots = branches([{ role: "system", content: prompt,
-      toolsAdded: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) }, ...startupMessages(ctx)], descriptions);
+    const roots = branches(messages, descriptions);
     return { profile, roots, tools };
   }
   function costs(ctx: ExtensionContext, profile: Profile, preset?: Preset) {
@@ -312,6 +299,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   }
   return {
     panel, settings: footer.panel, estimate, pending, applyPreset, isBundled, bundle, bundleId, agentDir,
+    startupContext: (ctx: ExtensionCommandContext, preset?: Preset) => startupContext(pi, ctx, agentDir, preset, sources()),
     get showingSnapshot() { return showSnapshot && !!snapshot; },
     hideSnapshot() { showSnapshot = false; },
     get loadout() { return loadout; },

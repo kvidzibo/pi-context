@@ -37,6 +37,17 @@ export async function readCatalog(settingsPath: string, agentDir: string,
   return { presets, bundles, footer: config.footer };
 }
 
+export function presetNames(presets: Preset[]) {
+  return ["Default", ...presets.map(p => p.name)];
+}
+
+export function namedPreset(presets: Preset[], name: string) {
+  if (name === "Default") return undefined;
+  const preset = presets.find(p => p.name === name);
+  if (!preset) throw new Error("Unknown preset: " + name + ". Use /pi-context export to choose one.");
+  return preset;
+}
+
 export type Catalog = { presets: Preset[]; bundles: Map<string, string> };
 
 export async function saveCatalog(settingsPath: string, { presets, bundles }: Catalog, next: Preset[]) {

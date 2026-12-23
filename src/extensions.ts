@@ -7,30 +7,42 @@ import { outputLimitItem } from "./codemode.ts";
 import { coreTool, extensionName } from "./tree.ts";
 import { loadToggles } from "./toggle.ts";
 
-export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandContext, agentDir: string, expanded: Set<string>, preset?: Preset): Promise<Panel> {
-  const tools = pi.getAllTools();
-  const active = new Set(pi.getActiveTools());
-  const commands = pi.getCommands().filter(c => c.source === "extension");
-  const self = selfPaths(pi);
-
-  const entries = new Map<string, { path: string; tools: ToolInfo[]; resource?: ResolvedResource }>();
+function extensionSources(pi: Pick<ExtensionAPI, "getCommands">, tools: ToolInfo[], resources: ResolvedResource[], additionalPaths: string[] = []) {
+  const entries = new Map<string, { path: string; tools: ToolInfo[]; commands: string[]; resource?: ResolvedResource }>();
   function entry(path: string) {
     const id = real(path);
-    if (self.has(id)) return;
-    if (!entries.has(id)) entries.set(id, { path, tools: [] });
-    return entries.get(id);
+    if (!entries.has(id)) entries.set(id, { path, tools: [], commands: [] });
+    return entries.get(id)!;
   }
-  for (const tool of tools) if (!coreTool(tool.name, tool.sourceInfo)) entry(tool.sourceInfo.path)?.tools.push(tool);
-  for (const command of commands) entry(command.sourceInfo.path);
+  for (const tool of tools) if (!coreTool(tool.name, tool.sourceInfo)) entry(tool.sourceInfo.path).tools.push(tool);
+  for (const command of pi.getCommands()) {
+    if (command.source === "extension") entry(command.sourceInfo.path).commands.push(command.name);
+  }
+  for (const resource of resources) entry(resource.path).resource = resource;
+  for (const path of additionalPaths) entry(path);
+  return entries;
+}
 
+export async function extensionInventory(pi: Pick<ExtensionAPI, "getAllTools" | "getCommands">, cwd: string, agentDir: string,
+  declared: ToolInfo[], disabled: string[]) {
+  const { resources } = await loadToggles(cwd, agentDir);
+  // Keep sources with no projected declarations, including inactive tools and stale exclusions.
+  const registered = pi.getAllTools().filter(tool => !coreTool(tool.name, tool.sourceInfo)).map(tool => tool.sourceInfo.path);
+  const entries = extensionSources(pi, declared, resources, [...registered, ...disabled]);
+  return [...entries].map(([id, { path, commands, tools, resource }]) => ({
+    path, enabledInUserSettings: resource?.enabled, disabledByPreset: disabled.includes(id),
+    registeredCommands: commands, declaredTools: tools.map(tool => tool.name),
+  }));
+}
+
+export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandContext, agentDir: string, expanded: Set<string>, preset?: Preset): Promise<Panel> {
+  const active = new Set(pi.getActiveTools());
   const toggles = await loadToggles(ctx.cwd, agentDir).catch(error => {
     ctx.ui.notify("Extension toggles unavailable: " + terminalSafe(String(error)), "warning");
     return undefined;
   });
-  for (const resource of toggles?.resources ?? []) {
-    const row = entry(resource.path);
-    if (row) row.resource = resource;
-  }
+  const entries = extensionSources(pi, pi.getAllTools(), toggles?.resources ?? []);
+  for (const path of selfPaths(pi)) entries.delete(path);
 
   const items: Panel["items"] = [...entries.values()].map(({ path, tools, resource }) => {
     const children: Item[] = tools.map(tool => {

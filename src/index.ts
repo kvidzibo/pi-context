@@ -2,9 +2,10 @@ import { mkdir, realpath } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { getAgentDir, SettingsManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, SettingsManager, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { extensionsPanel } from "./extensions.ts";
+import { namedPreset, presetNames, readCatalog } from "./catalog.ts";
 import { livePanel } from "./live.ts";
 import { presetEditor, registerAssignment } from "./presets.ts";
 import { modelPanel } from "./models.ts";
@@ -179,16 +180,33 @@ export default function contextInspector(pi: ExtensionAPI) {
     return panel;
   }
 
+  async function exportStartup(ctx: ExtensionCommandContext, requested?: string) {
+    // Read saved presets without reselecting the session's active preset.
+    const { presets } = await readCatalog(settingsPath, agentDir);
+    const name = requested ?? await ctx.ui.select("Export unredacted startup context as Normalized YAML", presetNames(presets));
+    if (!name) return;
+    const data = await controls.startupContext(ctx, namedPreset(presets, name));
+    const path = await saveRequest(data, await prepareDirectory(directory, ctx.cwd), "Normalized YAML", "startup");
+    const warning = data.warnings.length ? " · Check instruction warnings in the file" : "";
+    ctx.ui.notify(terminalSafe(`Exported ${name} (unredacted)${warning}: ${path}`), warning ? "warning" : "info");
+  }
+
   pi.registerCommand("pi-context", {
-    description: "Inspect live context and manage presets, model and agent assignments, startup tokens and request capture",
+    description: "Inspect live context, manage presets and capture requests, or export a preset's startup context as YAML",
     handler: async (args, ctx) => {
       const target = args.trim();
-      if (target && target !== "live") return ctx.ui.notify("Usage: /pi-context [live]", "warning");
+      const exporting = /^export(?:\s+(.+))?$/.exec(target);
+      if (target && target !== "live" && !exporting) return ctx.ui.notify("Usage: /pi-context [live | export [preset name]]", "warning");
       if (ctx.mode !== "tui") return ctx.ui.notify("The context menu requires TUI mode.", "warning");
       if (menuOpen) return;
       menuOpen = true;
       const current = session;
       try {
+        if (exporting) {
+          try { await exportStartup(ctx, exporting[1]); }
+          catch (error) { ctx.ui.notify(terminalSafe("Could not export context: " + error), "error"); }
+          return;
+        }
         try { await controls.refresh(ctx); } catch (error) { ctx.ui.notify(terminalSafe(String(error)), "error"); }
         const nav: Navigation = { tab: target ? "Live" : "Presets", selected: {} };
         const expanded = new Set<string>();

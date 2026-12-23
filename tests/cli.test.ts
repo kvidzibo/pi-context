@@ -1,19 +1,22 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
+import { parse } from "yaml";
 import { readCatalog } from "../src/catalog.ts";
 import { fingerprint } from "../src/launch.ts";
+
+const bin = fileURLToPath(new URL("../bin/pi-context.js", import.meta.url));
 
 test("CLI uses role before model, defaults to discovery and fails on invalid settings", async t => {
   const dir = await mkdtemp(join(tmpdir(), "context-cli-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "context-settings.json");
-  const bin = fileURLToPath(new URL("../bin/pi-context.js", import.meta.url));
   const run = (role: string, ...args: string[]) => spawnSync(process.execPath, [bin, "launch", "--role", role, ...args],
     { cwd: dir, timeout: 15000, encoding: "utf8", env: { HOME: dir, PATH: process.env.PATH, PI_CODING_AGENT_DIR: dir,
       PI_PACKAGE_DIR: getPackageDir(), PI_CHILD_MODEL: "test/model" } });
@@ -40,4 +43,120 @@ test("CLI uses role before model, defaults to discovery and fails on invalid set
   assert.equal(failed.status, 1);
   assert.equal(failed.stdout, "");
   assert.match(failed.stderr, /Invalid presets/);
+});
+
+test("CLI uses Pi's offline llama.cpp catalog for default and explicit models", async t => {
+  const home = await mkdtemp(join(tmpdir(), "context-llama-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const provider = "llama.cpp", baseUrl = "http://127.0.0.1:1";
+  const models = ["first", "second"].map(id => ({
+    id, name: id, provider, api: "openai-completions", baseUrl, reasoning: false, input: ["text"],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 16384, maxTokens: 4096,
+  }));
+  await writeFile(join(home, "models-store.json"), JSON.stringify({ [provider]: { models } }));
+  await writeFile(join(home, "settings.json"), JSON.stringify({ defaultProvider: provider, defaultModel: "second" }));
+  for (const [id, ...args] of [["second"], ["first", "--model", "llama.cpp/first"]]) {
+    const result = spawnSync(process.execPath, [bin, "export", "--preset", "Default", ...args],
+      { cwd: home, timeout: 15000, encoding: "utf8", env: { HOME: home, PATH: process.env.PATH,
+        PI_CODING_AGENT_DIR: home, PI_PACKAGE_DIR: getPackageDir(), LLAMA_BASE_URL: baseUrl } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(parse(result.stdout).request.model, `llama.cpp/${id}`);
+  }
+});
+
+test("CLI exports startup YAML with only trusted, preset-enabled extensions", async t => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "context-export-")));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const agent = join(home, "agent"), cwd = join(home, "project");
+  const user = join(agent, "extensions"), project = join(cwd, ".pi", "extensions");
+  await mkdir(user, { recursive: true });
+  await mkdir(project, { recursive: true });
+  const run = (args: string[], input?: string) => spawnSync(process.execPath, [bin, "export", ...args],
+    { cwd, input, timeout: 15000, encoding: "utf8", env: { HOME: home, PATH: process.env.PATH,
+      PI_CODING_AGENT_DIR: agent, PI_PACKAGE_DIR: getPackageDir() } });
+  await writeFile(join(agent, "models.json"), JSON.stringify({ providers: { test: {
+    baseUrl: "http://127.0.0.1:1/v1", api: "openai-completions", apiKey: "dummy", models: [{ id: "base" }, { id: "chosen" }],
+  } } }));
+  // Direct tools arrive asynchronously, after session_start returns.
+  const server = `
+    const lines = require("node:readline").createInterface({ input: process.stdin });
+    lines.on("line", line => {
+      const { id, method } = JSON.parse(line);
+      if (id === undefined) return;
+      const result = method === "initialize"
+        ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "local", version: "1" } }
+        : { tools: [{ name: "query", description: "Test query", inputSchema: { type: "object", properties: {} } }] };
+      console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+    });`;
+  await writeFile(join(agent, "mcp.json"), JSON.stringify({ mcpServers: {
+    local: { command: process.execPath, args: ["-e", server], exposure: "direct" },
+    broken: { command: process.execPath, args: ["-e", "process.exit(1)"], exposure: "direct" },
+  } }));
+  await writeFile(join(cwd, "AGENTS.md"), "Example project instructions.");
+  await writeFile(join(user, "lookup.ts"), `export default pi => {
+    console.log("extension noise");
+    pi.on("session_start", () => pi.sendMessage({ customType: "note", content: "Startup note", display: false }));
+    pi.registerTool({ name: "lookup", label: "Lookup", description: "Find records",
+      parameters: { type: "object", properties: {} }, execute: async () => ({ content: [], details: {} }) });
+  };`);
+  const marker = (name: string) => `import { writeFileSync } from "node:fs";
+    export default () => { writeFileSync(${JSON.stringify(join(home, name))}, "ran"); };`;
+  const disabled = join(user, "disabled.ts");
+  await writeFile(disabled, marker("disabled"));
+  await writeFile(join(project, "untrusted.ts"), marker("untrusted"));
+  await writeFile(join(agent, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [
+    { name: "My preset", models: [], agents: "original", rules: [], disabled: [], disabledExtensions: [disabled] },
+  ] }));
+
+  const cancelled = run(["--output", "cancelled.yml"], "\n");
+  assert.equal(cancelled.status, 0, cancelled.stderr);
+  assert.equal(cancelled.stdout, "");
+  assert.equal(existsSync(join(cwd, "cancelled.yml")), false);
+  assert.equal(existsSync(join(home, "disabled")), false);
+
+  const picked = run([], "9\n2\n");
+  assert.equal(picked.status, 0, picked.stderr);
+  assert.match(picked.stderr, /1\. Default\s+2\. My preset\s+3\. Bundled · Minimal/);
+  assert.match(picked.stderr, /Choose 1–\d+/);
+  assert.equal(parse(picked.stdout).request.preset, "My preset");
+
+  const named = run(["--preset", "My preset", "--model", "test/chosen"]);
+  assert.equal(named.status, 0, named.stderr);
+  assert.doesNotMatch(named.stdout, /extension noise/);
+  assert.doesNotMatch(named.stderr, /Preset number/);
+  const view = parse(named.stdout);
+  assert.equal(view.format, "pi-context-normalized-v1");
+  const spec = view.request;
+  assert.equal(spec.format, "pi-context-startup-v1");
+  assert.equal(spec.preset, "My preset");
+  assert.equal(spec.model, "test/chosen");
+  assert.equal(spec.cwd, cwd);
+  assert.equal(spec.messages[0].role, "system");
+  const sections = spec.messages[0].content.sections;
+  assert.ok(sections.some((section: { tag: string }) => section.tag === "rules"));
+  assert.match(JSON.stringify(sections), /Example project instructions/);
+  assert.equal(spec.messages[1].content, "Startup note");
+  assert.ok(spec.messages[0].toolsAdded.some((tool: { name: string }) => tool.name === "lookup"));
+  assert.ok(spec.messages[0].toolsAdded.some((tool: { name: string }) => tool.name === "mcp__local__query"), JSON.stringify(spec.warnings));
+  assert.ok(spec.extensions.find((e: { path: string }) => e.path === "builtin:mcp").declaredTools.includes("mcp__local__query"));
+  assert.match(spec.warnings.join("\n"), /broken: failed/);
+  assert.equal(spec.extensions.find((ext: { path: string }) => ext.path === disabled)?.disabledByPreset, true);
+  assert.equal(existsSync(join(home, "disabled")), false);
+
+  const file = join(cwd, "startup.yml");
+  const baseline = run(["--preset", "Default", "--output", "startup.yml"]);
+  assert.equal(baseline.status, 0, baseline.stderr);
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  const saved = await readFile(file, "utf8");
+  assert.equal(parse(saved).request.preset, "Default");
+  assert.equal(existsSync(join(home, "disabled")), true);
+  assert.equal(existsSync(join(home, "untrusted")), false);
+
+  for (const [result, error] of [[run(["--preset", "My"]), /unknown preset/i],
+    [run(["--preset", "My preset", "--output", "startup.yml"]), /exist|overwrite/i]] as const) {
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, error);
+  }
+  assert.equal(await readFile(file, "utf8"), saved);
 });
