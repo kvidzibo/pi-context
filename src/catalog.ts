@@ -34,5 +34,5 @@ export async function readCatalog(settingsPath: string, agentDir: string,
   }
   if (config.invalidPresets !== undefined) report("Invalid presets in " + settingsPath + ". Using Default until repaired.");
   if (config.invalidBundledModels !== undefined) report("Unknown or invalid bundled assignments in " + settingsPath + ". Using local presets only.");
-  return { presets, bundles };
+  return { presets, bundles, footer: config.footer };
 }

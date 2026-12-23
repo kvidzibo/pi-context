@@ -300,7 +300,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     get draft() { return draft; },
     async decorate(panel: Panel) {
       if (nav.tab !== "Startup") controls.hideSnapshot();
-      if (nav.tab === "Presets" || nav.tab === "Capture" || nav.tab === "Live") return;
+      if (nav.tab === "Presets" || nav.tab === "Capture" || nav.tab === "Live" || nav.tab === "Settings") return;
       if (nav.tab === "Startup" && controls.showingSnapshot && !draft) {
         panel.back = controls.hideSnapshot;
         panel.backLabel = "Default";

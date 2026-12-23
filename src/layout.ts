@@ -13,10 +13,10 @@ export function overrideBadge(theme: Pick<Theme, "fg">, delta: number | undefine
 }
 
 const listWidths: Record<Tab, number> = {
-  Presets: 100, Startup: 88, Instructions: 80, Extensions: 80, Capture: 84, Live: 92,
+  Presets: 100, Startup: 88, Instructions: 80, Extensions: 80, Capture: 84, Live: 92, Settings: 86,
 };
 const shortTabs: Record<Tab, string> = {
-  Presets: "Pres", Startup: "Start", Instructions: "Rules", Extensions: "Ext", Capture: "Rec", Live: "Live",
+  Presets: "Pres", Startup: "Start", Instructions: "Rules", Extensions: "Ext", Capture: "Rec", Live: "Live", Settings: "Set",
 };
 const currentBadge = "  Current";
 const home = homedir() + sep;
@@ -48,11 +48,12 @@ interface List {
 }
 
 export function menuHeader(theme: Theme, tabs: readonly Tab[], tab: Tab, width: number) {
+  if (width < 40) return theme.fg("accent", theme.bold(`[${tab}]`));
   const strip = tabs.map(t => {
-    const name = width >= 60 ? t : shortTabs[t];
+    const name = width >= 67 ? t : shortTabs[t];
     return t === tab ? theme.fg("accent", theme.bold(`[${name}]`)) : theme.fg("muted", name);
-  }).join(width >= 68 ? "   " : " ");
-  return (width >= 85 ? theme.bold("pi-context") + theme.fg("dim", "   │   ") : "") + strip;
+  }).join(width >= 79 ? "   " : " ");
+  return (width >= 96 ? theme.bold("pi-context") + theme.fg("dim", "   │   ") : "") + strip;
 }
 
 export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max, width, available }: List) {
@@ -106,6 +107,7 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   if (!compact) header.push("");
   let title = terminalSafe(panel.title);
   let summary = terminalSafe(panel.summary);
+  if (tab === "Settings") { title = theme.bold(title); summary = muted(summary); }
   if (tab === "Presets") title = good(theme.bold(title));
   if (tab === "Extensions" && !panel.save) title = warn(theme.bold(title));
   if (panel.savings) summary = good(panel.savings) + "   " + theme.bold(summary);
@@ -147,7 +149,7 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
     if (item.badge === "warning") label = warn(label);
     if (item.state === "off" || (tab === "Extensions" && depth)) label = muted(label);
     let value = terminalSafe(item.value ?? "");
-    const toggle = tab === "Extensions" || (tab === "Instructions" && item.space);
+    const toggle = tab === "Settings" || tab === "Extensions" || (tab === "Instructions" && item.space);
     if (toggle && value === "on") value = good("● On");
     else if (toggle && value === "off") value = muted("○ Off");
     else if (toggle && value === "new") value = accent("○ New");
@@ -190,6 +192,10 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
     }
     if (tab === "Capture" && (item.id === "open" || item.id === "capture")) value = accent(value);
     const columns = (tab === "Capture" && column + visibleWidth(value) <= width) || (alignAssignments && assignment(item.id));
+    if (tab === "Settings") {
+      const sample = width >= 52 ? muted(fit(terminalSafe(item.sample ?? ""), width - 32)) + "      " : "";
+      value = sample + value + spaces(5 - visibleWidth(value));
+    }
     const cells = columns ? fields(label, value) : pair(indent + label, value, width, reserve);
     const line = (active ? accent(" › ") : "   ") + cells + (columns ? spaces(width - visibleWidth(cells)) : "") + " ";
     return active ? theme.bg("selectedBg", line) : line;
@@ -218,12 +224,15 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   }
   const enter = current?.children?.length ? expanded.has(current.id) ? "collapse" : "expand"
     : current?.enter ? current.enterLabel ?? "change" : current ? "read" : undefined;
-  shortcuts(["s", live && current && (live.flat ? "group by source" : "largest first")], ["e", current?.description && "edit description"], ["Enter", enter], ["Space", current?.space && current.spaceLabel],
-    ["Ctrl+S", panel.save && (panel.saveLabel ?? "save preset")], ["a", panel.actions && (panel.actionsLabel ?? "actions")]);
-  const previewLabel = width < 80 ? "full view" : split ? "hide preview" : "preview";
-  shortcuts(["↑↓", current && "move"], ["Tab", "section"], ["p", current && previewLabel],
-    ["v", current && width >= 80 ? "full view" : undefined], ["Esc", panel.back ? panel.backLabel ?? "presets" : "close"]);
-
+  if (panel.reset) {
+    shortcuts(["↑↓", "move"], ["Space", "toggle"], ["r", "restore defaults"], ["Tab", "section"], ["Esc", "close"]);
+  } else {
+    shortcuts(["s", live && current && (live.flat ? "group by source" : "largest first")], ["e", current?.description && "edit description"], ["Enter", enter], ["Space", current?.space && current.spaceLabel],
+      ["Ctrl+S", panel.save && (panel.saveLabel ?? "save preset")], ["a", panel.actions && (panel.actionsLabel ?? "actions")]);
+    const previewLabel = width < 80 ? "full view" : split ? "hide preview" : "preview";
+    shortcuts(["↑↓", current && "move"], ["Tab", "section"], ["p", current && previewLabel],
+      ["v", current && width >= 80 ? "full view" : undefined], ["Esc", panel.back ? panel.backLabel ?? "presets" : "close"]);
+  }
   // Section headings occupy screen lines, not keyboard positions. Compute the viewport
   // in screen lines so the selection stays visible even across several short groups.
   // On very short terminals, reserve a row for the selection before secondary hints.
@@ -258,7 +267,7 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
     if (item.section) {
       if (body.length && separate) body.push("");
       const [name, columns] = item.section;
-      const heading = live && left < 32 ? "≈ Tokens" : columns ?? "";
+      const heading = tab === "Settings" ? (left >= 56 ? "Current      Show " : "Show ") : live && left < 32 ? "≈ Tokens" : columns ?? "";
       const section = theme.bold(name.toUpperCase());
       body.push(muted(alignAssignments && assignment(item.id) ? "   " + fields(section, heading)
         : pair("   " + section, heading + " ", left)));

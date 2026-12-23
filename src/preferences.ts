@@ -144,7 +144,15 @@ function validStored(value: unknown, assignments?: BundleModels): value is Store
   return validPresets(locals, assignments);
 }
 
+export const footerDefaults = {
+  icon: true, preset: true, tokenDelta: true, percentDelta: true,
+  tokensUsed: false, windowSize: false, percentUsed: false, usageBar: false,
+};
+export type FooterSettings = typeof footerDefaults;
+export const footerKeys = Object.keys(footerDefaults) as (keyof FooterSettings)[];
+
 export interface Preferences {
+  footer?: Partial<FooterSettings>;
   presets?: StoredPreset[];
   bundledModels?: BundleModels;
   /** Opaque on purpose: unrelated writes must preserve malformed preset data. */
@@ -200,6 +208,13 @@ export async function loadPreferences(path: string): Promise<Preferences> {
   const bundledModels = "bundledModels" in value ? value.bundledModels : undefined;
   const result: Preferences = { version: 1, disabled: value.disabled };
   if ("editor" in value && isEditor(value.editor)) result.editor = value.editor;
+  if ("footer" in value && value.footer && typeof value.footer === "object" && !Array.isArray(value.footer)) {
+    const footer = value.footer as Record<string, unknown>;
+    result.footer = {};
+    for (const key of footerKeys) {
+      if (typeof footer[key] === "boolean") result.footer[key] = footer[key];
+    }
+  }
   if (presets !== undefined) {
     if (validStored(presets)) result.presets = presets;
     else result.invalidPresets = presets;
@@ -228,6 +243,42 @@ export async function savePreferences(path: string, disabled: Exclusion[], edito
   if (editor !== undefined && !isEditor(editor)) throw new Error("Invalid editor command: refusing to save preferences");
   // Snapshot caller-owned values before yielding, preserving exact text.
   const additions = disabled.map(({ source, text, occurrence, count }) => ({ source, text, occurrence, count }));
+  await updatePreferences(path, latest => {
+    const { invalidPresets, invalidBundledModels } = latest;
+    if (change && invalidPresets !== undefined) throw new Error(`Repair invalid presets in ${path} before saving presets.`);
+    if (change && invalidBundledModels !== undefined) throw new Error(`Unknown or invalid bundled assignments in ${path}. Check your pi-context version before saving presets.`);
+    if (change && (!isDeepStrictEqual(latest.presets ?? [], change.previous) ||
+        !isDeepStrictEqual(latest.bundledModels ?? {}, change.previousBundles ?? {}))) {
+      throw new Error("Presets changed in another session. Reopen /pi-context and retry.");
+    }
+    if (change) {
+      latest.presets = change.next;
+      latest.bundledModels = change.nextBundles && Object.keys(change.nextBundles).length ? change.nextBundles : undefined;
+    }
+    const seen = new Set<string>();
+    const merged: Exclusion[] = [];
+    for (const { source, text, occurrence, count } of [...latest.disabled, ...additions]) {
+      const key = JSON.stringify([source, text, occurrence, count]);
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push({ source, text, occurrence, count });
+      }
+    }
+    latest.disabled = merged;
+    if (editor !== undefined) latest.editor = editor;
+  });
+}
+
+// Merge only the toggled setting under the same lock as preset and editor writes.
+export async function saveFooter(path: string, patch: Partial<FooterSettings> | null) {
+  let saved: Partial<FooterSettings> | undefined;
+  await updatePreferences(path, latest => {
+    saved = latest.footer = patch ? { ...latest.footer, ...patch } : undefined;
+  });
+  return { ...footerDefaults, ...saved };
+}
+
+async function updatePreferences(path: string, update: (latest: Preferences) => void) {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const lockPath = `${path}.lock`;
   const lock = await open(lockPath, "wx", 0o600).catch((error: unknown) => {
@@ -238,30 +289,16 @@ export async function savePreferences(path: string, disabled: Exclusion[], edito
   });
   let temporaryPath: string | undefined;
   try {
-    const { invalidPresets, invalidBundledModels, ...latest } = await loadPreferences(path);
-    if (change && invalidPresets !== undefined) throw new Error(`Repair invalid presets in ${path} before saving presets.`);
-    if (change && invalidBundledModels !== undefined) throw new Error(`Unknown or invalid bundled assignments in ${path}. Check your pi-context version before saving presets.`);
-    const presets = invalidPresets !== undefined ? invalidPresets : change?.next ?? latest.presets;
-    if (change && (!isDeepStrictEqual(latest.presets ?? [], change.previous) ||
-        !isDeepStrictEqual(latest.bundledModels ?? {}, change.previousBundles ?? {}))) {
-      throw new Error("Presets changed in another session. Reopen /pi-context and retry.");
-    }
-    const bundledModels = invalidBundledModels !== undefined ? invalidBundledModels : change === undefined ? latest.bundledModels
-      : change.nextBundles && Object.keys(change.nextBundles).length ? change.nextBundles : undefined;
-    const seen = new Set<string>();
-    const merged: Exclusion[] = [];
-    for (const { source, text, occurrence, count } of [...latest.disabled, ...additions]) {
-      const key = JSON.stringify([source, text, occurrence, count]);
-      if (!seen.has(key)) {
-        seen.add(key);
-        merged.push({ source, text, occurrence, count });
-      }
-    }
+    const preferences = await loadPreferences(path);
+    update(preferences);
+    const { invalidPresets, invalidBundledModels, ...latest } = preferences;
+    const presets = invalidPresets !== undefined ? invalidPresets : latest.presets;
+    const bundledModels = invalidBundledModels !== undefined ? invalidBundledModels : latest.bundledModels;
     const candidate = `${path}.${randomUUID()}.tmp`;
     const temporary = await open(candidate, "wx", 0o600);
     temporaryPath = candidate;
     try {
-      await temporary.writeFile(`${JSON.stringify({ ...latest, disabled: merged, editor: editor ?? latest.editor, presets, bundledModels }, null, 2)}\n`, "utf8");
+      await temporary.writeFile(`${JSON.stringify({ ...latest, presets, bundledModels }, null, 2)}\n`, "utf8");
       await temporary.sync();
     } finally {
       await temporary.close();

@@ -106,7 +106,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     confirm: (value: boolean) => { confirm = value; },
     action: (choice: number) => { action = choice; previewKeys.push("\t", "a"); },
     choose: (...choices: Array<number | undefined>) => {
-      previewKeys.push("\x1b[Z", "\x1b[Z"); // Shift+Tab: Presets → Live → Capture
+      previewKeys.push("\x1b[Z", "\x1b[Z", "\x1b[Z"); // Presets → Settings → Live → Capture
       for (const choice of choices) {
         if (choice === undefined) break;
         previewKeys.push("\x1b[H", ...Array(choice).fill("\x1b[B"), "\r");
@@ -1112,6 +1112,69 @@ test("the reload warning remains when returning to Default clears the preset del
   assert.equal(app.statuses.get("pi-context"), undefined);
 });
 
+test("bottom bar toggles persist independently of presets and update live usage on Default", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-footer-settings-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const preset = { name: "Focus", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [preset], editor: "vim" }));
+  const app = setup(dir);
+  const status = () => app.statuses.get("pi-context");
+  app.ctx.getContextUsage = () => ({ tokens: 42300, contextWindow: 128000, percent: 33.046875 });
+  await app.emit("session_start");
+  assert.equal(status(), "󰌨 Focus 0 tok (0%)");
+  const down = "\x1b[B";
+  app.previewKeys("\x1b[Z", " ", down, down, "\r", down, down, " ", down, " ", down, " ", down, " ");
+  await app.command();
+  assert.match(app.menus[1], /PRESET +Current +Show[\s\S]*Tokens used +42.3k +○ Off/);
+  assert.match(app.menus.at(-1)!, /Usage bar +━━━━········ +● On[\s\S]*r restore defaults/);
+  assert.equal(status(), "Focus 0% · ━━━━········ 42.3k / 128k (33.0%)");
+  const saved = { icon: false, tokenDelta: false, tokensUsed: true, windowSize: true, percentUsed: true, usageBar: true };
+  assert.deepEqual(await loadPreferences(path), { version: 1, disabled: [], presets: [preset], footer: saved, editor: "vim" });
+  await savePreferences(path, [], "code");
+  const resumed = setup(dir);
+  resumed.ctx.getContextUsage = app.ctx.getContextUsage;
+  await resumed.emit("session_start");
+  assert.equal(resumed.statuses.get("pi-context"), status());
+  app.ctx.model = undefined;
+  await app.emit("model_select");
+  assert.equal(status(), "━━━━········ 42.3k / 128k (33.0%)");
+  app.ctx.getContextUsage = () => ({ tokens: 64000, contextWindow: 128000, percent: 50 });
+  await app.emit("turn_end");
+  assert.equal(status(), "━━━━━━······ 64k / 128k (50.0%)");
+  app.ctx.getContextUsage = () => ({ tokens: null, contextWindow: 128000, percent: null });
+  await app.emit("session_compact");
+  assert.equal(status(), "— / 128k");
+  app.ctx.getContextUsage = () => ({ tokens: 0, contextWindow: 128000, percent: 0 });
+  await app.emit("agent_settled");
+  assert.equal(status(), "············ 0 / 128k (0.0%)");
+  app.previewKeys("\x1b[Z", "r");
+  await app.command();
+  assert.equal(status(), undefined);
+  assert.deepEqual(await loadPreferences(path), { version: 1, disabled: [], presets: [preset], editor: "code" });
+});
+
+test("bottom bar ignores invalid fields and does not apply a failed save", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-footer-lock-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const footer = { tokensUsed: "yes", percentUsed: true, usageBar: 1 };
+  const content = JSON.stringify({ version: 1, disabled: [], footer });
+  await writeFile(path, content);
+  await writeFile(path + ".lock", "");
+  const app = setup(dir);
+  app.ctx.getContextUsage = () => ({ tokens: 3000, contextWindow: 10000, percent: 30 });
+  await app.emit("session_start");
+  app.previewKeys("\x1b[Z", "r");
+  await app.command();
+  assert.match(app.notices.join(" "), /Preferences are busy/);
+  assert.equal(app.statuses.get("pi-context"), "30.0%");
+  assert.equal(await readFile(path, "utf8"), content);
+  app.ctx.getContextUsage = () => undefined;
+  await app.emit("turn_end");
+  assert.equal(app.statuses.has("pi-context"), false);
+});
+
 test("Kitty renders the bundled Layers icon in two cells without moving the text", async t => {
   setCapabilities({ ...textTerminal, images: "kitty" });
   const dir = await mkdtemp(join(tmpdir(), "pi-kitty-"));
@@ -1133,9 +1196,10 @@ test("presets open first and split preview and tab navigation share selection", 
   const dir = await mkdtemp(join(tmpdir(), "pi-tabs-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const app = setup(dir);
-  app.previewKeys("\t", "p", "\t", "\t", "\t", "\t", "\t", "\t", "p");
+  app.previewKeys("\t", "p", "\t", "\t", "\t", "\t", "\t", "\t", "\t", "p");
   await app.command();
-  const [presets, startup, split, model, extensions, capture, live, , back, full] = app.menus;
+  const [presets, startup, split, model, extensions, capture, live, settings, , back, full] = app.menus;
+  assert.match(settings, /\[Settings\][\s\S]*Bottom bar/);
   assert.match(live, /\[Live\][\s\S]*No messages in context/);
   assert.doesNotMatch(live, /hide preview|↑↓ move/);
   assert.match(presets, /\[Presets\] +Startup +Instructions +Extensions +Capture +Live/);
@@ -1181,9 +1245,9 @@ test("Live uses the active preset and projected messages without editing the ses
   app.ctx.getContextUsage = () => ({ tokens: 38889, contextWindow: 272000, percent: 14.297 });
   await app.emit("session_start");
   const before = structuredClone(session.getEntries());
-  app.previewKeys("\x1b[Z", "s", "v", "\x1b", "s", "p", " ", "\x13");
+  app.previewKeys("\x1b[Z", "\x1b[Z", "s", "v", "\x1b", "s", "p", " ", "\x13");
   await app.command();
-  const [, live, flat, full, , grouped, hidden] = app.menus;
+  const [, , live, flat, full, , grouped, hidden] = app.menus;
   assert.match(live, /\[Live\][\s\S]*38,889 \/ 272,000 tokens.*14.3% used/);
   assert.match(live, /▾ Bash \(2\).*200 +56.5%/);
   assert.match(live, /› +AAAA.*100 +28.2%/);

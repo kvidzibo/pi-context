@@ -1,8 +1,8 @@
 import { stringify } from "yaml";
 import { type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { allocateImageId, encodeKitty, getCapabilities, Text } from "@earendil-works/pi-tui";
+import { Text } from "@earendil-works/pi-tui";
 import { terminalSafe } from "./capture.ts";
-import { layersPng } from "./layers.ts";
+import { createFooter } from "./footer.ts";
 import { branches, filterStartup, flatten, exclusionKey, type StartupMessage } from "./startup.ts";
 import { savePreferences, type Preset } from "./preferences.ts";
 import { fingerprint, registerLauncher } from "./launch.ts";
@@ -33,7 +33,10 @@ const STATE = "context-controls";
 const SNAPSHOT = "context-startup";
 const BREAKDOWN = "pi-context:breakdown";
 export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir: string) {
-  let layersImage: string | undefined;
+  const footer = createFooter(settingsPath);
+  pi.on("turn_end", footer.refreshUsage);
+  pi.on("agent_settled", footer.refreshUsage);
+  pi.on("session_compact", footer.refreshUsage);
   let recountVersion = 0;
   let showSnapshot = false;
   let presets: Preset[] = [];
@@ -61,19 +64,22 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
 
   const notified = new Set<string>();
   async function readSettings(ctx: ExtensionContext) {
-    ({ presets, bundles } = await readCatalog(settingsPath, agentDir, message => warn(ctx, message), (name, pending) => {
+    const catalog = await readCatalog(settingsPath, agentDir, message => warn(ctx, message), (name, pending) => {
       const key = JSON.stringify([name, pending]);
       if (notified.has(key)) return;
       notified.add(key);
       const notice = `${name}: ${pending.length} instruction update${pending.length === 1 ? "" : "s"} held back. Open Presets → a → Review updates.`;
       if (ctx.hasUI || ctx.mode === "tui") ctx.ui.notify(notice, "warning"); else console.error(notice);
-    }));
+    });
+    ({ presets, bundles } = catalog);
+    footer.configure(catalog.footer);
   }
   registerLauncher(pi, agentDir, async () => (await readCatalog(settingsPath, agentDir)).presets, () => active);
   const role = process.env.PI_CONTEXT_ROLE;
   const launched = process.env.PI_CONTEXT_FINGERPRINT;
   async function restore(ctx: ExtensionContext, startup = false) {
     presets = [];
+    footer.configure();
     base = undefined;
     expanded = new Set();
     snapshot = undefined;
@@ -236,23 +242,10 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     const version = ++recountVersion;
     if (ctx.mode !== "tui") return;
     const preset = active;
-    if (!preset) return ctx.ui.setStatus("pi-context", undefined);
+    if (!preset) return footer.update(ctx);
     const [current, baseline] = await Promise.all([estimate(ctx, preset), estimate(ctx)]);
     if (version !== recountVersion) return;
-    showDelta(ctx, preset.name, startupDelta(current.chars, baseline.chars));
-  }
-  function showDelta(ctx: ExtensionContext, name: string, { difference, percent }: ReturnType<typeof startupDelta>) {
-    const signed = (n: number) => (n < 0 ? "−" : n > 0 ? "+" : "") + Math.abs(n).toLocaleString("en-US");
-    const value = signed(difference) + " tok" + (percent === undefined ? "" : " (" + signed(percent) + "%)");
-    const theme = ctx.ui.theme;
-    const color = difference < 0 ? "success" : difference > 0 ? "warning" : "muted";
-    let icon = theme.fg("warning", "󰌨");
-    if (getCapabilities().images === "kitty") {
-      // Reserve two cells without moving the cursor twice. Pi folds ordinary spaces in statuses.
-      layersImage ??= encodeKitty(layersPng, { columns: 2, rows: 1, imageId: allocateImageId(), moveCursor: false });
-      icon = layersImage + "\u00a0\u00a0";
-    }
-    ctx.ui.setStatus("pi-context", icon + " " + name + " " + theme.fg(color, value));
+    footer.update(ctx, { name: preset.name, ...startupDelta(current.chars, baseline.chars) });
   }
 
   async function panel(ctx: ExtensionCommandContext, finish: () => void, preset?: Preset, folds?: Set<string>): Promise<Panel> {
@@ -303,7 +296,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     return result;
   }
   return {
-    panel, estimate, pending, applyPreset, isBundled, bundle, bundleId, agentDir,
+    panel, settings: footer.panel, estimate, pending, applyPreset, isBundled, bundle, bundleId, agentDir,
     get showingSnapshot() { return showSnapshot && !!snapshot; },
     hideSnapshot() { showSnapshot = false; },
     get loadout() { return loadout; },
