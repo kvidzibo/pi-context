@@ -574,11 +574,73 @@ test("agent assignments override a model only for launches and can revert to mod
   assert.deepEqual((await loadPreferences(path)).presets, presets);
   assert.deepEqual(await launch("pi-child"), parent);
 
-  // Other sessions can update assignments between queued launches.
-  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets, bundledModels: { minimal: ["/agent/pi-child"] } }));
+  // A refresh while the picker is open must not let a stale selection overwrite another session.
+  const updated = JSON.stringify({ version: 1, disabled: [], presets, bundledModels: { minimal: ["/agent/pi-child"] } });
+  app.ctx.ui.select = async () => {
+    await writeFile(path, updated);
+    await app.emit("model_select");
+    return "Worker";
+  };
+  app.previewKeys(...childKeys);
+  await app.command();
+  assert.match(app.notices.at(-1)!, /changed in another session/);
+  assert.equal(await readFile(path, "utf8"), updated);
   assert.notDeepEqual(await launch("pi-child"), parent);
   await writeFile(path, "invalid");
   await assert.rejects(launch("pi-child"), SyntaxError);
+});
+
+test("assignment event reads the saved role only and shares the menu picker and confirmations", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-assignment-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const preset = { name: "Parent", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  const original = JSON.stringify({ version: 1, disabled: [], presets: [preset] });
+  await writeFile(path, original);
+  const app = setup(dir);
+  await app.emit("session_start");
+  const choices: Array<string | undefined> = [];
+  const prompts: string[] = [];
+  const ctx = { ...app.ctx, ui: { ...app.ctx.ui, select: async (title: string) => {
+    prompts.push(title);
+    return choices.shift();
+  } } };
+  function assignment(edit = false, role = "pi-child") {
+    let result: Promise<string> | undefined;
+    app.events.emit("pi-context:assignment-v1", { role, ctx, edit, reply(value: Promise<string>) { result = value; } });
+    assert.ok(result instanceof Promise);
+    return result;
+  }
+  assert.equal(await assignment(), "Default");
+  assert.deepEqual(prompts, []);
+  const worker = "Bundled · Worker";
+  choices.push(worker, "Cancel");
+  assert.equal(await assignment(true), "Default");
+  assert.match(prompts[0], /Assign preset to pi-child/);
+  assert.match(prompts[1], /Assign Bundled · Worker to pi-child/);
+  assert.equal(await readFile(path, "utf8"), original);
+  choices.push(worker, "Assign preset");
+  assert.equal(await assignment(true), worker);
+  assert.equal(await assignment(true), worker); // Escape
+  assert.equal(await assignment(false, "pi-review"), "Default");
+  await app.command();
+  assert.match(app.menus.at(-1)!, /pi-child +Bundled · Worker/);
+  choices.push("Parent", "Default");
+  assert.equal(await assignment(true), "Parent");
+  assert.deepEqual((await loadPreferences(path)).presets![0].models, ["test/model", "/agent/pi-child"]);
+  assert.equal(await assignment(true), "Default");
+  assert.deepEqual((await loadPreferences(path)).presets, [preset]);
+
+  const changed = JSON.stringify({ version: 1, disabled: [], presets: [preset], bundledModels: { minimal: ["/agent/pi-child"] } });
+  await writeFile(path, changed);
+  assert.equal(await assignment(), "Bundled · Minimal");
+  ctx.ui.select = async () => { await writeFile(path, original); return "Default"; };
+  await assert.rejects(assignment(true), /changed in another session/);
+  assert.equal(await readFile(path, "utf8"), original);
+  await assert.rejects(assignment(true, "../bad"), /agent name/);
+  await writeFile(path, "invalid");
+  await assert.rejects(assignment(true), SyntaxError);
+  assert.equal(await readFile(path, "utf8"), "invalid");
 });
 
 test("Assign model uses /model scope and search without switching models", async t => {

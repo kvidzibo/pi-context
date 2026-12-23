@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { keyHint, ModelSelectorComponent, type ExtensionAPI, type ExtensionCommandContext, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { globalProfile, selectedRules } from "./instructions.ts";
+import { readCatalog, saveCatalog, type Catalog } from "./catalog.ts";
 import { exportPreset } from "./bundles.ts";
 import { automation, customize, editedLink, linkedSettings, overrideLabel, resolveLink } from "./links.ts";
 import { modelKey, startupDelta, type startupControls } from "./controls.ts";
@@ -14,6 +15,56 @@ import { extensionName } from "./tree.ts";
 import { terminalSafe } from "./capture.ts";
 
 type Controls = ReturnType<typeof startupControls>;
+
+async function confirmBundle(ctx: ExtensionCommandContext, p: Preset, action: "Assign preset" | "Customize" | "Duplicate", model?: string) {
+  const question = model ? `Assign ${p.name} to ${terminalSafe(model)}?`
+    : action === "Customize" ? `Customize ${p.name}? Untouched settings follow package updates.`
+    : `Duplicate ${p.name} as an independent copy?`;
+  const lines = [question, `Global AGENTS.md: ${p.agents}.`];
+  if (p.launchExtensions === "providers") lines.push("Worker launches: pi-context and provider only. Use --provider-extension for custom providers.");
+  return confirmAction(ctx, [...lines, ...automation(p).map(a => a.text)].join("\n"), action);
+}
+
+function assignmentName(presets: Preset[], key: string) {
+  return presets.find(p => p.models.includes(key))?.name ?? "Default";
+}
+
+async function pickAssignment(ctx: ExtensionCommandContext, key: string, { presets, bundles }: Catalog) {
+  const assigned = assignmentName(presets, key);
+  const choices = ["Default", ...presets.map(p => p.name)];
+  const hint = isRole(key) ? "\nDefault removes the agent override and follows the model assignment." : "";
+  const name = await ctx.ui.select(`Assign preset to ${terminalSafe(assignmentLabel(key))}\nCurrent: ${assigned}   ·   Bundled presets require confirmation${hint}`,
+    [assigned, ...choices.filter(option => option !== assigned)]);
+  if (!name || name === assigned) return;
+  const target = presets.find(p => p.name === name);
+  if (!target && name !== "Default") throw new Error("Unknown preset selection.");
+  if (target && bundles.has(target.name) && !await confirmBundle(ctx, target, "Assign preset", assignmentLabel(key))) return;
+  return presets.map(p => ({ ...p, models: p.name === name ?
+    [...new Set([...p.models, key])] : p.models.filter(m => m !== key) }));
+}
+
+type AssignmentRequest = {
+  role: string;
+  ctx: ExtensionCommandContext;
+  edit: boolean;
+  reply: (result: Promise<string>) => void;
+};
+
+export function registerAssignment(pi: ExtensionAPI, settingsPath: string, agentDir: string) {
+  async function assignment({ role, ctx, edit }: AssignmentRequest) {
+    const key = roleKey(role);
+    const catalog = await readCatalog(settingsPath, agentDir);
+    if (!edit) return assignmentName(catalog.presets, key);
+    const next = await pickAssignment(ctx, key, catalog);
+    if (next) await saveCatalog(settingsPath, catalog, next);
+    return assignmentName((await readCatalog(settingsPath, agentDir)).presets, key);
+  }
+
+  pi.events.on("pi-context:assignment-v1", data => {
+    const request = data as AssignmentRequest;
+    request.reply(assignment(request));
+  });
+}
 
 function chooseAssignmentModel(pi: ExtensionAPI, ctx: ExtensionCommandContext) {
   // Pi exposes the session registry to extensions, not the ModelRuntime used by /model.
@@ -53,17 +104,9 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     }
     return name;
   }
-  async function confirmBundle(p: Preset, action: "Assign preset" | "Customize" | "Duplicate", model?: string) {
-    const question = model ? `Assign ${p.name} to ${terminalSafe(model)}?`
-      : action === "Customize" ? `Customize ${p.name}? Untouched settings follow package updates.`
-      : `Duplicate ${p.name} as an independent copy?`;
-    const lines = [question, `Global AGENTS.md: ${p.agents}.`];
-    if (p.launchExtensions === "providers") lines.push("Worker launches: pi-context and provider only. Use --provider-extension for custom providers.");
-    return confirmAction(ctx, [...lines, ...automation(p).map(a => a.text)].join("\n"), action);
-  }
   async function edit(preset?: Preset, copy?: "Customize" | "Duplicate") {
     const linked = copy === "Customize";
-    if (copy && preset && controls.isBundled(preset) && !await confirmBundle(preset, copy)) return;
+    if (copy && preset && controls.isBundled(preset) && !await confirmBundle(ctx, preset, copy)) return;
     if (!copy && preset?.name === draft?.name) { nav.tab = "Startup"; return; }
     const name = copy ? await askName(preset ? `${copy} ${preset.name} · assignments stay with the original`
       : "New preset · start from Default") : undefined;
@@ -94,17 +137,12 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
   }
   async function assign(key: string) {
     if (dirty()) throw new Error("Save or discard the draft before assigning a preset.");
-    const assigned = controls.presets.find(p => p.models.includes(key))?.name ?? "Default";
-    const choices = ["Default", ...controls.presets.map(p => p.name)];
-    const hint = isRole(key) ? "\nDefault removes the agent override and follows the model assignment." : "";
-    const name = await ctx.ui.select(`Assign preset to ${terminalSafe(assignmentLabel(key))}\nCurrent: ${assigned}   ·   Bundled presets require confirmation${hint}`,
-      [assigned, ...choices.filter(option => option !== assigned)]);
-    if (!name || name === assigned) return;
-    const target = controls.presets.find(p => p.name === name);
-    if (target && controls.isBundled(target) && !await confirmBundle(target, "Assign preset", assignmentLabel(key))) return;
-    const next = controls.presets.map(p => ({ ...p, models: p.name === name ?
-      [...new Set([...p.models, key])] : p.models.filter(m => m !== key) }));
-    await controls.commit(ctx, next);
+    // A model switch can refresh controls while the picker is open. Check
+    // for concurrent edits against the same catalog the user saw.
+    const catalog = controls.catalog;
+    const next = await pickAssignment(ctx, key, catalog);
+    if (!next) return;
+    await controls.commit(ctx, next, catalog);
     draft = structuredClone(key === current ? controls.active : saved());
     folds.clear();
     nav.selected.Presets = "preset:" + (controls.active?.name ?? "Default");

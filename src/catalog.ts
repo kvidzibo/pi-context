@@ -1,6 +1,6 @@
 import { loadBundles } from "./bundles.ts";
-import { resolveLink } from "./links.ts";
-import { loadPreferences, type Preset } from "./preferences.ts";
+import { resolveLink, stored } from "./links.ts";
+import { loadPreferences, savePreferences, type Preset } from "./preferences.ts";
 
 // Launchers read saved assignments afresh, without changing the interactive
 // session or its draft. Only the editor may recover from an invalid catalog.
@@ -35,4 +35,16 @@ export async function readCatalog(settingsPath: string, agentDir: string,
   if (config.invalidPresets !== undefined) report("Invalid presets in " + settingsPath + ". Using Default until repaired.");
   if (config.invalidBundledModels !== undefined) report("Unknown or invalid bundled assignments in " + settingsPath + ". Using local presets only.");
   return { presets, bundles, footer: config.footer };
+}
+
+export type Catalog = { presets: Preset[]; bundles: Map<string, string> };
+
+export async function saveCatalog(settingsPath: string, { presets, bundles }: Catalog, next: Preset[]) {
+  const isBundled = (p: Preset) => bundles.has(p.name);
+  const local = (list: Preset[]) => list.filter(p => !isBundled(p));
+  const assignments = (list: Preset[]) => Object.fromEntries(list.filter(p => isBundled(p) && p.models.length)
+    .map(p => [bundles.get(p.name)!, p.models]));
+  await savePreferences(settingsPath, [], undefined, { previous: local(presets).map(stored), next: local(next).map(stored),
+    previousBundles: assignments(presets), nextBundles: assignments(next) });
+  return [...local(next), ...next.filter(isBundled)];
 }
