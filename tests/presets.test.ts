@@ -371,9 +371,9 @@ test("enabling Git uses conservative choices; only automatic variants require co
   for (const rule of (await git()).children!) await rule.enter!();
   assert.ok((await git()).children!.every(rule => rule.value === "off"));
   await (await git()).space!();
-  assert.equal((await git()).value, "7/7");
+  assert.equal((await git()).value, "8/8");
   assert.deepEqual((await git()).children!.map(rule => rule.value), [
-    "Always", "Before commit", "Explicit approval", "Explicit approval", "on", "Never", "Suggest bump",
+    "Always", "Before commit", "Explicit approval", "Explicit approval", "on", "Never", "on", "Suggest bump",
   ]);
   assert.equal(prompts.length, 0);
   await (await row("versioning")).enter!();

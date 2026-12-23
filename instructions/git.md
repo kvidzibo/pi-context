@@ -15,6 +15,7 @@
 - **Merge PRs**: <!-- id:merge-prs -->
   1. **Never**: Never merge PRs. <!-- id:never -->
   2. **Explicit approval**: Never merge PRs unless explicitly approved by the user. <!-- id:approval -->
+- **PR monitoring**: Don't watch or poll PRs or CI checks unless explicitly requested. <!-- id:no-pr-polling -->
 - **Versioning**: <!-- id:versioning -->
   1. **Suggest bump**: When a version bump is needed, suggest the next version following repo conventions or SemVer. Don't change it. <!-- id:suggest -->
   2. **Ask before bumping**: When a version bump is needed, ask for approval before applying it. Follow repo conventions or SemVer. <!-- id:approval -->
