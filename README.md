@@ -128,11 +128,13 @@ Overrides are stored in `context-settings.json` by tool name and registered sour
 
 ### Instructions
 
-**Bundled rules** are off by default. Edit a named preset, open **Instructions** and press **Enter** to expand a [group](instructions/): Development, Reasoning, Communication, Verification, Git, Environment, [Security](instructions/security.md), Delegation or [Worker](instructions/worker.md). Press **Enter** or **Space** on a rule to toggle it. On a group, **Space** enables all its rules (or disables all if already full). Highlight a rule to read its text below the list, or press **v** for the full text. **p** toggles a side preview on wide terminals. The token estimate is for the entire row, even when off; the preset total reflects your selections. Enabling automatic merges, pushes, or version bumps asks for confirmation.
+**Bundled rules** are off by default. Edit a named preset, open **Instructions** and press **Enter** to expand a [group](instructions/): Development, Reasoning, Communication, Verification, Git, Environment, [Security](instructions/security.md), Delegation or [Worker](instructions/worker.md). Highlight a rule to read its text below the list, or press **v** for the full text. **p** toggles a side preview on wide terminals. The token estimate is for the entire row, even when off; the preset total reflects your selections. Enabling automatic merges, pushes, or version bumps asks for confirmation.
 
-**New** means disabled and not yet toggled in this preset. Groups show how many rules are new. Ordinary rules switch between **On** and **Off**. **Ctrl+S** saves your choices per preset.
+**New** rules are disabled. Press **Enter** or **Space** on a **New** rule to mark it **Off** without enabling it. Press again to enable it. Reading or previewing a rule leaves it **New**. **Ctrl+S** saves your choices per preset.
 
-For rules with variants, **Enter** or **Space** cycles through the choices and back to **Off**. For example, [Git → Merge PRs](instructions/git.md) cycles **Never → Explicit approval → Off**. The preview shows the selected instruction, or all numbered choices when disabled. Only the selected text is added to the prompt. Enabling a group keeps existing selections and uses the first variant for disabled rules. The token estimate uses that first variant when disabled.
+Groups show how many rules are **New**. **Space** on a group skips those rules and enables the rest, or disables the rest if they are all on. When every rule is **New**, the group has no toggle.
+
+For rules with variants, **Enter** or **Space** cycles through the choices and back to **Off**. For example, [Git → Merge PRs](instructions/git.md) cycles **Never → Explicit approval → Off**. The preview shows the selected instruction, or all numbered choices when disabled. Only the selected text is added to the prompt. Enabling a group keeps existing selections and uses the first variant for **Off** rules. The token estimate uses that first variant when disabled.
 
 | Rule | Choices, in cycle order (then Off) |
 | --- | --- |

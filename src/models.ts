@@ -113,6 +113,7 @@ export function replacementSource(agentDir: string, profile: Profile, roots: Bra
 function bundledItems(ctx: ExtensionCommandContext, preset: Preset): Item[] {
   const selected = selectedRules(preset.bundledRules);
   const known = knownRules(preset.knownBundledRules);
+  const isNew = (rule: BundledRule) => !selected.has(rule.id) && !known.has(rule.id);
   const { groups } = instructionLibrary();
   async function change(targets: BundledRule[], action: "enable" | "disable" | "cycle") {
     const changes = targets.map(rule => {
@@ -150,23 +151,30 @@ function bundledItems(ctx: ExtensionCommandContext, preset: Preset): Item[] {
       const raw = choice?.text ?? (variants
         ? rule.choices.map((c, i) => (i + 1) + ". " + c.text).join("\n")
         : rule.choices[0].text);
-      const value = choice ? choice.label ?? "on" : known.has(rule.id) ? "off" : "new";
-      const cycle = () => change([rule], "cycle");
-      const action = variants ? "cycle" : choice ? "disable" : "enable";
+      const fresh = isNew(rule);
+      const value = fresh ? "new" : choice ? choice.label ?? "on" : "off";
+      const cycle = () => {
+        if (!fresh) return change([rule], "cycle");
+        known.add(rule.id);
+        preset.knownBundledRules = [...known];
+      };
+      const action = fresh ? "mark off" : variants ? "cycle" : choice ? "disable" : "enable";
       return { id: "rule:" + rule.id, label: rule.label, value,
         source: group.path, raw, chars: (choice ?? rule.choices[0]).text.length + 3,
         enterLabel: action, enter: cycle, spaceLabel: action, space: cycle };
     });
     const count = group.rules.filter(rule => selected.has(rule.id)).length;
-    const newCount = group.rules.filter(rule => !selected.has(rule.id) && !known.has(rule.id)).length;
-    const all = count === children.length;
+    const targets = group.rules.filter(rule => !isNew(rule));
+    const newCount = children.length - targets.length;
+    const all = count === targets.length;
     const raw = children.map(child => "- " + child.raw).join("\n");
     return {
       section: index === 0 ? ["Bundled rules", "≈ Tokens   Status"] : undefined,
       id: "group:" + group.id, label: group.label + (newCount ? "  ·  " + newCount + " new" : ""),
       value: count + "/" + children.length,
       source: group.path, raw, chars: children.reduce((sum, child) => sum + child.chars, 0),
-      spaceLabel: all ? "disable all" : "enable all", space: () => change(group.rules, all ? "disable" : "enable"),
+      spaceLabel: (all ? "disable " : "enable ") + (newCount ? "known" : "all"),
+      space: targets.length ? () => change(targets, all ? "disable" : "enable") : undefined,
       children,
     };
   });
@@ -245,6 +253,6 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
   return { title: "Default  ·  Original instructions", summary: ctx.model ? ctx.model.provider + "/" + ctx.model.id : "No model", items, expanded,
     note: errors(p) || (ctx.getSystemPromptOptions().forceSystemPrompt !== undefined ? "Forced prompt overrides these rules."
       : previewOnly ? "Preview only · Pi did not load a global AGENTS.md to replace." : undefined),
-    hint: preset ? "Bundled rules add to your instructions. Space toggles a group, rule or file."
+    hint: preset ? "Bundled rules add to your instructions. Group toggles skip New rules."
       : "To choose rules or replace global instructions, edit a preset." };
 }

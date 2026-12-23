@@ -189,11 +189,13 @@ test("Enter and Space cycle PR policy, update the footer and save only the chose
   await app.emit("session_start");
   const down = "\x1b[B";
   app.previewKeys(...newPresetKeys, "\t", "\t", ...Array(4).fill(down), "\r", ...Array(6).fill(down),
-    "\r", " ", "\r", " ", "\r", "\x13");
+    "\r", "\r", " ", "\r", " ", "\r", "\x13");
   await app.command();
   const views = app.menus.filter(menu => /› +Merge PRs/.test(menu));
-  const [fresh, never, approval, off] = views;
+  const [fresh, acknowledged, never, approval, off] = views;
   assert.match(fresh, /Merge PRs +\d+ +○ New/);
+  assert.match(fresh, /Enter mark off +Space mark off/);
+  assert.match(acknowledged, /Merge PRs +\d+ +○ Off/);
   assert.match(never, /› +Merge PRs +\d+ +Never/);
   assert.match(never, /Never merge PRs\.\s+Enter cycle +Space cycle/);
   assert.doesNotMatch(never, /explicitly approved/);
@@ -207,7 +209,7 @@ test("Enter and Space cycle PR policy, update the footer and save only the chose
   assert.deepEqual(saved.bundledRules, ["git/merge-prs/approval"]);
 });
 
-test("bundled groups expand, toggle individually and save only the selected rules on a named preset", async t => {
+test("group toggles skip New rules and save only individually acknowledged choices", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-bundled-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const app = setup(dir);
@@ -216,23 +218,24 @@ test("bundled groups expand, toggle individually and save only the selected rule
   app.ctx.ui.input = async () => "Minimal";
   await app.emit("session_start");
   const down = "\x1b[B", up = "\x1b[A";
-  // New preset → Startup → Live → Instructions. Toggle one, fill the group, clear it, then enable one.
-  app.previewKeys(...newPresetKeys, "\t", "\t", "\r", down, " ", up, " ", " ", down, "\r", "p", "\x13");
+  // Try the untouched group and read the second rule. Only activate the first rule.
+  app.previewKeys(...newPresetKeys, "\t", "\t", " ", "\r", down, down, "v", "\x1b", up,
+    " ", up, " ", " ", down, "\r", "p", "\x13");
   await app.command();
   const screens = app.menus.join("\n");
   assert.match(screens, /▸ Development +· +6 new +\d+ +0\/6/);
   assert.match(screens, /Smallest correct change +16 +○ New/);
   assert.match(screens, /Visual drafts +\d+ +○ New/);
-  assert.match(screens, /▾ Development +· +5 new +\d+ +1\/6/);
-  assert.match(screens, /▾ Development +\d+ +6\/6/);
-  assert.match(screens, /▾ Development +\d+ +0\/6/);
-  assert.match(screens, /▾ Development +\d+ +1\/6\s+› +Smallest correct change +16 +● On/);
-  assert.match(screens, /Inspect the implementation +\d+ +○ Off/);
+  assert.match(screens, /▾ Development +· +5 new +\d+ +0\/6\s+› +Smallest correct change +16 +○ Off/);
+  assert.match(screens, /› +▾ Development +· +5 new +\d+ +1\/6/);
+  assert.match(screens, /▾ Development +· +5 new +\d+ +1\/6\s+› +Smallest correct change +16 +● On/);
+  assert.doesNotMatch(screens, /Inspect the implementation +\d+ +(○ Off|● On)/);
   assert.match(screens, /Make the smallest correct change\. Preserve unrelated work\./);
   const settings = join(dir, "context-settings.json");
   const [saved] = (await loadPreferences(settings)).presets!;
   assert.ok("agents" in saved);
   assert.deepEqual(saved.bundledRules, ["development/smallest-correct-change"]);
+  assert.deepEqual(saved.knownBundledRules, ["development/smallest-correct-change"]);
   assert.deepEqual(saved.rules, []);
   assert.equal(saved.agents, "original");
   const options = () => ({ promptGuidelines: [], contextFiles: [] });
@@ -252,7 +255,7 @@ test("bundled groups expand, toggle individually and save only the selected rule
   resumed.previewKeys("\t", "\t", "\t", "\r", down, " ", "\x1b", "\x1b");
   await resumed.command();
   assert.ok(resumed.menus.some(screen => /Smallest correct change +16 +● On/.test(screen) &&
-    /Inspect the implementation +\d+ +○ Off/.test(screen) && /Reasoning +· +4 new/.test(screen)));
+    /Inspect the implementation +\d+ +○ New/.test(screen) && /Reasoning +· +4 new/.test(screen)));
   assert.deepEqual((await loadPreferences(settings)).presets![0], { ...saved, models: ["test/model"] });
 });
 
