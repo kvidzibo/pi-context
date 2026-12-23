@@ -79,7 +79,7 @@ This is a projection before the first request (about four characters per token),
 
 In a local preset, open **Extensions → builtin:codemode → Output limit**. Press **Enter** to choose Pi default, 1,000, 2,000, 5,000 or a custom positive whole number of tokens. **Ctrl+S** saves the preset. No reload is needed for this setting.
 
-**Bundled · Minimal** and **Bundled · Worker** use 2,000 tokens per script (`"codemode": { "maxOutputTokens": 2000 }`). Use **Presets → a → Customize** to change the limit while following other bundle updates. Default and existing presets without this setting inherit Pi’s default (currently 10,000). This does not enable Codemode.
+**Bundled · Minimal** and **Bundled · Worker** use 3,000 tokens per script (`"codemode": { "maxOutputTokens": 3000 }`). Use **Presets → a → Customize** to change the limit while following other bundle updates. Default and existing presets without this setting inherit Pi’s default (currently 10,000). This does not enable Codemode.
 
 The limit applies to returned text, not images, individual nested calls or direct tools. Pi estimates four characters per token, keeps the start and end of long output, and saves the full text to a temporary file. The notice adds a few tokens. An explicit first-line `// @options: {"max_output_tokens": 5000}` overrides the preset; a timeout alone preserves the preset limit.
 

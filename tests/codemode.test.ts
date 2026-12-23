@@ -27,7 +27,7 @@ test("Pi executes the preset limit, preserves first-line options and rejects mis
   t.after(() => session.dispose());
 
   // Only the model is simulated. Pi validates and runs each call through its normal tool pipeline.
-  const script = 'return "x".repeat(12000)';
+  const script = 'return "x".repeat(16000)';
   const scripts = [script, '  // @options: {"timeout_ms":30000}\r\n' + script,
     '\t// @options: {"max_output_tokens":4000}\n' + script, '//@options: {"max_output_tokens":4000}\n' + script,
     '\n// @options: {"max_output_tokens":4000}\n' + script];
@@ -54,9 +54,9 @@ test("Pi executes the preset limit, preserves first-line options and rejects mis
   for (const i of [0, 1, 3]) {
     assert.match(text[i], /1000 tokens truncated/);
     const file = (results[i].details as { fullOutputPath: string }).fullOutputPath;
-    assert.equal(await readFile(file, "utf8"), "x".repeat(12000));
+    assert.equal(await readFile(file, "utf8"), "x".repeat(16000));
   }
-  assert.ok(text[2].includes("x".repeat(12000)));
+  assert.ok(text[2].includes("x".repeat(16000)));
   assert.ok(results[4].isError);
   assert.match(text[4], /first line/);
 });
