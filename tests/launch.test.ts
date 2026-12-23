@@ -57,6 +57,8 @@ test("pi-review launch sends reviewer rules to its provider without parent tools
   assert.match(prompt, /trace a realistic input/);
   assert.match(prompt, /Never expose credentials/);
   assert.match(prompt, /decisive evidence/);
+  assert.match(prompt, /look for dead code introduced or made obsolete by the changes/);
+  assert.match(prompt, /low severity for cleanup alone/);
   assert.match(prompt, /generated artifacts for consistency/);
   assert.match(prompt, /submodule changes/);
   assert.deepEqual(tools, []);

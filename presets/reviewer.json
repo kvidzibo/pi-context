@@ -13,6 +13,7 @@
     "reviewer/require-evidence",
     "reviewer/exclude-unrelated-issues",
     "reviewer/inspect-callers",
+    "reviewer/check-for-dead-code",
     "reviewer/assess-correctness-and-security",
     "reviewer/reassess-prior-findings",
     "reviewer/review-fix-only-patches",

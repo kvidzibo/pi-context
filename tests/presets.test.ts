@@ -52,8 +52,8 @@ test("Reviewer opts into replacement with independently selectable static checks
   assert.equal(reviewer.reviewMethodology, "replace");
   assert.deepEqual(reviewer.bundledRules, ["security/protect-secrets", compare, trace,
     "reviewer/require-evidence", "reviewer/exclude-unrelated-issues", "reviewer/inspect-callers",
-    "reviewer/assess-correctness-and-security", "reviewer/reassess-prior-findings", "reviewer/review-fix-only-patches",
-    "reviewer/check-generated-artifacts", "reviewer/inspect-nontext-changes"]);
+    "reviewer/check-for-dead-code", "reviewer/assess-correctness-and-security", "reviewer/reassess-prior-findings",
+    "reviewer/review-fix-only-patches", "reviewer/check-generated-artifacts", "reviewer/inspect-nontext-changes"]);
   assert.equal(validPresets([{ ...reviewer, reviewMethodology: "unknown" }]), false);
   assert.match(bundledTexts([compare])[0], /pinned base/);
   assert.match(bundledTexts([trace])[0], /guards/);
