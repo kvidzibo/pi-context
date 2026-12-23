@@ -1,0 +1,38 @@
+import { loadBundles } from "./bundles.ts";
+import { resolveLink } from "./links.ts";
+import { loadPreferences, type Preset } from "./preferences.ts";
+
+// Launchers read saved assignments afresh, without changing the interactive
+// session or its draft. Only the editor may recover from an invalid catalog.
+export async function readCatalog(settingsPath: string, agentDir: string,
+  report: (message: string) => void = message => { throw new Error(message); },
+  notify?: (name: string, pending: ReturnType<typeof resolveLink>["pending"]) => void) {
+  const config = await loadPreferences(settingsPath);
+  const custom = config.presets ?? [];
+  let presets: Preset[] = custom.filter(p => "agents" in p);
+  let bundles = new Map<string, string>();
+  try {
+    const shipped = loadBundles(agentDir, custom, config.invalidPresets === undefined ? config.bundledModels : undefined);
+    bundles = new Map(shipped.map(({ id, preset }) => [preset.name, id]));
+    const resolved: Preset[] = [];
+    for (const p of custom) {
+      if ("agents" in p) { resolved.push(p); continue; }
+      const base = shipped.find(b => b.id === p.link.bundle);
+      if (!base) {
+        report(`Missing bundle for ${p.name}. Check your pi-context version before saving presets.`);
+        continue;
+      }
+      const { preset, pending } = resolveLink(p, base.preset);
+      if (pending.length) notify?.(p.name, pending);
+      resolved.push(preset);
+    }
+    presets = [...resolved, ...shipped.map(b => b.preset)];
+  } catch (error) {
+    // A broken installation must not disable unrelated local presets. The settings
+    // conflict check still protects assignments to unavailable bundles on save.
+    report(`Bundled presets unavailable: ${error}`);
+  }
+  if (config.invalidPresets !== undefined) report("Invalid presets in " + settingsPath + ". Using Default until repaired.");
+  if (config.invalidBundledModels !== undefined) report("Unknown or invalid bundled assignments in " + settingsPath + ". Using local presets only.");
+  return { presets, bundles };
+}

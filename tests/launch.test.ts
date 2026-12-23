@@ -55,6 +55,27 @@ test("filtered Pi startup runs only enabled user factories, before the first inp
   await assert.rejects(readFile(join(dir, "unexpected")), { code: "ENOENT" });
   assert.equal(await readFile(join(agent, "settings.json"), "utf8"), settings);
 
+  // No running parent or event listener: resolve from saved user settings.
+  const resolve = spawnSync(process.execPath, [fileURLToPath(new URL("../bin/pi-context.js", import.meta.url)),
+    "launch", "--role", "pi-child"], {
+    cwd: dir, timeout: 15000, encoding: "utf8", env: { PATH: process.env.PATH, HOME: dir,
+      PI_CODING_AGENT_DIR: agent, PI_CHILD_MODEL: "test/model", PI_PACKAGE_DIR: getPackageDir() },
+  });
+  assert.equal(resolve.status, 0, resolve.stderr);
+  const output = JSON.parse(resolve.stdout);
+  assert.deepEqual(output.env, { PI_CONTEXT_ROLE: "pi-child", PI_CONTEXT_FINGERPRINT: result.fingerprint });
+  assert.deepEqual(output.args.slice(2), ["--no-extensions", ...result.extensions.flatMap(path => ["-e", path])]);
+  const run = () => spawnSync(process.execPath, [cli, "--offline", "--print", "--no-session", ...output.args, "probe"],
+    { cwd: dir, timeout: 15000, encoding: "utf8", env: { HOME: dir, PATH: process.env.PATH, PI_CODING_AGENT_DIR: agent, ...output.env } });
+  const verified = run();
+  assert.equal(verified.status, 0, verified.stderr);
+  assert.ok((verified.stdout + verified.stderr).includes("preset=" + result.fingerprint));
+  await assert.rejects(readFile(join(dir, "unexpected")), { code: "ENOENT" });
+  await writeFile(join(agent, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [{ ...preset, name: "changed" }] }));
+  const changed = run();
+  assert.match(changed.stderr, /Context preset changed/);
+  assert.doesNotMatch(changed.stdout + changed.stderr, /codemode=true/);
+
   // Online, normal Pi discovery would install a missing configured package.
   // Don't silently dispatch a worker whose explicit list lacks its extensions.
   await writeFile(join(agent, "settings.json"), JSON.stringify({ packages: ["npm:pi-missing-fixture@1.2.3"] }));

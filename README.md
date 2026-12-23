@@ -171,13 +171,29 @@ Pi loads extensions **before** the model is available to pi-context. A fresh sta
 
 ### Agent presets
 
-Choose **Presets → Agent assignments → pi-child → Bundled · Worker** and confirm. With pi-child 0.3.0 or later, the next child uses Worker without changing the parent, even on the same model. Select **Default** on the agent row to remove its override. Resolution order is **agent role → exact model → Default**. **+ Assign agent** accepts another launcher's case-sensitive role, not a command or executable path.
+Choose **Presets → Agent assignments → pi-child → Bundled · Worker** and confirm. A launcher requesting the `pi-child` role uses Worker without changing the parent, even on the same model. Select **Default** on the agent row to remove its override. Resolution order is **agent role → exact model → Default**. **+ Assign agent** accepts another launcher's case-sensitive role, not a command or executable path.
 
 Worker does not disable extensions by default: provider requirements and installation paths vary. For a leaner worker, highlight **Bundled · Worker**, press **a → Customize**, name the copy and open **Extensions**. Keep the child's provider (e.g. pi-claude-bridge) and branch guard. Disable parent-only tools such as review, task tracking, delegation and interactive browser or UI extensions. Press **Ctrl+S**, then assign the copy to **pi-child**. This leaves the parent's extensions unchanged.
 
-Install pi-context as an enabled user extension in both processes. When the selected preset disables extensions, the launcher uses `--no-extensions` and explicit `-e` paths **before any worker extension runs**. The list includes pi-context, enabled user extensions minus exclusions, and enabled Pi built-ins. Project extensions and project extension overrides are not included, even in trusted folders: passing a project path as `-e` would bypass Pi's trust check. Keep any required provider enabled at user scope. If Pi needs to install a user package, resolve it with a normal Pi startup before retrying the filtered launch. The launcher retains its own guard. Without exclusions, normal Pi discovery applies. Neither path writes Pi settings.
+Enable pi-context as a user extension in the child. When the selected preset disables extensions, the launcher uses `--no-extensions` and explicit `-e` paths **before any worker extension runs**. The list includes pi-context, enabled user extensions minus exclusions, and enabled Pi built-ins. Project extensions and project extension overrides are not included, even in trusted folders: passing a project path as `-e` would bypass Pi's trust check. Keep any required provider enabled at user scope. If Pi needs to install a user package, resolve it with a normal Pi startup before retrying the filtered launch. The launcher retains its own guard. Without exclusions, normal Pi discovery applies. Neither path writes Pi settings.
 
-**Launcher integration:** emit `pi-context:launch-v1` on `pi.events` with `{ role, model, cwd, reply }` (exact `provider/id`, absolute child directory). The listener calls `reply` synchronously with a promise for `{ fingerprint: string, extensions?: string[] }` or `undefined` for Default. No listener means no integration. Propagate errors instead of retrying unfiltered. For a plan, set `PI_CONTEXT_ROLE` and `PI_CONTEXT_FINGERPRINT` on the child only. If `extensions` is present, use the explicit list above. Before accepting input, emit `pi-context:active-v1` with `{ reply }` in the child and require a synchronous reply matching the fingerprint. This detects a missing extension or a preset changed during startup. Setting the role alone selects instructions but cannot undo extension initialization.
+#### Launch CLI
+
+With **pi-child 0.4+**, add this field to the existing `pi-child.json` before enabling children. Replace `pi-child` with any assigned role, such as `reviewer`.
+
+```json
+{
+  "launchArgsCommand": ["pi-context", "launch", "--role", "pi-child"]
+}
+```
+
+This example assumes the executable is on PATH. Pi's package installer need not add it. For a Pi-managed npm install or a Windows command shim, use `["node", "/absolute/path/to/pi-context/bin/pi-context.js", "launch", "--role", "pi-child"]` instead. The usual npm package directory is `~/.pi/agent/npm/node_modules/@kvidzibo/pi-context`; expand the home directory yourself. The parent does not have to load the extension.
+
+To inspect a plan, run `pi-context launch --role reviewer --model provider/id` in the worker directory. The CLI uses `PI_CHILD_MODEL` when `--model` is omitted; without either, only role assignments match. Use the child's `PI_CODING_AGENT_DIR` and `PI_PACKAGE_DIR` (the Pi SDK package root, required when installed without Pi peers). Pi Child supplies these automatically.
+
+Stdout is a single JSON object. Append its `args` array to Pi's command line and merge its `env` strings into the child environment. Never evaluate the output as shell code. Assigned presets include a verifier extension: if the preset changed or pi-context did not load, it stops the first input before model dispatch. Default uses normal discovery. On nonzero exit, report stderr and do not launch. The command reads saved settings, not an open editor draft.
+
+**In-process integration (including pi-child 0.3):** enable pi-context in the parent as well. Emit `pi-context:launch-v1` on `pi.events` with `{ role, model, cwd, reply }` (exact `provider/id`, absolute child directory). The listener calls `reply` synchronously with a promise for `{ fingerprint: string, extensions?: string[] }` or `undefined` for Default. No listener means no integration. Propagate errors instead of retrying unfiltered. For a plan, set `PI_CONTEXT_ROLE` and `PI_CONTEXT_FINGERPRINT` on the child only. If `extensions` is present, use the explicit list above. Before accepting input, emit `pi-context:active-v1` with `{ reply }` in the child and require a synchronous reply matching the fingerprint. This detects a missing extension or a preset changed during startup. Setting the role alone selects instructions but cannot undo extension initialization.
 
 ### Request capture
 
