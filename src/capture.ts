@@ -32,20 +32,23 @@ export function openDirectory(command: string, directory: string, cwd: string, s
   });
 }
 
-export async function saveRequest(payload: unknown, directory: string, format: SaveFormat, prefix = "request"): Promise<string> {
+export function requestText(payload: unknown, format: SaveFormat) {
   const json = JSON.stringify(payload, null, 2) ?? "null";
+  const value = JSON.parse(json);
+  return format === "JSON" ? `${json}\n` : stringify(format === "YAML" ? value : {
+    format: "pi-context-normalized-v1",
+    note: "Transformed reading view; not the exact provider request. Unredacted. Use JSON or YAML for original values.",
+    request: normalize(value),
+  }, { blockQuote: "literal", lineWidth: 0 });
+}
+
+export async function saveRequest(payload: unknown, directory: string, format: SaveFormat, prefix = "request"): Promise<string> {
   const extension = format === "JSON" ? ".json" : format === "YAML" ? ".yml" : ".normalized.yml";
   const now = new Date();
   const pad = (number: number, width = 2) => String(number).padStart(width, "0");
   // Local datetime first, so names sort chronologically.
   const datetime = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}-${pad(now.getMilliseconds(), 3)}`;
   const path = join(directory, `${datetime}-${prefix}-${randomUUID().slice(0, 8)}${extension}`);
-  const value = JSON.parse(json);
-  const contents = format === "JSON" ? `${json}\n` : stringify(format === "YAML" ? value : {
-    format: "pi-context-normalized-v1",
-    note: "Transformed reading view; not the exact provider request. Unredacted. Use JSON or YAML for original values.",
-    request: normalize(value),
-  }, { blockQuote: "literal", lineWidth: 0 });
-  await writeFile(path, contents, { mode: 0o600, flag: "wx" });
+  await writeFile(path, requestText(payload, format), { mode: 0o600, flag: "wx" });
   return path;
 }

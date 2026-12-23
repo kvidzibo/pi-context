@@ -1,0 +1,76 @@
+import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import {
+  createAgentSessionFromServices, createAgentSessionServices, createCodemodeExtension, createMcpExtension,
+  createToolSearchExtension, DefaultPackageManager, getAgentDir, SessionManager, SettingsManager,
+} from "@earendil-works/pi-coding-agent";
+import { requestText } from "./capture.ts";
+import { namedPreset, readCatalog } from "./catalog.ts";
+import { startupContext } from "./projection.ts";
+import { real } from "./reload.ts";
+
+export async function exportContext(args: string[]) {
+  const { values: { preset: name, model, output } } = parseArgs({ args, options: {
+    preset: { type: "string" }, model: { type: "string" }, output: { type: "string" },
+  } });
+  if (!name) throw new Error("Usage: pi-context export --preset NAME [--model PROVIDER/ID] [--output FILE.yml]");
+  if (output !== undefined) {
+    if (!/\.ya?ml$/i.test(output)) throw new Error("Use a new .yml or .yaml file.");
+    if (existsSync(output)) throw new Error("File already exists: " + output);
+  }
+  const ref = model === undefined ? undefined : /^([^/\s]+)\/(\S+)$/.exec(model);
+  if (ref === null) throw new Error("Expected a provider/id model.");
+  const cwd = process.cwd(), agentDir = getAgentDir();
+  const { presets } = await readCatalog(join(agentDir, "context-settings.json"), agentDir);
+  const preset = namedPreset(presets, name);
+
+  // Explicit paths bypass trust. Resolve only enabled user resources, and omit disabled
+  // extensions before any factory can register hooks. Never persist session settings.
+  const settings = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
+  const [failure] = settings.drainErrors();
+  if (failure) throw failure.error;
+  const settingsManager = SettingsManager.inMemory(settings.getGlobalSettings(), { projectTrusted: false });
+  const extensionFactories = [
+    { name: "codemode", factory: createCodemodeExtension(), builtin: true, replaceable: true },
+    { name: "tool-search", factory: createToolSearchExtension(), builtin: true, replaceable: true },
+    { name: "mcp", factory: createMcpExtension(), builtin: true, replaceable: true },
+  ];
+  const manager = new DefaultPackageManager({ cwd, agentDir, settingsManager,
+    builtinExtensions: extensionFactories.map(e => e.name) });
+  const { extensions } = await manager.resolve(async () => "skip");
+  const additionalExtensionPaths = extensions.filter(r => r.enabled && r.metadata.scope === "user" &&
+    !preset?.disabledExtensions.includes(real(r.path))).map(r => r.path);
+  const services = await createAgentSessionServices({ cwd, agentDir, settingsManager,
+    resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths, extensionFactories } });
+  const { modelRuntime, resourceLoader } = services;
+  try {
+    const selected = ref && modelRuntime.getModel(ref[1], ref[2]);
+    if (ref && !selected) throw new Error("Unknown model: " + model);
+    const { session, modelFallbackMessage } = await createAgentSessionFromServices({
+      services, model: selected, sessionManager: SessionManager.inMemory(cwd),
+    });
+    try {
+      const loaded = resourceLoader.getExtensions();
+      const warnings = [
+        ...services.diagnostics.map(d => d.message),
+        ...loaded.errors.map(e => `${e.path}: ${e.error}`),
+        ...(loaded.warnings ?? []).map(e => `${e.path}: ${e.warning}`),
+      ];
+      if (modelFallbackMessage) warnings.push(modelFallbackMessage);
+      session.agent.streamFunction = () => { throw new Error("Cannot run a model during context export."); };
+      await session.bindExtensions({ mode: "print", onError: e => warnings.push(`${e.extensionPath}: ${e.error}`) });
+      const data = await startupContext(loaded.runtime, session.extensionRunner.createCommandContext(), agentDir, preset);
+      data.warnings.push(...warnings);
+      const yaml = requestText(data, "YAML");
+      if (!output) return yaml;
+      await writeFile(output, yaml, { mode: 0o600, flag: "wx" });
+    } finally {
+      await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+      session.dispose();
+    }
+  } finally {
+    if ("dispose" in modelRuntime && typeof modelRuntime.dispose === "function") await modelRuntime.dispose();
+  }
+}

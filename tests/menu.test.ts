@@ -1485,6 +1485,75 @@ test("Live uses the active preset and projected messages without editing the ses
   assert.equal(await readFile(path, "utf8"), settings);
 });
 
+test("export projects a saved preset without changing the active preset, capture or history", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-export-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const output = join(dir, "output");
+  const app = setup(dir);
+  const prompt = "Drop this line\nKeep this line\n";
+  app.ctx.getSystemPrompt = () => prompt;
+  const parameters = { type: "object", properties: { query: { type: "string" } } };
+  const tools = ["lookup", "omit"].map(name => ({ name, description: `Original ${name}`, parameters,
+    sourceInfo: { path: join(dir, "extensions", name + ".ts") } }));
+  const [keep, omit] = tools.map(tool => tool.sourceInfo.path);
+  await mkdir(join(dir, "extensions"));
+  for (const path of [keep, omit]) await writeFile(path, "export default () => {};");
+  const excluded = { name: "extra", description: "Not declared", parameters };
+  app.tools.push(...tools, { ...excluded, sourceInfo: { path: keep } });
+  const command = { name: "search", source: "extension", sourceInfo: { path: keep } };
+  app.commands.push(command);
+  await app.emit("session_start");
+  app.folder(output);
+  app.choose(2);
+  await app.command();
+  const messages = [{ role: "system", content: prompt },
+    { role: "custom", customType: "note", content: "Startup note", details: "Private details" },
+    { role: "user", content: "Private history" }, { role: "custom", content: "Later note" }];
+  await app.emit("context_with_system", { messages });
+  const original = structuredClone(app.entries);
+  const preset = { name: "Short lookup", models: [], agents: "original", rules: [],
+    disabled: [branches(messages)[0].children[0].exclusion, branches([{ role: "system", toolsAdded: [excluded] }])[0].exclusion],
+    disabledExtensions: [omit], descriptions: [
+      { name: "lookup", source: keep, text: "Find" }, { name: "extra", source: keep, text: "Still excluded" },
+    ] };
+  const path = join(dir, "context-settings.json");
+  const settings = JSON.stringify({ version: 1, disabled: [], presets: [preset] });
+  await writeFile(path, settings);
+
+  await app.command("export Short");
+  assert.match(app.notices.at(-1)!, /Unknown preset/);
+  assert.deepEqual(await readdir(output), []);
+  async function exported(name?: string) {
+    await app.command(name ? "export " + name : "export");
+    const notice = app.notices.at(-1)!;
+    const file = (await readdir(output)).find(file => notice.includes(file));
+    assert.ok(file && /-startup-.*\.yml$/.test(file), notice);
+    const payload = parse(await readFile(join(output, file), "utf8"));
+    assert.equal(payload.preset, name ?? "Default");
+    return payload;
+  }
+  const payload = await exported("Short lookup");
+  assert.equal(payload.model, "test/model");
+  assert.equal(payload.cwd, app.ctx.cwd);
+  assert.deepEqual(payload.messages, [
+    { role: "system", content: "Keep this line\n", toolsAdded: [{ name: "lookup", description: "Find", parameters }] },
+    { role: "custom", customType: "note", content: "Startup note" },
+  ]);
+  assert.deepEqual(payload.extensions, [
+    { path: keep, enabledInUserSettings: true, disabledByPreset: false, registeredCommands: ["search"], declaredTools: ["lookup"] },
+    { path: omit, enabledInUserSettings: true, disabledByPreset: true, registeredCommands: [], declaredTools: [] },
+  ]);
+  const baseline = await exported();
+  assert.equal(baseline.messages[0].content, prompt);
+  assert.deepEqual(baseline.messages[0].toolsAdded.map((tool: { description: string }) => tool.description),
+    ["Original lookup", "Original omit", "Not declared"]);
+  await exported("Bundled · Worker");
+  assert.equal(await readFile(path, "utf8"), settings);
+  assert.deepEqual(app.entries, original);
+  assert.equal(app.requests.length, 0);
+  assert.equal(app.bar(100), undefined);
+});
+
 test("native menu cycles formats, defaults to a temporary directory, and resets per session", async (t) => {
   const app = setup();
   const other = setup();

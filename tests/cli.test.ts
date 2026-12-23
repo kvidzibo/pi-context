@@ -1,19 +1,22 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
+import { parse } from "yaml";
 import { readCatalog } from "../src/catalog.ts";
 import { fingerprint } from "../src/launch.ts";
+
+const bin = fileURLToPath(new URL("../bin/pi-context.js", import.meta.url));
 
 test("CLI uses role before model, defaults to discovery and fails on invalid settings", async t => {
   const dir = await mkdtemp(join(tmpdir(), "context-cli-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "context-settings.json");
-  const bin = fileURLToPath(new URL("../bin/pi-context.js", import.meta.url));
   const run = (role: string, ...args: string[]) => spawnSync(process.execPath, [bin, "launch", "--role", role, ...args],
     { cwd: dir, timeout: 15000, encoding: "utf8", env: { HOME: dir, PATH: process.env.PATH, PI_CODING_AGENT_DIR: dir,
       PI_PACKAGE_DIR: getPackageDir(), PI_CHILD_MODEL: "test/model" } });
@@ -40,4 +43,66 @@ test("CLI uses role before model, defaults to discovery and fails on invalid set
   assert.equal(failed.status, 1);
   assert.equal(failed.stdout, "");
   assert.match(failed.stderr, /Invalid presets/);
+});
+
+test("CLI exports startup YAML with only trusted, preset-enabled extensions", async t => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "context-export-")));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const agent = join(home, "agent"), cwd = join(home, "project");
+  const user = join(agent, "extensions"), project = join(cwd, ".pi", "extensions");
+  await mkdir(user, { recursive: true });
+  await mkdir(project, { recursive: true });
+  const run = (preset: string, ...args: string[]) => spawnSync(process.execPath, [bin, "export", "--preset", preset, ...args],
+    { cwd, timeout: 15000, encoding: "utf8", env: { HOME: home, PATH: process.env.PATH,
+      PI_CODING_AGENT_DIR: agent, PI_PACKAGE_DIR: getPackageDir() } });
+  await writeFile(join(agent, "models.json"), JSON.stringify({ providers: { test: {
+    baseUrl: "http://127.0.0.1:1/v1", api: "openai-completions", apiKey: "dummy", models: [{ id: "base" }, { id: "chosen" }],
+  } } }));
+  await writeFile(join(cwd, "AGENTS.md"), "Example project instructions.");
+  await writeFile(join(user, "lookup.ts"), `export default pi => {
+    console.log("extension noise");
+    pi.on("session_start", () => pi.sendMessage({ customType: "note", content: "Startup note", display: false }));
+    pi.registerTool({ name: "lookup", label: "Lookup", description: "Find records",
+      parameters: { type: "object", properties: {} }, execute: async () => ({ content: [], details: {} }) });
+  };`);
+  const marker = (name: string) => `import { writeFileSync } from "node:fs";
+    export default () => { writeFileSync(${JSON.stringify(join(home, name))}, "ran"); };`;
+  const disabled = join(user, "disabled.ts");
+  await writeFile(disabled, marker("disabled"));
+  await writeFile(join(project, "untrusted.ts"), marker("untrusted"));
+  await writeFile(join(agent, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [
+    { name: "My preset", models: [], agents: "original", rules: [], disabled: [], disabledExtensions: [disabled] },
+  ] }));
+
+  const named = run("My preset", "--model", "test/chosen");
+  assert.equal(named.status, 0, named.stderr);
+  assert.doesNotMatch(named.stdout, /extension noise/);
+  const spec = parse(named.stdout);
+  assert.equal(spec.format, "pi-context-startup-v1");
+  assert.equal(spec.preset, "My preset");
+  assert.equal(spec.model, "test/chosen");
+  assert.equal(spec.cwd, cwd);
+  assert.equal(spec.messages[0].role, "system");
+  assert.match(spec.messages[0].content, /Example project instructions/);
+  assert.equal(spec.messages[1].content, "Startup note");
+  assert.ok(spec.messages[0].toolsAdded.some((tool: { name: string }) => tool.name === "lookup"));
+  assert.equal(spec.extensions.find((ext: { path: string }) => ext.path === disabled)?.disabledByPreset, true);
+  assert.equal(existsSync(join(home, "disabled")), false);
+
+  const file = join(cwd, "startup.yml");
+  const baseline = run("Default", "--output", "startup.yml");
+  assert.equal(baseline.status, 0, baseline.stderr);
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  const saved = await readFile(file, "utf8");
+  assert.equal(parse(saved).preset, "Default");
+  assert.equal(existsSync(join(home, "disabled")), true);
+  assert.equal(existsSync(join(home, "untrusted")), false);
+
+  for (const [result, error] of [[run("My"), /unknown preset/i],
+    [run("My preset", "--output", "startup.yml"), /exist|overwrite/i]] as const) {
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, error);
+  }
+  assert.equal(await readFile(file, "utf8"), saved);
 });
