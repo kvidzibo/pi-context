@@ -55,7 +55,7 @@ test("assignment headings and values share a display column across model and age
   const ctx = { ui: { custom: async (factory: any) => {
     menu = factory({ terminal: { columns: 252, rows: 30 }, requestRender() {} }, theme, getKeybindings(), () => {});
   } } } as unknown as ExtensionCommandContext;
-  const model = "provider/model-界-long";
+  const model = "provider/model-界-long-4-5";
   await preview(ctx, { tab: "Presets", selected: {}, split: false }, {
     title: "Active preset", summary: model, items: [
       { section: ["Model assignments", "Preset"], id: "model:" + model, label: model, badge: "current", value: "Minimal", source: "", raw: "" },
@@ -68,6 +68,32 @@ test("assignment headings and values share a display column across model and age
     return start < 0 ? [] : [visibleWidth(line.slice(0, start))];
   });
   assert.deepEqual(columns, Array(4).fill(visibleWidth("     " + model + "  Current    ")));
+
+  // A long agent fallback must not squeeze the current model on a different row.
+  for (const width of [55, 56, 64]) assert.ok(menu.render(width).some(line => line.includes(model + "  Current")));
+  menu.handleInput!("p");
+  assert.ok(menu.render(104).some(line => line.includes(model + "  Current")));
+});
+
+test("Capture keeps the full destination when it fits, including long temporary roots", async () => {
+  let menu!: Component;
+  const ctx = { ui: { custom: async (factory: any) => {
+    menu = factory({ terminal: { columns: 252, rows: 30 }, requestRender() {} }, theme, getKeybindings(), () => {});
+  } } } as unknown as ExtensionCommandContext;
+  const folder = "/tmp/pi-context-" + "a".repeat(36);
+  const destination = { id: "directory", label: "Save to", value: folder, source: "", raw: "" };
+  await preview(ctx, { tab: "Capture", selected: {}, split: false }, {
+    title: "Request capture", summary: "○ Off", items: [
+      destination, { id: "output", label: "File format", value: "Normalized YAML", source: "", raw: "" },
+    ],
+  });
+  for (const width of [80, 252]) {
+    if (width === 252) destination.value = "/private/var/folders/" + "x".repeat(35) + folder;
+    const lines = menu.render(width);
+    const start = lines.find(line => line.includes("Save to"))!.indexOf(destination.value);
+    assert.ok(start > 0 && start < 32);
+    assert.equal(lines.find(line => line.includes("File format"))!.indexOf("Normalized YAML"), start);
+  }
 });
 
 test("extensions separate token estimates from declaration and enablement states", async () => {

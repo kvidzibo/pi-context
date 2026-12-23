@@ -62,33 +62,36 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   const current = rows[index]?.item;
   const live = panel.live;
   const split = (live ? nav.live?.split : nav.split) && width >= 80;
+  // Measure both assignment sections together, including the Current badge.
+  const assignment = (id: string) => id.startsWith("model:") || isRole(id) || id === "assign";
+  let labelWidth = 18, valueWidth = 0;
+  if (tab === "Presets" || tab === "Capture") {
+    for (const { item } of rows) {
+      if (tab === "Presets" && !assignment(item.id)) continue;
+      const badge = item.badge === "current" ? currentBadge : "";
+      labelWidth = Math.max(labelWidth, visibleWidth(terminalSafe(item.label) + badge));
+      valueWidth = Math.max(valueWidth, visibleWidth(terminalSafe(item.value ?? "")), visibleWidth(item.section?.[1] ?? ""));
+    }
+  }
+
+  // A long destination can use extra space without pushing short values away.
+  // Reserve four cells for the cursor and margin, and up to four between fields.
+  const room = Math.max(1, width - 4);
+  const limit = tab === "Capture" ? Math.max(listWidths.Capture, labelWidth + 8 + valueWidth) : listWidths[tab];
+  const summaryWidth = Math.min(room, limit);
   // Keep the list in place when there is room for a 60–80 column preview.
   // On smaller screens share the available width, favoring the list.
-  const room = Math.max(1, width - 4);
-  const summaryWidth = Math.min(room, listWidths[tab]);
   const gutter = 5;
   const left = split ? Math.min(summaryWidth, Math.max(room - gutter - 60, Math.floor(room * 0.57))) : summaryWidth;
   const right = split ? Math.min(80, room - left - gutter) : 0;
   const inner = split ? left + gutter + right : left;
 
-  // Model and agent assignments share a value column, even across sections.
-  const assignment = (id: string) => id.startsWith("model:") || isRole(id) || id === "assign";
-  const alignAssignments = tab === "Presets" && left >= 52;
-  let labelWidth = 18;
-  if (alignAssignments) {
-    let valueWidth = 12;
-    for (const { item } of rows) {
-      if (!assignment(item.id)) continue;
-      const badge = item.badge === "current" ? currentBadge : "";
-      labelWidth = Math.max(labelWidth, visibleWidth(terminalSafe(item.label) + badge));
-      valueWidth = Math.max(valueWidth, visibleWidth(terminalSafe(item.value ?? "")));
-    }
-    labelWidth = Math.min(labelWidth, left - 8 - Math.min(valueWidth, 24));
-  }
+  // Fall back to per-row sizing rather than trim text just to line up columns.
+  const fits = labelWidth + 1 + valueWidth <= left - 4;
+  const column = fits ? Math.min(labelWidth + 4, left - 4 - valueWidth) : labelWidth + 4;
+  const alignAssignments = tab === "Presets" && fits;
   function fields(label: string, value: string) {
-    const key = fit(label, labelWidth);
-    // Four cells between columns, four for cursor and trailing margin.
-    return key + spaces(labelWidth + 4 - visibleWidth(key)) + fit(value, left - labelWidth - 8);
+    return label + spaces(column - visibleWidth(label)) + value;
   }
   const compact = available < 15 || (available <= 18 && (tab === "Startup" || tab === "Extensions"));
   const header = [menuHeader(theme, tabs, tab, width)];
@@ -178,7 +181,7 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
       reserve = Math.max(2, Math.min(10, width - visibleWidth(value) - 1));
     }
     if (tab === "Capture" && (item.id === "open" || item.id === "capture")) value = accent(value);
-    const columns = (tab === "Capture" && left >= 52) || (alignAssignments && assignment(item.id));
+    const columns = (tab === "Capture" && column + visibleWidth(value) <= width) || (alignAssignments && assignment(item.id));
     const cells = columns ? fields(label, value) : pair(indent + label, value, width, reserve);
     const line = (active ? accent(" › ") : "   ") + cells + (columns ? spaces(width - visibleWidth(cells)) : "") + " ";
     return active ? theme.bg("selectedBg", line) : line;
