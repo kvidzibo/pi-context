@@ -44,11 +44,12 @@ test("linked edits follow other bundle changes without freezing lists or losing 
   assert.deepEqual(preset.disabled, [...update.disabled.slice(1), { ...removed, text: "local" }]);
   assert.deepEqual(preset.descriptions, [update.descriptions![1]]);
   assert.deepEqual(preset.disabledExtensions.sort(), ["/agent/extensions/local.ts", "/agent/extensions/new.ts"]);
-  for (const id of ["git/merge-prs/never", "security/protect-secrets", "verification/complete-substantial-tasks"]) {
+  for (const id of ["git/merge-prs/never", "security/protect-secrets", "verification/complete-substantial-tasks",
+    "environment/isolated-ui-sessions"]) {
     assert.ok(preset.bundledRules!.includes(id));
   }
   for (const id of ["git/merge-prs/approval", "development/inspect-the-implementation", "git/independent-review",
-    "development/inspect-the-existing-ui", "development/visual-drafts", "environment/isolated-ui-sessions"]) {
+    "development/inspect-the-existing-ui", "development/visual-drafts", "development/draft-from-scratch"]) {
     assert.ok(!preset.bundledRules!.includes(id));
   }
   assert.deepEqual(editedLink(preset, update), local);
