@@ -309,7 +309,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     const firstModel = items.length;
     const assigned = controls.presets.flatMap(p => p.models);
     for (const key of new Set([current, ...assigned.filter(key => !isRole(key))].filter(Boolean))) {
-      const name = controls.presets.find(p => p.models.includes(key))?.name ?? "Default";
+      const name = assignmentName(controls.presets, key);
       items.push({ id: "model:" + key, label: key, value: name, badge: key === current ? "current" : undefined,
         enterLabel: "assign", hint: "Choosing a local preset or Default saves immediately. Bundled presets require confirmation.",
         source: "Assign preset", raw: key + " → " + name, enter: () => assign(key) });
@@ -320,20 +320,6 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         if (key) await assign(key);
       } });
     items[firstModel].section = ["Model assignments", "Preset"];
-    const firstAgent = items.length;
-    for (const key of new Set([roleKey("pi-child"), roleKey("pi-review"), ...assigned.filter(isRole)])) {
-      const label = assignmentLabel(key);
-      const value = controls.presets.find(p => p.models.includes(key))?.name ?? "Use model assignment";
-      items.push({ id: key, label, value, enterLabel: "assign", source: "Agent preset",
-        hint: "Overrides the model assignment for new launches only. Choose Default to follow the model assignment.",
-        raw: label + " → " + value, enter: () => assign(key) });
-    }
-    items[firstAgent].section = ["Agent assignments", "Preset"];
-    items.push({ id: "agent", enterLabel: "choose agent", badge: "action", label: "+ Assign agent",
-      source: "Agent role", raw: "Enter the role supplied by the agent launcher.", enter: async () => {
-        const role = (await ctx.ui.input("Agent role · for example pi-child"))?.trim();
-        if (role) await assign(roleKey(role));
-      } });
     return { title: "Active preset  " + active, summary: current || "This project", items, actions: manage,
       save: dirty() ? save : undefined };
   }
