@@ -68,6 +68,7 @@
     "git/automatic-push-and-pr",
     "git/no-direct-push",
     "git/merge-prs/approval",
+    "git/no-pr-polling",
     "git/versioning",
     "environment/isolated-ui-sessions",
     "environment/android-resource-management",
