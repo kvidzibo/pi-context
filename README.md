@@ -208,39 +208,32 @@ Enable pi-context as a user extension in the child. When the selected preset dis
 
 #### Dedicated pi-review preset
 
-With [pi-review’s worker launcher](https://github.com/kvidzibo/pi-review/pull/48), you can give reviewers their own rules without changing the parent or `pi-child`, even when they share a model. Installing pi-context alone does not opt in.
+Enable pi-context 0.28.0+ in Pi’s user settings. Open **/pi-review → Pi Context**, choose **Bundled · Reviewer** and confirm. If your version of pi-review doesn’t show that row, make the same assignment under **/pi-context → Presets → Agent assignments → pi-review → Bundled · Reviewer**.
 
-1. Enable pi-context in Pi’s user settings. Choose **/pi-context → Presets → Agent assignments → pi-review → Bundled · Reviewer** and confirm.
-2. In **/pi-review → Edit raw JSON**, add this field to the existing `review.json` in Pi’s agent directory:
+The `pi-review` role overrides the review model’s preset without changing the parent or `pi-child`. Choosing **Default** clears the override and follows the model assignment, if any. It doesn’t force standalone reviews.
 
-```json
-{
-  "launchArgsCommand": ["pi-context", "launch", "--role", "pi-review"]
-}
-```
+[Pi-review’s worker integration](https://github.com/kvidzibo/pi-review/pull/48) uses Pi events, not a launcher command. Remove `launchArgsCommand` from `review.json` if you tried the earlier preview. Before each attempt, including fallback, pi-review requests a plan via `pi-context:launch-v1` for the review worktree and exact model.
 
-Reviewer sets `"launchExtensions": "providers"`. The launcher disables discovery before startup and loads only its verifier, pi-context and any selected provider extension. Pi-review adds its own worker and review tools. This does not change interactive Pi sessions. Providers that need no extension work with the command above. Pi’s enabled `builtin:llama.cpp` is included only for `llama.cpp` models.
+- With no listener or no matching preset, the worker runs standalone with extension discovery disabled.
+- With a preset, the worker checks its fingerprint via `pi-context:active-v1` before the first model request. If planning fails or the preset is missing or has changed, the review stops rather than retrying unfiltered.
 
-**For an extension-backed provider**, add `--provider-extension` and `PROVIDER=/absolute/path/to/entrypoint` as separate arguments. For example, replace the path below with the enabled user extension’s entry point:
+**Bundled · Reviewer** is provider-only (`"launchExtensions": "providers"`). Alongside its review tools, the worker loads only pi-context and the extensions needed for that attempt’s provider. Built-in providers need no mapping. For extension-backed providers, open **/pi-review → Edit raw JSON** and add `providerExtensions` to the existing `review.json`:
 
 ```json
 {
-  "launchArgsCommand": [
-    "pi-context", "launch", "--role", "pi-review",
-    "--provider-extension", "claude-bridge=/absolute/path/to/pi-claude-bridge/index.ts"
-  ]
+  "providerExtensions": ["claude-bridge=/absolute/path/to/pi-claude-bridge/index.ts"]
 }
 ```
 
-Use the provider ID before the first `/` in `provider/model`. Repeat the pair for a fallback provider. Each attempt loads only its matching paths. The launcher never runs extensions to guess their providers. A matching path must be enabled at user scope and not excluded by the preset; a project-only path cannot be promoted. Only name trusted extensions: they run as your user.
-
-To check the plan, run the same command with `--model provider/id` in the reviewed worktree. Look for `--no-extensions` and the expected `-e` paths. If `pi-context` isn’t on PATH, use the absolute Node invocation [below](#launch-cli) with `pi-review` as the role. Remove `launchArgsCommand` to return to standalone reviews.
+Use the provider ID before the first `/` in `provider/model` and the absolute path to a trusted extension enabled in Pi’s user settings. Add another entry for a fallback provider if needed. Pi-context selects only matching paths and rejects project-only extensions or paths excluded by the preset.
 
 #### Launch CLI
 
 Other launchers can use the CLI without loading pi-context in the parent. To inspect a plan, run `pi-context launch --role reviewer --model provider/id` in the worker directory. If the executable isn’t on PATH, use `node /absolute/path/to/pi-context/bin/pi-context.js launch --role reviewer --model provider/id`. The usual npm package directory is `~/.pi/agent/npm/node_modules/@kvidzibo/pi-context`.
 
 The CLI uses `PI_CHILD_MODEL` when `--model` is omitted; without either, only role assignments match. Use the child's `PI_CODING_AGENT_DIR` and `PI_PACKAGE_DIR` (the Pi SDK package root, required when installed without Pi peers).
+
+For a provider-only preset with a known model, pass `--provider-extension PROVIDER=/absolute/path/to/entrypoint` once per required user extension.
 
 Stdout is a single JSON object. Append its `args` array to Pi's command line and merge its `env` strings into the child environment. Never evaluate the output as shell code. Assigned presets include a verifier extension: if the preset changed or pi-context did not load, it stops the first input before model dispatch. Default uses normal discovery. On nonzero exit, report stderr and do not launch. The command reads saved settings, not an open editor draft.
 
