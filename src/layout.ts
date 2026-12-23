@@ -13,7 +13,10 @@ export function overrideBadge(theme: Pick<Theme, "fg">, delta: number | undefine
 }
 
 const listWidths: Record<Tab, number> = {
-  Presets: 100, Startup: 88, Live: 92, Instructions: 80, Extensions: 80, Capture: 84,
+  Presets: 100, Startup: 88, Instructions: 80, Extensions: 80, Capture: 84, Live: 92,
+};
+const shortTabs: Record<Tab, string> = {
+  Presets: "Pres", Startup: "Start", Instructions: "Rules", Extensions: "Ext", Capture: "Rec", Live: "Live",
 };
 const currentBadge = "  Current";
 const home = homedir() + sep;
@@ -45,8 +48,8 @@ interface List {
 }
 
 export function menuHeader(theme: Theme, tabs: readonly Tab[], tab: Tab, width: number) {
-  const strip = tabs.map((t, i) => {
-    const name = width >= 60 ? t : ["Pres", "Start", "Live", "Rules", "Ext", "Rec"][i];
+  const strip = tabs.map(t => {
+    const name = width >= 60 ? t : shortTabs[t];
     return t === tab ? theme.fg("accent", theme.bold(`[${name}]`)) : theme.fg("muted", name);
   }).join(width >= 68 ? "   " : " ");
   return (width >= 85 ? theme.bold("pi-context") + theme.fg("dim", "   │   ") : "") + strip;
@@ -61,7 +64,7 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   const { tab } = nav;
   const current = rows[index]?.item;
   const live = panel.live;
-  const split = (live ? nav.live?.split : nav.split) && width >= 80;
+  const split = current && (live ? nav.live?.split : nav.split) && width >= 80;
   // Size settings and assignments by their content so long paths and model IDs
   // can use spare space. Four cells each for cursor/margin and the column gap.
   const assignment = (id: string) => id.startsWith("model:") || isRole(id) || id === "assign";
@@ -217,19 +220,32 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
     : current?.enter ? current.enterLabel ?? "change" : current ? "read" : undefined;
   shortcuts(["s", live && current && (live.flat ? "group by source" : "largest first")], ["e", current?.description && "edit description"], ["Enter", enter], ["Space", current?.space && current.spaceLabel],
     ["Ctrl+S", panel.save && (panel.saveLabel ?? "save preset")], ["a", panel.actions && (panel.actionsLabel ?? "actions")]);
-  shortcuts(["↑↓", "move"], ["Tab", "section"], ["p", split ? "hide preview" : "preview"],
+  const previewLabel = width < 80 ? "full view" : split ? "hide preview" : "preview";
+  shortcuts(["↑↓", current && "move"], ["Tab", "section"], ["p", current && previewLabel],
     ["v", current && width >= 80 ? "full view" : undefined], ["Esc", panel.back ? panel.backLabel ?? "presets" : "close"]);
 
   // Section headings occupy screen lines, not keyboard positions. Compute the viewport
   // in screen lines so the selection stays visible even across several short groups.
   // On very short terminals, reserve a row for the selection before secondary hints.
   const footerLimit = Math.max(0, available - header.length - 2);
+  const preview = current?.preview ?? current?.raw ?? "";
+  const clipped = preview.length > 4096;
+  const previewText = () => preview.slice(0, 4096).split("\n").map(terminalSafe).join("\n");
+  const spare = footerLimit - footer.length - keys.length;
   if (showRule && footer.length < footerLimit) {
-    // Keep warnings and shortcuts, with at least one line for the reader hint.
-    const ruleRows = Math.max(1, footerLimit - footer.length - keys.length);
+    const ruleRows = Math.max(1, spare);
     const rule = wrapTextWithAnsi(current.raw.split("\n").map(terminalSafe).join("\n"), Math.min(room, 104));
     if (rule.length > ruleRows) rule.splice(ruleRows - 1, rule.length, accent("… v to read"));
     footer.push(...rule);
+  } else if (!split && tab === "Startup" && preview && spare > 2) {
+    // A branch can span the entire prompt. Leave two rows around the selection for context.
+    const limit = Math.min(4, spare - 2);
+    const excerpt = wrapTextWithAnsi(previewText().trimEnd(), inner);
+    if (excerpt.length > limit || clipped) {
+      const last = Math.min(limit, excerpt.length) - 1;
+      excerpt.splice(last, excerpt.length, fit(excerpt[last] + "…", inner));
+    }
+    footer.push(...excerpt);
   }
   footer.push(...keys);
   footer.splice(footerLimit);
@@ -251,19 +267,18 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
     body.push(at);
   });
   const start = Math.max(0, Math.min(cursor - Math.floor(height / 2), body.length - height));
-  const preview = current?.preview ?? current?.raw ?? "";
   const info = split && current ? [accent(theme.bold(fit(terminalSafe(current.label), right))),
     ...wrapTextWithAnsi(muted(terminalSafe(current.source)), right), "",
-    ...wrapTextWithAnsi(preview.slice(0, 4096).split("\n").map(terminalSafe).join("\n"), right),
+    ...wrapTextWithAnsi(previewText(), right),
   ] : [];
+  const fullView = tab !== "Startup" || !current?.override ? "…  v full view"
+    : current.description ? "…  e full override" : "…  Expand for tool details";
   const count = Math.min(height, Math.max(1, body.length, Math.min(info.length, 14)));
   const lines = [...header];
   for (let i = 0; i < count; i++) {
     const entry = body[start + i];
     const line = typeof entry === "number" ? rowLine(rows[entry], entry === index) : entry ?? "";
-    const more = i === count - 1 && (info.length > count || preview.length > 4096);
-    const fullView = tab !== "Startup" || !current?.override ? "…  v full view"
-      : current.description ? "…  e full override" : "…  Expand for tool details";
+    const more = i === count - 1 && (info.length > count || clipped);
     lines.push(!split ? line : line + spaces(left - visibleWidth(line)) + dim("  │  ") + (more ? accent(fullView) : info[i] ?? ""));
   }
   const position = body.length > height ? `  ${index + 1} of ${rows.length}` : "";

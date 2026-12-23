@@ -6,7 +6,7 @@ import type { Preset } from "./preferences.ts";
 import { normalizedText } from "./startup.ts";
 import { terminalSafe } from "./capture.ts";
 
-export const tabs = ["Presets", "Startup", "Live", "Instructions", "Extensions", "Capture"] as const;
+export const tabs = ["Presets", "Startup", "Instructions", "Extensions", "Capture", "Live"] as const;
 export type Tab = typeof tabs[number];
 export interface Navigation {
   tab: Tab;
@@ -178,8 +178,8 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
           else if (matchesKey(data, "end")) scroll.scrollToEnd();
         } else if (keys.matches(data, "tui.input.tab")) return changeTab(1);
         else if (matchesKey(data, "shift+tab")) return changeTab(-1);
-        else if (matchesKey(data, "p")) {
-          if (tui.terminal.columns < 80 && item) read(item);
+        else if (matchesKey(data, "p") && item) {
+          if (tui.terminal.columns < 80) read(item);
           else if (panel.live && nav.live) nav.live.split = !nav.live.split;
           else nav.split = !nav.split;
         } else if (matchesKey(data, "s") && panel.live && item) return done(panel.live.sort);
