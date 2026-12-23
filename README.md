@@ -153,7 +153,7 @@ Overrides are stored in `context-settings.json` by tool name and registered sour
 
 Groups show how many rules are **New**. **Space** on a group skips those rules and enables the rest, or disables the rest if they are all on. When every rule is **New**, the group has no toggle.
 
-For rules with variants, **Enter** or **Space** cycles through the choices and back to **Off**. For example, [Git → Merge PRs](instructions/git.md) cycles **Never → Explicit approval → Off**. The preview shows the selected instruction, or all numbered choices when disabled. Only the selected text is added to the prompt. Enabling a group keeps existing selections and uses the first variant for **Off** rules. The token estimate uses that first variant when disabled.
+For rules with variants, **Enter** or **Space** cycles through the choices and back to **Off**. For example, [Git → Merge PRs](instructions/git.md) cycles **Never → Explicit approval → Off**. The preview shows all numbered choices with the selected one in bold. If the instructions don't fit, it shows the choice names instead. Press **v** for the full text. Only the selected text is added to the prompt. Enabling a group keeps existing selections and uses the first variant for **Off** rules. The token estimate uses that first variant when disabled.
 
 | Rule | Choices, in cycle order (then Off) |
 | --- | --- |
