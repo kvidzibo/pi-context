@@ -6,7 +6,7 @@ import type { Preset } from "./preferences.ts";
 import { normalizedText } from "./startup.ts";
 import { terminalSafe } from "./capture.ts";
 
-export const tabs = ["Presets", "Startup", "Instructions", "Extensions", "Capture", "Live"] as const;
+export const tabs = ["Presets", "Startup", "Instructions", "Extensions", "Capture", "Live", "Settings"] as const;
 export type Tab = typeof tabs[number];
 export interface Navigation {
   tab: Tab;
@@ -24,6 +24,7 @@ export interface Item {
   id: string;
   label: string;
   value?: string;
+  sample?: string;
   section?: [title: string, columns?: string];
   badge?: "active" | "current" | "action" | "warning";
   enterLabel?: string;
@@ -61,6 +62,7 @@ export interface Panel {
   onExpand?: () => void;
   actions?: (id?: string) => void | Promise<void>;
   save?: Action;
+  reset?: Action;
   back?: Action;
 }
 export { tokens } from "./layout.ts";
@@ -188,6 +190,7 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
           else if (matchesKey(data, "end")) scroll.scrollToEnd();
         } else if (keys.matches(data, "tui.input.tab")) return changeTab(1);
         else if (matchesKey(data, "shift+tab")) return changeTab(-1);
+        else if (matchesKey(data, "r") && panel.reset) return activate(panel.reset);
         else if (matchesKey(data, "p") && item) {
           if (tui.terminal.columns < 80) read(item);
           else if (panel.live && nav.live) nav.live.split = !nav.live.split;

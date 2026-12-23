@@ -40,6 +40,7 @@ This is a projection before the first request (about four characters per token),
 | Extensions | Enter expands tool definitions. Space toggles user extensions for a preset, or asks to change Pi settings on Default. |
 | Capture | Enter toggles recording, cycles the format, edits the output directory or editor command, or opens the directory. |
 | Live | Inspect the current session. Enter expands a source or reads an entry. **s** switches between groups and the largest individual entries. |
+| Settings | Choose what pi-context shows in the bottom bar. **Space** or **Enter** toggles a field. **r** restores defaults. |
 
 **Migrating from pi-model-rules and pi-extension-manager:** The standalone packages aren't required. Existing rule folders, `pi-model-rules.json`, Pi extension filters and `context-settings.json` are reused without importing or rewriting them. If the standalone `/pi-model-rules` command is present, that extension still applies the rules to avoid duplicate hooks. Disable the old packages and run `/reload` to use only the unified UI; otherwise their commands, footer or startup table can still appear. Installing pi-context does not disable them automatically.
 
@@ -51,9 +52,26 @@ In a local preset, open **Extensions → builtin:codemode → Output limit**. Pr
 
 The limit applies to returned text, not images, individual nested calls or direct tools. Pi estimates four characters per token, keeps the start and end of long output, and saves the full text to a temporary file. The notice adds a few tokens. An explicit first-line `// @options: {"max_output_tokens": 5000}` overrides the preset; a timeout alone preserves the preset limit.
 
+### Bottom bar
+
+Open **`/pi-context` → Settings** (**Shift+Tab** from Presets). **Current** shows each field’s value even when hidden. Changes update the footer immediately and are saved for all sessions, independently of preset edits.
+
+By default, only named presets show a status: the Layers icon, preset name and estimated startup change in tokens and percent. **Live context** adds current usage even on Default, e.g. **42.3k / 128k (33.0%)**, with an optional bar. Pi’s own footer and pending reload warning are unaffected. Usage comes from Pi, like the Live tab; unknown counts after compaction are not treated as zero.
+
+The optional `footer` object in `$PI_CODING_AGENT_DIR/context-settings.json` accepts booleans. Omitted keys use these defaults:
+
+```json
+{
+  "footer": {
+    "icon": true, "preset": true, "tokenDelta": true, "percentDelta": true,
+    "tokensUsed": false, "windowSize": false, "percentUsed": false, "usageBar": false
+  }
+}
+```
+
 ### Live context
 
-Run **`/pi-context`** and press **Shift+Tab** to jump from Presets to Live. Live reads the current branch when you enter the tab, accounting for compaction and context edits. It applies the active preset’s startup exclusions and description overrides, not unsaved edits. Expand a source to inspect individual messages or tool results. **s** ranks entries across sources. **p** toggles the side preview and **v** opens the reader. This tab is read-only and does not require recording.
+Run **`/pi-context`** and press **Shift+Tab** twice to jump from Presets to Live. Live reads the current branch when you enter the tab, accounting for compaction and context edits. It applies the active preset’s startup exclusions and description overrides, not unsaved edits. Expand a source to inspect individual messages or tool results. **s** ranks entries across sources. **p** toggles the side preview and **v** opens the reader. This tab is read-only and does not require recording.
 
 The window meter uses Pi’s context usage, which can be unknown after compaction. The table independently estimates the projected messages, including the current system prompt and tool declarations. Shares use the sum of those estimates; bars scale to the largest row. Images count toward their message and appear as placeholders, as do thinking blocks. Turn numbers count assistant messages in the retained context. Text and tool arguments may contain secrets. Live does not save them or run other extensions’ request hooks. Use Capture to inspect a future provider request.
 

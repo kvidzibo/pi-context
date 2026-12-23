@@ -34,7 +34,7 @@ test("wide menus keep the selection and summary compact when preview opens", asy
       title: "Summary", summary: "42 tokens",
       live: nav.live && { total: 42, percent: 25, flat: false, sort() {} },
       items: [{ id: "sample", label: "Sample 界", value: "on", source: "fixture", raw: "Details",
-        chars: tab === "Capture" || nav.live ? undefined : 168, liveTokens: nav.live && 42 }],
+        chars: tab === "Capture" || tab === "Settings" || nav.live ? undefined : 168, liveTokens: nav.live && 42 }],
     });
     const render = (width: number) => {
       const lines = menu.render(width).map(stripVTControlCharacters);
