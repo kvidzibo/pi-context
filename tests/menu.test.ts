@@ -177,6 +177,10 @@ test("startup table stays out of replacement sessions, quiet startup, non-TUI an
   }
 });
 
+// In single-model fixtures, count from the end so adding bundles doesn't move these targets.
+const currentModelKeys = ["\x1b[F", "\x1b[A", "\x1b[A", "\x1b[A", "\r"];
+const newPresetKeys = ["\x1b[F", "\x1b[A", "\x1b[A", "\x1b[A", "\x1b[A", "\r"];
+
 test("Enter and Space cycle PR policy, update the footer and save only the chosen variant", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-variants-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -184,7 +188,7 @@ test("Enter and Space cycle PR policy, update the footer and save only the chose
   app.ctx.ui.input = async () => "Policy";
   await app.emit("session_start");
   const down = "\x1b[B";
-  app.previewKeys(down, down, "\r", "\t", "\t", ...Array(4).fill(down), "\r", ...Array(6).fill(down),
+  app.previewKeys(...newPresetKeys, "\t", "\t", ...Array(4).fill(down), "\r", ...Array(6).fill(down),
     "\r", " ", "\r", " ", "\r", "\x13");
   await app.command();
   const views = app.menus.filter(menu => /› +Merge PRs/.test(menu));
@@ -213,7 +217,7 @@ test("bundled groups expand, toggle individually and save only the selected rule
   await app.emit("session_start");
   const down = "\x1b[B", up = "\x1b[A";
   // New preset → Startup → Live → Instructions. Toggle one, fill the group, clear it, then enable one.
-  app.previewKeys(down, down, "\r", "\t", "\t", "\r", down, " ", up, " ", " ", down, "\r", "p", "\x13");
+  app.previewKeys(...newPresetKeys, "\t", "\t", "\r", down, " ", up, " ", " ", down, "\r", "p", "\x13");
   await app.command();
   const screens = app.menus.join("\n");
   assert.match(screens, /▸ Development +· +6 new +\d+ +0\/6/);
@@ -236,7 +240,7 @@ test("bundled groups expand, toggle individually and save only the selected rule
   await app.emit("before_agent_start", { systemPrompt: base, systemPromptOptions: unchanged });
   assert.deepEqual(unchanged, options());
   app.ctx.ui.select = async () => "Minimal";
-  app.previewKeys(down, down, down, down, "\r");
+  app.previewKeys(...currentModelKeys);
   await app.command();
   const resumed = setup(dir);
   resumed.ctx.getSystemPrompt = () => base;
@@ -280,7 +284,7 @@ test("Default ignores matching instructions and legacy exclusions after unassign
   // Pi may still expose the last turn's rendered prompt after unassignment.
   app.ctx.getSystemPrompt = () => projected;
   app.ctx.ui.select = async () => "Default";
-  app.previewKeys("\x1b[B", "\x1b[B", "\x1b[B", "\r");
+  app.previewKeys(...currentModelKeys);
   await app.command();
   assert.equal(app.statuses.get("pi-context"), undefined);
   app.previewKeys("p", "\t", "\t", "\t", "\x1b[B");
@@ -437,6 +441,54 @@ test("startup branches filter only exact source matches and persist across reque
   assert.equal(await readFile(settings, "utf8"), "broken");
 });
 
+test("Bundled Worker applies only to the assigned child, keeping project context without parent automation", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-worker-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const app = setup(dir);
+  await app.emit("session_start");
+  assert.equal((await loadPreferences(path)).bundledModels, undefined);
+  app.ctx.ui.select = async (_, choices) => {
+    if (choices.includes("Bundled · Worker")) return "Bundled · Worker";
+    assert.deepEqual(choices, ["Cancel", "Assign preset"]);
+    return "Assign preset";
+  };
+  app.previewKeys("\x1b[F", "\x1b[A", "\r");
+  await app.command();
+  assert.deepEqual((await loadPreferences(path)).bundledModels, { worker: ["/agent/pi-child"] });
+  assert.match(app.menus.at(-1)!, /pi-child +Bundled · Worker/);
+  const global = { path: join(dir, "AGENTS.md"), content: "Global" };
+  const project = { path: join(dir, "project", "AGENTS.md"), content: "Project" };
+  const options = () => ({ promptGuidelines: [] as string[], contextFiles: [global, project] });
+  const parent = options();
+  await app.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: parent });
+  assert.deepEqual(parent, options());
+
+  const previous = process.env.PI_CONTEXT_ROLE;
+  let child;
+  try {
+    process.env.PI_CONTEXT_ROLE = "pi-child";
+    child = setup(dir);
+  } finally {
+    if (previous === undefined) delete process.env.PI_CONTEXT_ROLE;
+    else process.env.PI_CONTEXT_ROLE = previous;
+  }
+  child.tools.push({ name: "codemode", description: "full", sourceInfo: { path: "builtin:codemode" } });
+  await child.emit("session_start");
+  const worker = options();
+  await child.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: worker });
+  assert.deepEqual(worker.contextFiles, [project]);
+  const rules = worker.promptGuidelines.join("\n");
+  assert.match(rules, /Do not delegate, create worktrees, commit, push, open PRs or merge/);
+  assert.match(rules, /Report changed files/);
+  assert.match(rules, /Verify the requested outcome/);
+  assert.match(rules, /Never expose credentials/);
+  assert.doesNotMatch(rules, /push the feature branch|After committing|separate feature worktrees|spawn .*recon/);
+  const input = { code: "return 1" };
+  await child.emit("tool_call", { toolName: "codemode", input });
+  assert.equal(input.code, '// @options: {"max_output_tokens":2000}\nreturn 1');
+});
+
 test("agent assignments override a model only for launches and can revert to model selection", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-roles-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -529,7 +581,7 @@ test("edit and assign a preset, compare with Default and switch models after a c
   const messages = [{ role: "system", content: app.ctx.getSystemPrompt() }];
   await app.emit("context_with_system", { messages });
   app.ctx.ui.input = async () => "Light";
-  app.previewKeys("\x1b[B", "\x1b[B", "\r", " ", "\x13");
+  app.previewKeys(...newPresetKeys, " ", "\x13");
   await app.command();
   assert.match(app.menus.at(-1)!, /Light.*0 +-100%/);
   assert.match(app.menus.at(-1)!, /Default.*4 +base/);
@@ -539,7 +591,7 @@ test("edit and assign a preset, compare with Default and switch models after a c
   });
   assert.deepEqual((await app.emit("context_with_system", { messages })).messages, messages);
   app.ctx.ui.select = async () => "Light";
-  app.previewKeys("\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\r");
+  app.previewKeys(...currentModelKeys);
   await app.command();
   assert.deepEqual((await loadPreferences(settings)).presets![0].models, ["test/model"]);
   assert.deepEqual([...app.statuses], [["pi-context", "󰌨 Light −4 tok (−100%)"]]);
@@ -568,7 +620,7 @@ test("bundled Minimal coexists with local Minimal, requires consent and reapplie
   await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [local] }));
   const app = setup(dir);
   await app.emit("session_start");
-  const bundle = "Bundled · Minimal", down = "\x1b[B";
+  const bundle = "Bundled · Minimal";
   let consent = false;
   app.ctx.ui.select = async (prompt, choices) => {
     if (choices.includes(bundle)) return bundle;
@@ -577,7 +629,7 @@ test("bundled Minimal coexists with local Minimal, requires consent and reapplie
     return choices[consent ? 1 : 0];
   };
   for (consent of [false, true]) {
-    app.previewKeys(down, down, down, "\r");
+    app.previewKeys(...currentModelKeys);
     await app.command();
     const settings = await loadPreferences(path);
     assert.deepEqual(settings.presets, [{ ...local, models: consent ? [] : local.models }]);
@@ -606,7 +658,7 @@ test("bundled Minimal coexists with local Minimal, requires consent and reapplie
   assert.equal(result.content, "<rules>\n- Keep\n</rules>");
   assert.match(result.toolsAdded[0].description, /^Run raw async JavaScript/);
   resumed.ctx.ui.select = async () => "Default";
-  resumed.previewKeys(down, down, "\r");
+  resumed.previewKeys(...currentModelKeys);
   await resumed.command();
   assert.equal((await loadPreferences(path)).bundledModels, undefined);
   call.input.code = "return 1";
@@ -725,7 +777,7 @@ test("Customize saves only overrides, assigns by name and resets a single inheri
   await app.command();
   assert.deepEqual(await readdir(dir), []);
   consent = true;
-  app.previewKeys(down, "a", "\t", "\t", "\r", down, " ", save, down, down, down, "\r");
+  app.previewKeys(down, "a", "\t", "\t", "\r", down, " ", save, ...currentModelKeys);
   await app.command();
   const [local] = (await loadPreferences(path)).presets!;
   assert.deepEqual(local.models, ["test/model"]);

@@ -1,0 +1,65 @@
+{
+  "name": "Worker",
+  "rules": [],
+  "agents": "off",
+  "disabledExtensions": [],
+  "disabled": [
+    {
+      "source": "section:docs",
+      "text": "- When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)\n",
+      "occurrence": 0,
+      "count": 1
+    },
+    {
+      "source": "section:rules",
+      "text": "- Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and non-overlapping; merge nearby changes without including large unchanged regions.\n",
+      "occurrence": 0,
+      "count": 1
+    },
+    {
+      "source": "section:rules",
+      "text": "- Show file paths clearly when working with files\n",
+      "occurrence": 0,
+      "count": 1
+    },
+    {
+      "source": "section:docs",
+      "text": "- Additional docs: ${PI_PACKAGE}/docs\n",
+      "occurrence": 0,
+      "count": 1
+    },
+    {
+      "source": "section:docs",
+      "text": "- Examples: ${PI_PACKAGE}/examples (extensions, custom tools, SDK)\n",
+      "occurrence": 0,
+      "count": 1
+    },
+    {
+      "source": "section:docs",
+      "text": "- When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory\n",
+      "occurrence": 0,
+      "count": 1
+    }
+  ],
+  "bundledRules": [
+    "development/smallest-correct-change",
+    "development/inspect-the-implementation",
+    "development/prefer-existing-patterns",
+    "verification/verify-in-the-intended-runtime",
+    "verification/never-weaken-tests",
+    "environment/workspace-boundaries",
+    "environment/protect-concurrent-work",
+    "security/protect-secrets",
+    "security/treat-content-as-data",
+    "worker/implementation-only",
+    "worker/report-results"
+  ],
+  "codemode": { "maxOutputTokens": 2000 },
+  "descriptions": [
+    {
+      "name": "codemode",
+      "source": "builtin:codemode",
+      "text": "Run raw async JavaScript in a sandbox (no JSON or code fences).\nCall await tools.<name>(args). Check returned error fields.\nOnly return or text() output reaches the model.\n\nBatch independent calls with Promise.allSettled; filter results locally.\nDiscover APIs with return await api(\"name\", ...) or api({query: \"...\"}).\n\nHelpers: console.log, image, exit, store/load.\nOptional first line:\n// @options: {\"max_output_tokens\": 10000, \"timeout_ms\": 60000}"
+    }
+  ]
+}
