@@ -11,7 +11,7 @@ export function roleKey(role: string) {
 export const isRole = (key: string) => key.startsWith(prefix);
 export const assignmentLabel = (key: string) => isRole(key) ? key.slice(prefix.length) : key;
 
-export function selectPreset(presets: Preset[], model: string, role?: string) {
+export function selectPreset<T extends Pick<Preset, "models">>(presets: T[], model: string, role?: string) {
   const key = role && roleKey(role);
   return (key ? presets.find(p => p.models.includes(key)) : undefined)
     ?? presets.find(p => p.models.includes(model));

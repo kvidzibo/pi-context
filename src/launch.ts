@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { DefaultPackageManager, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { DefaultPackageManager, SettingsManager, type ExtensionAPI, type ResolvedResource } from "@earendil-works/pi-coding-agent";
 import type { Preset } from "./preferences.ts";
 import { real, selfPaths } from "./reload.ts";
 import { selectPreset } from "./roles.ts";
@@ -17,13 +17,14 @@ export function fingerprint(preset: Preset) {
   return createHash("sha256").update(JSON.stringify(preset)).digest("hex");
 }
 
-export function registerLauncher(pi: ExtensionAPI, agentDir: string, catalog: () => Promise<Preset[]>, active: () => Preset | undefined) {
-  async function plan({ role, model, cwd }: LaunchRequest) {
-    const preset = selectPreset(await catalog(), model, role);
-    if (!preset) return;
-    const result = { fingerprint: fingerprint(preset) };
-    if (!preset.disabledExtensions.length) return result;
+export interface CatalogTarget {
+  role?: string;
+  model: string;
+  resources: () => Promise<ResolvedResource[]>;
+}
 
+export function registerLauncher(pi: ExtensionAPI, agentDir: string, catalog: (target: CatalogTarget) => Promise<Preset[]>, active: () => Preset | undefined) {
+  async function resolve(cwd: string) {
     // Explicit -e bypasses project trust. Resolve only user resources, without
     // running factories or installing missing packages. Pi's package manager
     // needs the CLI's built-in names to apply the user's +/-builtin: settings.
@@ -34,10 +35,21 @@ export function registerLauncher(pi: ExtensionAPI, agentDir: string, catalog: ()
       builtinExtensions: ["llama.cpp", "codemode", "tool-search", "mcp"] });
     // The child might install a missing package during discovery, but its
     // extensions would still be absent from an already-built explicit list.
-    const resources = await manager.resolve(async () => "error");
+    return (await manager.resolve(async () => "error")).extensions;
+  }
+
+  async function plan({ role, model, cwd }: LaunchRequest) {
+    // Resolve at most once: Worker defaults and the explicit list must see the same resources.
+    let resolved: Promise<ResolvedResource[]> | undefined;
+    const resources = () => resolved ??= resolve(cwd);
+    const preset = selectPreset(await catalog({ role, model, resources }), model, role);
+    if (!preset) return;
+    const result = { fingerprint: fingerprint(preset) };
+    if (!preset.disabledExtensions.length) return result;
+
     const self = selfPaths(pi);
     const disabled = new Set(preset.disabledExtensions.map(real));
-    const extensions = resources.extensions
+    const extensions = (await resources())
       .filter(r => r.enabled && r.metadata.scope === "user")
       .map(r => r.path)
       .filter(path => path.startsWith("builtin:") || self.has(real(path)) || !disabled.has(real(path)));

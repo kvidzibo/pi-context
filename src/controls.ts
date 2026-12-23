@@ -5,7 +5,9 @@ import { terminalSafe } from "./capture.ts";
 import { layersPng } from "./layers.ts";
 import { branches, filterStartup, flatten, exclusionKey, type StartupMessage } from "./startup.ts";
 import { loadPreferences, savePreferences, type Preset } from "./preferences.ts";
-import { fingerprint, registerLauncher } from "./launch.ts";
+import { fingerprint, registerLauncher, type CatalogTarget } from "./launch.ts";
+import { loadToggles } from "./toggle.ts";
+import { workerExclusions } from "./worker.ts";
 import { selectPreset } from "./roles.ts";
 import { loadBundles } from "./bundles.ts";
 import { resolveLink, stored } from "./links.ts";
@@ -61,7 +63,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   const notified = new Set<string>();
   // A queued launch reads fresh settings without changing the parent session
   // or its open draft. In that path, propagate failures instead of falling back.
-  async function readCatalog(ctx?: ExtensionContext) {
+  async function readCatalog(target: CatalogTarget, ctx?: ExtensionContext, editing = false) {
     const report = (message: string) => {
       if (!ctx) throw new Error(message);
       warn(ctx, message);
@@ -73,6 +75,14 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     try {
       const shipped = loadBundles(agentDir, custom, config.invalidPresets === undefined ? config.bundledModels : undefined);
       bundles = new Map(shipped.map(({ id, preset }) => [preset.name, id]));
+      const worker = shipped.find(b => b.id === "worker")?.preset;
+      const selected = selectPreset([...custom, ...shipped.map(b => b.preset)], target.model, target.role);
+      if (worker && (editing || selected === worker || selected?.link?.bundle === "worker")) {
+        // Expand before applying linked overrides. Only an actual launch knows
+        // the worker's provider; never infer it from the parent's model.
+        const model = !ctx || launched ? target.model : undefined;
+        worker.disabledExtensions.push(...workerExclusions(await target.resources(), model));
+      }
       const resolved: Preset[] = [];
       for (const p of custom) {
         if ("agents" in p) { resolved.push(p); continue; }
@@ -100,10 +110,12 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     if (config.invalidBundledModels !== undefined) report("Unknown or invalid bundled assignments in " + settingsPath + ". Using local presets only.");
     return { presets, bundles };
   }
-  async function readSettings(ctx: ExtensionContext) {
-    ({ presets, bundles } = await readCatalog(ctx));
+  async function readSettings(ctx: ExtensionContext, editing = false) {
+    ({ presets, bundles } = await readCatalog({
+      role, model: modelKey(ctx.model), resources: async () => (await loadToggles(ctx.cwd, agentDir)).resources,
+    }, ctx, editing));
   }
-  registerLauncher(pi, agentDir, async () => (await readCatalog()).presets, () => active);
+  registerLauncher(pi, agentDir, async target => (await readCatalog(target)).presets, () => active);
   const role = process.env.PI_CONTEXT_ROLE;
   const launched = process.env.PI_CONTEXT_FINGERPRINT;
   async function restore(ctx: ExtensionContext) {
@@ -334,7 +346,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     get presets() { return presets; },
     async refresh(ctx: ExtensionContext) {
       showSnapshot = false;
-      await readSettings(ctx);
+      await readSettings(ctx, true);
       await select(ctx);
     },
     async commit(ctx: ExtensionContext, next: Preset[]) {
