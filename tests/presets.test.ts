@@ -196,8 +196,8 @@ test("bundled rules keep legacy choices and remember Off separately from New acr
   assert.deepEqual(await statuses(draft), ["new", "new"]);
   assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, []);
   await (await rules(draft))[0].space!();
-  assert.deepEqual(await statuses(draft), ["on", "new"]);
-  await (await rules(draft))[0].space!();
+  assert.deepEqual(await statuses(draft), ["off", "new"]);
+  assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, []);
   await savePreferences(path, [], undefined, { previous: [], next: [legacy, draft] });
   const [original, saved] = (await loadPreferences(path)).presets!;
   assert.ok("agents" in original && "agents" in saved);
@@ -368,6 +368,8 @@ test("enabling Git uses conservative choices; only automatic variants require co
   } } as unknown as ExtensionCommandContext;
   const git = async () => (await modelPanel(ctx, dir, draft)).items.find(row => row.id === "group:git")!;
   const row = async (id: string) => (await git()).children!.find(rule => rule.id === "rule:git/" + id)!;
+  for (const rule of (await git()).children!) await rule.enter!();
+  assert.ok((await git()).children!.every(rule => rule.value === "off"));
   await (await git()).space!();
   assert.equal((await git()).value, "7/7");
   assert.deepEqual((await git()).children!.map(rule => rule.value), [
