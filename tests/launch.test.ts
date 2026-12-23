@@ -6,6 +6,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createEventBus, getPackageDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { loadBundles } from "../src/bundles.ts";
+import { customize, editedLink } from "../src/links.ts";
 import { registerLauncher } from "../src/launch.ts";
 import { defaultPreset } from "../src/preferences.ts";
 
@@ -27,12 +29,13 @@ test("pi-review launch sends reviewer rules to its provider without parent tools
       }))]);
       pi.registerProvider("fixture", { ...provider, baseUrl: "http://localhost", apiKey: "fixture" });
     }`);
-  await mkdir(join(dir, "model-rules"));
-  await writeFile(join(dir, "model-rules", "reviewer.md"), "- Check rollback paths.");
+  const base = loadBundles(dir, []).find(b => b.id === "reviewer")!.preset;
+  const reviewer = customize(base, "reviewer", "Local reviewer");
+  reviewer.models = ["/agent/pi-review"];
+  reviewer.disabledExtensions = [await realpath(parent)];
   const presets = [
     { ...defaultPreset(), name: "Parent", models: ["fixture/review"] },
-    { ...defaultPreset(), name: "Reviewer", models: ["/agent/pi-review"], rules: ["reviewer.md"],
-      disabledExtensions: [await realpath(parent)] },
+    editedLink(reviewer, base),
   ];
   await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets }));
   const env = { HOME: dir, PATH: process.env.PATH, PI_CODING_AGENT_DIR: dir, PI_PACKAGE_DIR: getPackageDir() };
@@ -50,7 +53,8 @@ test("pi-review launch sends reviewer rules to its provider without parent tools
   assert.equal(result.status, 0, result.stderr);
   const { prompt, tools } = JSON.parse(result.stdout);
   assert.match(prompt, /Review pinned changes\./);
-  assert.match(prompt, /Check rollback paths\./);
+  assert.match(prompt, /Challenge assumptions against evidence/);
+  assert.match(prompt, /Never expose credentials/);
   assert.ok(!tools.includes("parent_only"));
 });
 

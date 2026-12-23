@@ -279,7 +279,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       } });
     items[firstModel].section = ["Model assignments", "Preset"];
     const firstAgent = items.length;
-    for (const key of new Set([roleKey("pi-child"), ...assigned.filter(isRole)])) {
+    for (const key of new Set([roleKey("pi-child"), roleKey("pi-review"), ...assigned.filter(isRole)])) {
       const label = assignmentLabel(key);
       const value = controls.presets.find(p => p.models.includes(key))?.name ?? "Use model assignment";
       items.push({ id: key, label, value, enterLabel: "assign", source: "Agent preset",

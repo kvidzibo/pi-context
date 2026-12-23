@@ -1,0 +1,11 @@
+{
+  "name": "Reviewer",
+  "rules": [],
+  "agents": "off",
+  "disabledExtensions": [],
+  "disabled": [],
+  "bundledRules": [
+    "reasoning/challenge-assumptions",
+    "security/protect-secrets"
+  ]
+}

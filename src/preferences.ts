@@ -62,7 +62,7 @@ export function validName(name: unknown): name is string {
   return isEditor(name) && name.trim() === name && name.toLowerCase() !== "default";
 }
 
-export const bundleIds = ["minimal", "worker"];
+export const bundleIds = ["minimal", "worker", "reviewer"];
 export type BundleModels = Record<string, string[]>;
 
 function unique(set: Set<string>, key: string) {
