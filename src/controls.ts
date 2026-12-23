@@ -32,15 +32,17 @@ export function startupDelta(chars: number, defaultChars: number) {
 const STATE = "context-controls";
 const SNAPSHOT = "context-startup";
 const BREAKDOWN = "pi-context:breakdown";
+const FOOTER = "pi-context-footer";
 export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir: string) {
   const footer = createFooter(settingsPath);
   pi.on("turn_end", footer.refreshUsage);
   pi.on("agent_settled", footer.refreshUsage);
   pi.on("session_compact", footer.refreshUsage);
   let recountVersion = 0;
-  pi.on("session_shutdown", () => {
+  pi.on("session_shutdown", (_event, ctx) => {
     recountVersion++;
     footer.shutdown();
+    if (ctx.mode === "tui") ctx.ui.setWidget(FOOTER, undefined);
   });
   let showSnapshot = false;
   let presets: Preset[] = [];
@@ -131,6 +133,14 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   let table: { id: string | null; data: Breakdown | (() => Breakdown) } | undefined;
   pi.on("session_start", async (event, ctx) => {
     footer.start();
+    if (ctx.mode === "tui") {
+      ctx.ui.setWidget(FOOTER, tui => footer.clicks(tui, () => {
+        // Only dispatch a registered command: never submit a prompt on a missing or ambiguous name.
+        if (pi.getCommands().some(c => c.source === "extension" && c.name === "pi-context")) {
+          pi.sendUserMessage("/pi-context live", { expandPromptTemplates: true });
+        }
+      }), { placement: "belowEditor" });
+    }
     table = undefined;
     showStartup = ctx.mode === "tui" && event.reason === "startup" && !pi.getSettings().quietStartup;
     loadout = currentLoadout();

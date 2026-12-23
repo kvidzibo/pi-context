@@ -20,6 +20,7 @@ export default function contextInspector(pi: ExtensionAPI) {
   const agentDir = getAgentDir();
   const settingsPath = join(agentDir, "context-settings.json");
   const controls = startupControls(pi, settingsPath, agentDir);
+  let menuOpen = false;
   let capturing = false;
   let editor = DEFAULT_EDITOR;
   // Files saved since capture was last turned on, shown in the bar. Replaced per recording,
@@ -38,6 +39,7 @@ export default function contextInspector(pi: ExtensionAPI) {
   function suggestedDirectory() { return join(tmpdir(), `pi-context-${randomUUID()}`); }
   function reset(_event: unknown, ctx: ExtensionContext) {
     session++;
+    menuOpen = false;
     directory = suggestedDirectory();
     format = "Normalized YAML";
     savedPaths = [];
@@ -179,32 +181,40 @@ export default function contextInspector(pi: ExtensionAPI) {
   pi.registerCommand("pi-context", {
     description: "Inspect live context and manage presets, model and agent assignments, startup tokens and request capture",
     handler: async (args, ctx) => {
-      if (args.trim()) return ctx.ui.notify("Usage: /pi-context", "warning");
+      const target = args.trim();
+      if (target && target !== "live") return ctx.ui.notify("Usage: /pi-context [live]", "warning");
       if (ctx.mode !== "tui") return ctx.ui.notify("The context menu requires TUI mode.", "warning");
-      try { await controls.refresh(ctx); } catch (error) { ctx.ui.notify(terminalSafe(String(error)), "error"); }
-      const nav: Navigation = { tab: "Presets", selected: {} };
-      const expanded = new Set<string>();
-      const instructionFolds = new Set<string>();
-      let finished = false;
-      const finish = () => { finished = true; };
-      const editor = presetEditor(pi, ctx, controls, nav, finish);
-      while (!finished) {
-        try {
-          const panel = nav.tab === "Presets" ? await editor.overview()
-            : nav.tab === "Startup" ? await controls.panel(ctx, finish, editor.draft, editor.draft ? editor.folds : undefined)
-            : nav.tab === "Live" ? livePanel(controls.applyPreset(ctx.sessionManager.buildSessionProjection().messages), ctx.getContextUsage(), nav)
-            : nav.tab === "Instructions" ? await modelPanel(ctx, agentDir, editor.draft, instructionFolds)
-            : nav.tab === "Extensions" ? await extensionsPanel(pi, ctx, agentDir, expanded, editor.draft)
-            : nav.tab === "Settings" ? controls.settings(ctx)
-            : capturePanel(ctx);
-          await editor.decorate(panel);
-          const action = await preview(ctx, nav, panel);
-          if (!action) { if (await editor.discard()) return; continue; }
-          try { await action(); }
-          catch (error) { ctx.ui.notify(terminalSafe(String(error)), "error"); }
-        } finally {
-          refreshCapture = undefined;
+      if (menuOpen) return;
+      menuOpen = true;
+      const current = session;
+      try {
+        try { await controls.refresh(ctx); } catch (error) { ctx.ui.notify(terminalSafe(String(error)), "error"); }
+        const nav: Navigation = { tab: target ? "Live" : "Presets", selected: {} };
+        const expanded = new Set<string>();
+        const instructionFolds = new Set<string>();
+        let finished = false;
+        const finish = () => { finished = true; };
+        const editor = presetEditor(pi, ctx, controls, nav, finish);
+        while (!finished) {
+          try {
+            const panel = nav.tab === "Presets" ? await editor.overview()
+              : nav.tab === "Startup" ? await controls.panel(ctx, finish, editor.draft, editor.draft ? editor.folds : undefined)
+              : nav.tab === "Live" ? livePanel(controls.applyPreset(ctx.sessionManager.buildSessionProjection().messages), ctx.getContextUsage(), nav)
+              : nav.tab === "Instructions" ? await modelPanel(ctx, agentDir, editor.draft, instructionFolds)
+              : nav.tab === "Extensions" ? await extensionsPanel(pi, ctx, agentDir, expanded, editor.draft)
+              : nav.tab === "Settings" ? controls.settings(ctx)
+              : capturePanel(ctx);
+            await editor.decorate(panel);
+            const action = await preview(ctx, nav, panel);
+            if (!action) { if (await editor.discard()) return; continue; }
+            try { await action(); }
+            catch (error) { ctx.ui.notify(terminalSafe(String(error)), "error"); }
+          } finally {
+            refreshCapture = undefined;
+          }
         }
+      } finally {
+        if (current === session) menuOpen = false;
       }
     },
   });
