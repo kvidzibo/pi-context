@@ -4,7 +4,7 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { terminalSafe } from "./capture.ts";
 import { isRole } from "./roles.ts";
-import type { Navigation, Panel, Row, Tab } from "./preview.ts";
+import type { Navigation, Panel, Row, RuleOption, Tab } from "./preview.ts";
 
 export const tokens = (chars: number) => Math.ceil(chars / 4).toLocaleString("en-US");
 export function overrideBadge(theme: Pick<Theme, "fg">, delta: number | undefined, room: number) {
@@ -45,6 +45,13 @@ interface List {
   max: number;
   width: number;
   available: number;
+}
+
+export function ruleText(theme: Theme, options: RuleOption[], compact = false) {
+  return options.map(option => {
+    const line = terminalSafe(compact ? option.label : option.text);
+    return option.selected ? theme.bold(line) : line;
+  }).join("\n");
 }
 
 export function menuHeader(theme: Theme, tabs: readonly Tab[], tab: Tab, width: number) {
@@ -231,10 +238,24 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   const preview = current?.preview ?? current?.raw ?? "";
   const clipped = preview.length > 4096;
   const previewText = () => preview.slice(0, 4096).split("\n").map(terminalSafe).join("\n");
+  function optionLines(options: RuleOption[], width: number, limit: number, more: string) {
+    const lines = wrapTextWithAnsi(ruleText(theme, options), width);
+    if (lines.length <= limit) return lines;
+    // Prefer every choice over the extra hint. On very short screens share
+    // a row rather than clipping the last (possibly selected) option.
+    const labels = ruleText(theme, options, true).split("\n");
+    const cell = Math.floor((width + 2) / labels.length) - 2;
+    const rows = labels.length <= limit ? labels.map(label => fit(label, width))
+      : [labels.map(label => fit(label, cell)).join("  ")];
+    if (rows.length < limit) rows.push(accent(more));
+    return rows;
+  }
   const spare = footerLimit - footer.length - keys.length;
   if (showRule && footer.length < footerLimit) {
     const ruleRows = Math.max(1, spare);
-    const rule = wrapTextWithAnsi(current.raw.split("\n").map(terminalSafe).join("\n"), Math.min(room, 104));
+    const width = Math.min(room, 104);
+    const rule = current.ruleOptions ? optionLines(current.ruleOptions, width, ruleRows, "… v to read")
+      : wrapTextWithAnsi(current.raw.split("\n").map(terminalSafe).join("\n"), width);
     if (rule.length > ruleRows) rule.splice(ruleRows - 1, rule.length, accent("… v to read"));
     footer.push(...rule);
   } else if (!split && tab === "Startup" && preview && spare > 2) {
@@ -267,13 +288,29 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
     body.push(at);
   });
   const start = Math.max(0, Math.min(cursor - Math.floor(height / 2), body.length - height));
-  const info = split && current ? [accent(theme.bold(fit(terminalSafe(current.label), right))),
-    ...wrapTextWithAnsi(muted(terminalSafe(current.source)), right), "",
-    ...wrapTextWithAnsi(previewText(), right),
-  ] : [];
+  const maxCount = Math.min(height, Math.max(body.length, 14));
+  const info: string[] = [];
   const fullView = tab !== "Startup" || !current?.override ? "…  v full view"
     : current.description ? "…  e full override" : "…  Expand for tool details";
-  const count = Math.min(height, Math.max(1, body.length, Math.min(info.length, 14)));
+  if (split && current) {
+    info.push(accent(theme.bold(fit(terminalSafe(current.label), right))),
+      ...wrapTextWithAnsi(muted(terminalSafe(current.source)), right), "");
+    // Reserve space for each choice. Shorten the path before hiding it;
+    // the full source is always available in the reader.
+    if (current.ruleOptions && maxCount - info.length <= current.ruleOptions.length) {
+      const room = maxCount - current.ruleOptions.length;
+      info.length = room > 0 ? 1 : 0;
+      if (room > 1) {
+        const path = terminalSafe(shortPath(current.source));
+        const source = visibleWidth(path) <= right ? path : ["…", ...path.split(sep).slice(-2)].join(sep);
+        info.push(muted(fit(source, right)));
+      }
+    }
+    const lines = current.ruleOptions ? optionLines(current.ruleOptions, right, maxCount - info.length, fullView)
+      : wrapTextWithAnsi(previewText(), right);
+    info.push(...lines);
+  }
+  const count = Math.min(maxCount, Math.max(1, body.length, info.length));
   const lines = [...header];
   for (let i = 0; i < count; i++) {
     const entry = body[start + i];

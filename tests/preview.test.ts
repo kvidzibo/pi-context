@@ -16,11 +16,11 @@ import { branches, flatten } from "../src/startup.ts";
 initTheme("dark");
 const theme = { fg: (_: string, s: string) => s, bg: (_: string, s: string) => s, bold: (s: string) => s };
 
-async function layoutMenu(nav: Navigation, panel: Panel) {
+async function layoutMenu(nav: Navigation, panel: Panel, style = theme, rows = 34) {
   let menu!: Component;
-  const terminal = { columns: 252, rows: 34 };
+  const terminal = { columns: 252, rows };
   const ctx = { ui: { custom: async (factory: any) => {
-    menu = factory({ terminal, requestRender() {} }, theme, getKeybindings(), () => {});
+    menu = factory({ terminal, requestRender() {} }, style, getKeybindings(), () => {});
   } } } as unknown as ExtensionCommandContext;
   await preview(ctx, nav, panel);
   return menu;
@@ -175,6 +175,58 @@ test("the bundled rule footer follows selection and wraps without duplicating sp
   menu.handleInput!("p");
   assert.match(render(), /│ +When the/);
   assert.doesNotMatch(footer(), /When the/);
+});
+
+test("rule previews bold only the selected option in the footer, side pane and reader", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-rule-options-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const ctx = { getSystemPromptOptions: () => ({}) } as unknown as ExtensionCommandContext;
+  const preset = { ...defaultPreset(), name: "Draft", bundledRules: ["git/merge-prs/never"] };
+  const style = { ...theme, bold: (s: string) => "\x1b[1m" + s + "\x1b[22m" };
+  for (const selected of [1, 2, 0]) {
+    const nav: Navigation = { tab: "Instructions", selected: { Instructions: "rule:git/merge-prs" }, split: false };
+    const panel = await modelPanel(ctx, dir, preset, new Set(["group:git"]));
+    const menu = await layoutMenu(nav, panel, style);
+    for (const key of ["", "p", "v"]) {
+      if (key) menu.handleInput!(key);
+      const view = menu.render(180).join("\n");
+      for (const option of ["1. Never merge PRs.", "2. Never merge PRs unless explicitly approved by the user."]) {
+        assert.ok(view.includes(option));
+        assert.equal(view.includes(style.bold(option)), option.startsWith(selected + "."));
+      }
+    }
+    const git = panel.items.find(item => item.id === "group:git")!;
+    await git.children!.find(item => item.id === nav.selected.Instructions)!.enter!();
+  }
+
+  preset.bundledRules = ["git/automatic-push-and-pr", "git/versioning"];
+  const panel = await modelPanel(ctx, dir, preset, new Set(["group:git"]));
+  const nav: Navigation = { tab: "Instructions", selected: { Instructions: "rule:git/automatic-push-and-pr" }, split: true };
+  const git = panel.items.find(item => item.id === "group:git")!;
+  const source = join("/long/path".repeat(6), "instructions", "git.md");
+  git.children!.find(item => item.id === nav.selected.Instructions)!.source = source;
+  for (const [rows, columns, split] of [[24, 90, true], [21, 90, true], [14, 100, false]] as const) {
+    const menu = await layoutMenu({ ...nav, split }, panel, style, rows);
+    const compact = menu.render(columns).join("\n");
+    assert.ok(compact.includes("1. Explicit approval"));
+    assert.ok(compact.includes(style.bold("2. Automatic after review")));
+    if (split) {
+      const pane = compact.split("\n").map(line => line.split("│")[1]?.trim()).join("");
+      assert.ok(pane.includes(join("instructions", "git.md")), pane);
+    }
+    assert.match(stripVTControlCharacters(compact), /v full view|v to read/);
+  }
+  const menu = await layoutMenu(nav, panel, style, 24);
+  menu.handleInput!("v");
+  const reader = menu.render(80).map(line => stripVTControlCharacters(line).trim()).join("");
+  assert.ok(reader.includes("Source:") && reader.includes(source), reader);
+  assert.match(reader, /2\. Once review passes/);
+
+  nav.selected.Instructions = "rule:git/versioning";
+  const short = await layoutMenu({ ...nav, split: false }, panel, style, 14);
+  const footer = short.render(100).join("\n");
+  assert.ok(footer.includes("1. Suggest bump") && footer.includes("2. Ask before bumping"));
+  assert.ok(footer.includes(style.bold("3. Automatic when needed")));
 });
 
 test("Startup previews follow selection, preserve notes and switch to the side without duplication", async () => {
