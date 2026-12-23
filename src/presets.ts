@@ -206,14 +206,8 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       else if (p?.disabledExtensions.length) options.push(apply);
     }
     if (dirty()) options.push("Save draft", "Discard draft");
-    else options.push("Assign by agent role");
     const choice = await ctx.ui.select(p ? "Manage preset  /  " + p.name : "Presets", options);
     if (!choice) return;
-    if (choice === "Assign by agent role") {
-      const role = (await ctx.ui.input("Agent role · case-sensitive name from the launcher"))?.trim();
-      if (role) await assign(roleKey(role));
-      return;
-    }
     if (choice === apply || choice === restore) {
       if (dirty()) throw new Error("Save or discard the draft before changing global extension settings.");
       const applying = choice === apply;
