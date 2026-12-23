@@ -127,7 +127,7 @@ Each estimate projects startup for the **same current model and project**, inclu
 
 **Bundled · Reviewer** ships in [presets/reviewer.json](presets/reviewer.json) for [pi-review](#dedicated-pi-review-preset). It omits global AGENTS.md and includes no implementation, delegation or Git automation rules. **Customize** it to toggle individual [checks](instructions/reviewer.md) under **Instructions → Reviewer**.
 
-- **Expanded (default):** Protect secrets and enable all ten checks, including caller and test inspection, correctness and security, reassessing findings, fix-only reviews, generated artifacts and non-text changes.
+- **Expanded (default):** Protect secrets and enable all Reviewer checks, including caller and test inspection, correctness and security, reassessing findings, fix-only reviews, generated artifacts and non-text changes. **Check for dead code** flags code the changes leave unused or unreachable, even in unchanged files. Cleanup alone is a low-severity finding.
 - **Minimal:** Keep **Security → Protect secrets** and just the first four Reviewer checks: **Check for regressions**, **Trace failure paths**, **Require concrete evidence** and **Exclude unrelated issues**.
 
 Press Enter to inspect a read-only bundle. Assign it directly to follow all package updates, or press **a** and choose:
