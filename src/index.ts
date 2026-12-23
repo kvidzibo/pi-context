@@ -5,7 +5,7 @@ import { basename, join, resolve } from "node:path";
 import { getAgentDir, SettingsManager, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { extensionsPanel } from "./extensions.ts";
-import { namedPreset, readCatalog } from "./catalog.ts";
+import { namedPreset, presetNames, readCatalog } from "./catalog.ts";
 import { livePanel } from "./live.ts";
 import { presetEditor, registerAssignment } from "./presets.ts";
 import { modelPanel } from "./models.ts";
@@ -183,10 +183,10 @@ export default function contextInspector(pi: ExtensionAPI) {
   async function exportStartup(ctx: ExtensionCommandContext, requested?: string) {
     // Read saved presets without reselecting the session's active preset.
     const { presets } = await readCatalog(settingsPath, agentDir);
-    const name = requested ?? await ctx.ui.select("Export unredacted startup context as YAML", ["Default", ...presets.map(p => p.name)]);
+    const name = requested ?? await ctx.ui.select("Export unredacted startup context as Normalized YAML", presetNames(presets));
     if (!name) return;
     const data = await controls.startupContext(ctx, namedPreset(presets, name));
-    const path = await saveRequest(data, await prepareDirectory(directory, ctx.cwd), "YAML", "startup");
+    const path = await saveRequest(data, await prepareDirectory(directory, ctx.cwd), "Normalized YAML", "startup");
     const warning = data.warnings.length ? " · Check instruction warnings in the file" : "";
     ctx.ui.notify(terminalSafe(`Exported ${name} (unredacted)${warning}: ${path}`), warning ? "warning" : "info");
   }

@@ -1507,7 +1507,7 @@ test("export projects a saved preset without changing the active preset, capture
   app.choose(2);
   await app.command();
   const messages = [{ role: "system", content: prompt },
-    { role: "custom", customType: "note", content: "Startup note", details: "Private details" },
+    { role: "custom", customType: "note", content: "<note>Startup note</note>", details: "Private details" },
     { role: "user", content: "Private history" }, { role: "custom", content: "Later note" }];
   await app.emit("context_with_system", { messages });
   const original = structuredClone(app.entries);
@@ -1527,17 +1527,18 @@ test("export projects a saved preset without changing the active preset, capture
     await app.command(name ? "export " + name : "export");
     const notice = app.notices.at(-1)!;
     const file = (await readdir(output)).find(file => notice.includes(file));
-    assert.ok(file && /-startup-.*\.yml$/.test(file), notice);
-    const payload = parse(await readFile(join(output, file), "utf8"));
-    assert.equal(payload.preset, name ?? "Default");
-    return payload;
+    assert.ok(file && /-startup-.*\.normalized\.yml$/.test(file), notice);
+    const view = parse(await readFile(join(output, file), "utf8"));
+    assert.equal(view.format, "pi-context-normalized-v1");
+    assert.equal(view.request.preset, name ?? "Default");
+    return view.request;
   }
   const payload = await exported("Short lookup");
   assert.equal(payload.model, "test/model");
   assert.equal(payload.cwd, app.ctx.cwd);
   assert.deepEqual(payload.messages, [
     { role: "system", content: "Keep this line\n", toolsAdded: [{ name: "lookup", description: "Find", parameters }] },
-    { role: "custom", customType: "note", content: "Startup note" },
+    { role: "custom", customType: "note", content: { sections: [{ tag: "note", content: "Startup note" }] } },
   ]);
   assert.deepEqual(payload.extensions, [
     { path: keep, enabledInUserSettings: true, disabledByPreset: false, registeredCommands: ["search"], declaredTools: ["lookup"] },

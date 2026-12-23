@@ -37,6 +37,10 @@ export async function readCatalog(settingsPath: string, agentDir: string,
   return { presets, bundles, footer: config.footer };
 }
 
+export function presetNames(presets: Preset[]) {
+  return ["Default", ...presets.map(p => p.name)];
+}
+
 export function namedPreset(presets: Preset[], name: string) {
   if (name === "Default") return undefined;
   const preset = presets.find(p => p.name === name);

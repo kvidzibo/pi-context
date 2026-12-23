@@ -52,8 +52,8 @@ test("CLI exports startup YAML with only trusted, preset-enabled extensions", as
   const user = join(agent, "extensions"), project = join(cwd, ".pi", "extensions");
   await mkdir(user, { recursive: true });
   await mkdir(project, { recursive: true });
-  const run = (preset: string, ...args: string[]) => spawnSync(process.execPath, [bin, "export", "--preset", preset, ...args],
-    { cwd, timeout: 15000, encoding: "utf8", env: { HOME: home, PATH: process.env.PATH,
+  const run = (args: string[], input?: string) => spawnSync(process.execPath, [bin, "export", ...args],
+    { cwd, input, timeout: 15000, encoding: "utf8", env: { HOME: home, PATH: process.env.PATH,
       PI_CODING_AGENT_DIR: agent, PI_PACKAGE_DIR: getPackageDir() } });
   await writeFile(join(agent, "models.json"), JSON.stringify({ providers: { test: {
     baseUrl: "http://127.0.0.1:1/v1", api: "openai-completions", apiKey: "dummy", models: [{ id: "base" }, { id: "chosen" }],
@@ -89,16 +89,33 @@ test("CLI exports startup YAML with only trusted, preset-enabled extensions", as
     { name: "My preset", models: [], agents: "original", rules: [], disabled: [], disabledExtensions: [disabled] },
   ] }));
 
-  const named = run("My preset", "--model", "test/chosen");
+  const cancelled = run(["--output", "cancelled.yml"], "\n");
+  assert.equal(cancelled.status, 0, cancelled.stderr);
+  assert.equal(cancelled.stdout, "");
+  assert.equal(existsSync(join(cwd, "cancelled.yml")), false);
+  assert.equal(existsSync(join(home, "disabled")), false);
+
+  const picked = run([], "9\n2\n");
+  assert.equal(picked.status, 0, picked.stderr);
+  assert.match(picked.stderr, /1\. Default\s+2\. My preset\s+3\. Bundled · Minimal/);
+  assert.match(picked.stderr, /Choose 1–\d+/);
+  assert.equal(parse(picked.stdout).request.preset, "My preset");
+
+  const named = run(["--preset", "My preset", "--model", "test/chosen"]);
   assert.equal(named.status, 0, named.stderr);
   assert.doesNotMatch(named.stdout, /extension noise/);
-  const spec = parse(named.stdout);
+  assert.doesNotMatch(named.stderr, /Preset number/);
+  const view = parse(named.stdout);
+  assert.equal(view.format, "pi-context-normalized-v1");
+  const spec = view.request;
   assert.equal(spec.format, "pi-context-startup-v1");
   assert.equal(spec.preset, "My preset");
   assert.equal(spec.model, "test/chosen");
   assert.equal(spec.cwd, cwd);
   assert.equal(spec.messages[0].role, "system");
-  assert.match(spec.messages[0].content, /Example project instructions/);
+  const sections = spec.messages[0].content.sections;
+  assert.ok(sections.some((section: { tag: string }) => section.tag === "rules"));
+  assert.match(JSON.stringify(sections), /Example project instructions/);
   assert.equal(spec.messages[1].content, "Startup note");
   assert.ok(spec.messages[0].toolsAdded.some((tool: { name: string }) => tool.name === "lookup"));
   assert.ok(spec.messages[0].toolsAdded.some((tool: { name: string }) => tool.name === "mcp__local__query"), JSON.stringify(spec.warnings));
@@ -108,16 +125,16 @@ test("CLI exports startup YAML with only trusted, preset-enabled extensions", as
   assert.equal(existsSync(join(home, "disabled")), false);
 
   const file = join(cwd, "startup.yml");
-  const baseline = run("Default", "--output", "startup.yml");
+  const baseline = run(["--preset", "Default", "--output", "startup.yml"]);
   assert.equal(baseline.status, 0, baseline.stderr);
   assert.equal((await stat(file)).mode & 0o777, 0o600);
   const saved = await readFile(file, "utf8");
-  assert.equal(parse(saved).preset, "Default");
+  assert.equal(parse(saved).request.preset, "Default");
   assert.equal(existsSync(join(home, "disabled")), true);
   assert.equal(existsSync(join(home, "untrusted")), false);
 
-  for (const [result, error] of [[run("My"), /unknown preset/i],
-    [run("My preset", "--output", "startup.yml"), /exist|overwrite/i]] as const) {
+  for (const [result, error] of [[run(["--preset", "My"]), /unknown preset/i],
+    [run(["--preset", "My preset", "--output", "startup.yml"]), /exist|overwrite/i]] as const) {
     assert.equal(result.status, 1);
     assert.equal(result.stdout, "");
     assert.match(result.stderr, error);

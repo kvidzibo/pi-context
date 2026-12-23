@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import {
   createAgentSessionFromServices, createAgentSessionServices, createCodemodeExtension, createMcpExtension,
@@ -8,7 +9,7 @@ import {
   type ExtensionCommandContext, type LoadExtensionsResult,
 } from "@earendil-works/pi-coding-agent";
 import { requestText } from "./capture.ts";
-import { namedPreset, readCatalog } from "./catalog.ts";
+import { namedPreset, presetNames, readCatalog } from "./catalog.ts";
 import { startupContext } from "./projection.ts";
 import { real } from "./reload.ts";
 
@@ -40,11 +41,29 @@ async function waitForMcp(loaded: LoadExtensionsResult, ctx: ExtensionCommandCon
   }
 }
 
+async function choosePreset(names: string[]) {
+  console.error("Export unredacted startup context as Normalized YAML");
+  names.forEach((name, i) => console.error(`  ${i + 1}. ${name}`));
+  process.stderr.write("Preset number (Enter to cancel): ");
+  const lines = createInterface({ input: process.stdin, terminal: false });
+  try {
+    for await (const line of lines) {
+      const value = line.trim();
+      if (!value) return;
+      const name = names[Number(value) - 1];
+      if (/^\d+$/.test(value) && name) return name;
+      process.stderr.write(`Choose 1–${names.length} (Enter to cancel): `);
+    }
+    throw new Error("No selection. Use --preset NAME for non-interactive export.");
+  } finally {
+    lines.close();
+  }
+}
+
 export async function exportContext(args: string[]) {
-  const { values: { preset: name, model, output } } = parseArgs({ args, options: {
+  const { values: { preset: requested, model, output } } = parseArgs({ args, options: {
     preset: { type: "string" }, model: { type: "string" }, output: { type: "string" },
   } });
-  if (!name) throw new Error("Usage: pi-context export --preset NAME [--model PROVIDER/ID] [--output FILE.yml]");
   if (output !== undefined) {
     if (!/\.ya?ml$/i.test(output)) throw new Error("Use a new .yml or .yaml file.");
     if (existsSync(output)) throw new Error("File already exists: " + output);
@@ -53,6 +72,8 @@ export async function exportContext(args: string[]) {
   if (ref === null) throw new Error("Expected a provider/id model.");
   const cwd = process.cwd(), agentDir = getAgentDir();
   const { presets } = await readCatalog(join(agentDir, "context-settings.json"), agentDir);
+  const name = requested ?? await choosePreset(presetNames(presets));
+  if (name === undefined) return;
   const preset = namedPreset(presets, name);
 
   // Explicit paths bypass trust. Resolve only enabled user resources, and omit disabled
@@ -94,7 +115,7 @@ export async function exportContext(args: string[]) {
       await waitForMcp(loaded, ctx, warnings);
       const data = await startupContext(loaded.runtime, ctx, agentDir, preset);
       data.warnings.push(...warnings);
-      const yaml = requestText(data, "YAML");
+      const yaml = requestText(data, "Normalized YAML");
       if (!output) return yaml;
       await writeFile(output, yaml, { mode: 0o600, flag: "wx" });
     } finally {
