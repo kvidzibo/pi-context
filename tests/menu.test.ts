@@ -235,7 +235,7 @@ test("group toggles skip New rules and save only individually acknowledged choic
   assert.match(screens, /▸ Development +· +7 new +\d+ +0\/7/);
   assert.match(screens, /Smallest correct change +16 +○ New/);
   assert.match(screens, /Visual drafts +\d+ +○ New/);
-  assert.match(screens, /Keep AUDIT\.md current +\d+ +○ New/);
+  assert.match(screens, /AUDIT\.md during audits +\d+ +○ New/);
   assert.match(screens, /▾ Development +· +6 new +\d+ +0\/7.*\n +› +Smallest correct change +16 +○ Off/);
   assert.match(screens, /› +▾ Development +· +6 new +\d+ +1\/7/);
   assert.match(screens, /▾ Development +· +6 new +\d+ +1\/7.*\n +› +Smallest correct change +16 +● On/);
