@@ -3,6 +3,7 @@
 - **Require concrete evidence**: Include each confirmed defect's trigger, impact and decisive evidence. <!-- id:require-evidence -->
 - **Exclude unrelated issues**: Ignore style, speculation and unrelated pre-existing issues. <!-- id:exclude-unrelated-issues -->
 - **Inspect callers and tests**: Inspect relevant callers, guards and tests before reporting. <!-- id:inspect-callers -->
+- **Check for dead code**: Actively look for dead code introduced or made obsolete by the changes, including unused declarations, unreachable branches and redundant fallbacks. Follow removed references into unchanged files. Check callers, indirect uses and external entry points before reporting. Explain why the code is unused or unreachable. Report confirmed cases even without a functional regression, using low severity for cleanup alone. <!-- id:check-for-dead-code -->
 - **Assess correctness and security**: Assess the entire review range for concrete correctness and security risks. <!-- id:assess-correctness-and-security -->
 - **Reassess prior findings**: Trace the original trigger against the pinned head, including replacement code paths if the reported line moved or disappeared. <!-- id:reassess-prior-findings -->
 - **Review fix-only patches**: For a fix-only patch, check the fixes and regressions they introduce. <!-- id:review-fix-only-patches -->
