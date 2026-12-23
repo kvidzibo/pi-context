@@ -4,3 +4,4 @@
 - **Use local file links**: Use `file:///` for local links, absolute paths for images. Never `sandbox:`. <!-- id:use-local-file-links -->
 - **Number questions**: Number questions, indent choices and `Suggested: <answer>`. State and use skipped defaults unless approval is required. <!-- id:number-questions -->
 - **Avoid silent fallbacks**: Don't silently substitute a different outcome, implementation or data source when the requested one is unavailable. <!-- id:avoid-silent-fallbacks -->
+- **Brevity**: Be as brief as clarity allows, especially in Markdown. <!-- id:brevity -->
