@@ -89,9 +89,12 @@ export async function globalExtensionPlan(cwd: string, agentDir: string, self: S
         throw new Error("Extension target changed: " + resource.path);
       }
       entries.splice(index, 1);
-      if (!entries.length && entry.empty) {
-        delete target.extensions;
-        if (entry.empty === "string") compact?.();
+      if (!entries.length) {
+        // The first entry records the group's original shape, even when
+        // its own filter was removed manually. An empty package list disables all.
+        const empty = undo.find(e => e.source === entry.source)?.empty;
+        if (empty) delete target.extensions;
+        if (empty === "string") compact?.();
       }
       if (resource) expected.set(`extensions:${resource.path}`, true);
       paths.push(resource?.path ?? entry.path);
