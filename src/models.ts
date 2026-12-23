@@ -6,7 +6,7 @@ import { defaultPreset, type Preset } from "./preferences.ts";
 import { terminalSafe } from "./capture.ts";
 import { defaultFolder, resolveRulesDir, saveFolders, type Folder } from "./config.ts";
 import { loadProfile, type Profile } from "./profile.ts";
-import { confirmAction, type Item, type Panel } from "./preview.ts";
+import type { Item, Panel } from "./preview.ts";
 import { flatten, type Branch } from "./startup.ts";
 
 const globalPath = (agentDir: string) => join(agentDir, "AGENTS.md");
@@ -122,11 +122,16 @@ function bundledItems(ctx: ExtensionCommandContext, preset: Preset): Item[] {
         : rule.choices[rule.choices.indexOf(current) + 1];
       return { rule, current, next };
     });
-    const automation = changes.flatMap(({ rule, current, next }) =>
-      rule.confirm && next && next !== current ? [next.text] : []);
-    if (automation.length && !await confirmAction(ctx,
-      "Enable automatic Git actions in " + preset.name + "?\n" + automation.join("\n"),
-      "Enable automation")) return;
+    const automation = changes.flatMap(({ current, next }) =>
+      next?.confirm && next !== current ? [next.text] : []);
+    if (automation.length) {
+      // A user cycling to Off should never have to consent to automation first.
+      const options = ["Cancel", "Enable automation"];
+      if (action === "cycle" && changes[0].current) options.push("Turn rule off");
+      const answer = await ctx.ui.select("Enable automatic Git actions in " + preset.name + "?\n" + automation.join("\n"), options);
+      if (answer === "Turn rule off") changes[0].next = undefined;
+      else if (answer !== "Enable automation") return;
+    }
     const previousSize = known.size;
     for (const { rule, next } of changes) {
       known.add(rule.id);
