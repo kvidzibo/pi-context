@@ -50,8 +50,6 @@
   "bundledRules": [
     "development/smallest-correct-change",
     "development/inspect-the-implementation",
-    "development/inspect-the-existing-ui",
-    "development/visual-drafts",
     "development/prefer-existing-patterns",
     "development/remove-unnecessary-code",
     "reasoning/compare-alternatives",
@@ -61,6 +59,7 @@
     "communication/use-local-file-links",
     "communication/number-questions",
     "communication/rule-drafting",
+    "verification/complete-substantial-tasks",
     "verification/work-around-blockers",
     "verification/verify-in-the-intended-runtime",
     "git/separate-feature-worktrees",
@@ -71,7 +70,6 @@
     "git/merge-prs/approval",
     "git/no-pr-polling",
     "git/versioning",
-    "environment/isolated-ui-sessions",
     "environment/android-resource-management",
     "environment/project-python-environments",
     "environment/workspace-boundaries"

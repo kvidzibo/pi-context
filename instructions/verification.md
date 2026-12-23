@@ -1,3 +1,4 @@
+- **Complete substantial tasks**: For substantial tasks, establish success criteria and verification before starting. Continue through implementation, validation and authorized delivery without unnecessary check-ins. <!-- id:complete-substantial-tasks -->
 - **Work around blockers**: When blocked, try alternatives within scope. Finish unaffected work. <!-- id:work-around-blockers -->
 - **Verify in the intended runtime**: Verify the requested outcome in the intended runtime with representative data. Fix regressions and report verification gaps. <!-- id:verify-in-the-intended-runtime -->
 - **Never weaken tests**: Don't weaken assertions, skip tests or suppress errors just to make checks pass. <!-- id:never-weaken-tests -->
