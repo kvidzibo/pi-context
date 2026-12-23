@@ -199,16 +199,27 @@ test("rule previews bold only the selected option in the footer, side pane and r
     await git.children!.find(item => item.id === nav.selected.Instructions)!.enter!();
   }
 
-  preset.bundledRules = ["git/automatic-push-and-pr"];
+  preset.bundledRules = ["git/automatic-push-and-pr", "git/versioning"];
   const panel = await modelPanel(ctx, dir, preset, new Set(["group:git"]));
   const nav: Navigation = { tab: "Instructions", selected: { Instructions: "rule:git/automatic-push-and-pr" }, split: true };
+  const git = panel.items.find(item => item.id === "group:git")!;
+  git.children!.find(item => item.id === nav.selected.Instructions)!.source = "/long/path".repeat(8);
+  for (const [rows, columns, split] of [[24, 90, true], [21, 90, true], [14, 100, false]] as const) {
+    const menu = await layoutMenu({ ...nav, split }, panel, style, rows);
+    const compact = menu.render(columns).join("\n");
+    assert.ok(compact.includes("1. Explicit approval"));
+    assert.ok(compact.includes(style.bold("2. Automatic after review")));
+    assert.match(stripVTControlCharacters(compact), /v full view|v to read/);
+  }
   const menu = await layoutMenu(nav, panel, style, 24);
-  const compact = menu.render(90).join("\n");
-  assert.ok(compact.includes("1. Explicit approval"));
-  assert.ok(compact.includes(style.bold("2. Automatic after review")));
-  assert.match(compact, /v full view/);
   menu.handleInput!("v");
   assert.match(menu.render(90).join("\n"), /2\. Once review passes/);
+
+  nav.selected.Instructions = "rule:git/versioning";
+  const short = await layoutMenu({ ...nav, split: false }, panel, style, 14);
+  const footer = short.render(100).join("\n");
+  assert.ok(footer.includes("1. Suggest bump") && footer.includes("2. Ask before bumping"));
+  assert.ok(footer.includes(style.bold("3. Automatic when needed")));
 });
 
 test("Startup previews follow selection, preserve notes and switch to the side without duplication", async () => {

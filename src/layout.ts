@@ -241,8 +241,14 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   function optionLines(options: RuleOption[], width: number, limit: number, more: string) {
     const lines = wrapTextWithAnsi(ruleText(theme, options), width);
     if (lines.length <= limit) return lines;
-    // Keep later choices visible even when the first instruction fills the pane.
-    return [...wrapTextWithAnsi(ruleText(theme, options, true), width), accent(more)];
+    // Prefer every choice over the extra hint. On very short screens share
+    // a row rather than clipping the last (possibly selected) option.
+    const labels = ruleText(theme, options, true).split("\n");
+    const cell = Math.floor((width + 2) / labels.length) - 2;
+    const rows = labels.length <= limit ? labels.map(label => fit(label, width))
+      : [labels.map(label => fit(label, cell)).join("  ")];
+    if (rows.length < limit) rows.push(accent(more));
+    return rows;
   }
   const spare = footerLimit - footer.length - keys.length;
   if (showRule && footer.length < footerLimit) {
@@ -289,6 +295,10 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   if (split && current) {
     info.push(accent(theme.bold(fit(terminalSafe(current.label), right))),
       ...wrapTextWithAnsi(muted(terminalSafe(current.source)), right), "");
+    // The source path is also in the footer. Drop it before crowding out choices.
+    if (current.ruleOptions && maxCount - info.length <= current.ruleOptions.length) {
+      info.length = maxCount > current.ruleOptions.length ? 1 : 0;
+    }
     const lines = current.ruleOptions ? optionLines(current.ruleOptions, right, maxCount - info.length, fullView)
       : wrapTextWithAnsi(previewText(), right);
     info.push(...lines);
