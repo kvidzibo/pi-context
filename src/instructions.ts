@@ -50,12 +50,12 @@ interface Choice {
   id: string;
   label?: string;
   text: string;
+  confirm: boolean;
 }
 
 export interface BundledRule {
   id: string;
   label: string;
-  confirm: boolean;
   choices: Choice[];
 }
 
@@ -71,18 +71,20 @@ export function parseBundledRules(source: string, group: string, path: string): 
       if (!match) throw new Error("Invalid bundled rule in " + path + ": " + header);
       const [, label, text, key, confirm] = match;
       const id = group + "/" + key;
-      return { id, label, confirm: !!confirm, choices: [{ id, text }] };
+      return { id, label, choices: [{ id, text, confirm: !!confirm }] };
     }
     const [, label, key, confirm] = variants;
     const id = group + "/" + key;
     if (lines.length < 2) throw new Error("Invalid variants for " + id);
     const choices = lines.map(line => {
-      const variant = /^\d+\. \*\*(.+?)\*\*: (.+) <!-- id:([a-z0-9-]+) -->$/.exec(line);
+      const variant = /^\d+\. \*\*(.+?)\*\*: (.+) <!-- id:(@rule|[a-z0-9-]+)( confirm)? -->$/.exec(line);
       if (!variant) throw new Error("Invalid variant for " + id + ": " + line);
-      return { id: id + "/" + variant[3], label: variant[1], text: variant[2] };
+      // @rule keeps a former toggle's stored ID and linked consent fingerprint.
+      const [, label, text, key, choiceConfirm] = variant;
+      return { id: key === "@rule" ? id : id + "/" + key, label, text, confirm: !!(confirm || choiceConfirm) };
     });
     if (new Set(choices.map(c => c.id)).size !== choices.length) throw new Error("Duplicate variant ID for " + id);
-    return { id, label, confirm: !!confirm, choices };
+    return { id, label, choices };
   });
 }
 
@@ -137,7 +139,7 @@ function combinedText(selected: Map<string, Choice>) {
 export function bundledTexts(ids: string[]) {
   const selected = selectedRules(ids);
   if (ids.includes(combined)) {
-    selected.set(direct, { id: combined, text: combinedText(selected) });
+    selected.set(direct, { id: combined, text: combinedText(selected), confirm: false });
     selected.delete("git/merge-prs");
   }
   return [...selected.values()].map(choice => choice.text);
