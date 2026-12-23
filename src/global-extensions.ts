@@ -93,7 +93,7 @@ export async function globalExtensionPlan(cwd: string, agentDir: string, self: S
         // The first entry records the group's original shape, even when
         // its own filter was removed manually. An empty package list disables all.
         const empty = undo.find(e => e.source === entry.source)?.empty;
-        if (empty) delete target.extensions;
+        if (entry.source !== undefined || empty) delete target.extensions;
         if (empty === "string") compact?.();
       }
       if (resource) expected.set(`extensions:${resource.path}`, true);

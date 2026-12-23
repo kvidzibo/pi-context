@@ -132,6 +132,25 @@ test("restore handles a manually re-enabled first exclusion in a multi-extension
   }
 });
 
+test("restore removes an emptied package filter after a pre-existing manual exclusion is lifted", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "pi-package-restore-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const agent = join(cwd, "agent"), pkg = join(cwd, "pkg");
+  mkdirSync(agent);
+  mkdirSync(pkg);
+  const files = ["one.ts", "two.ts", "three.ts"];
+  for (const name of files) writeFileSync(join(pkg, name), "export default () => {};");
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "pkg", pi: { extensions: files } }));
+  const path = join(agent, "settings.json");
+  writeFileSync(path, JSON.stringify({ packages: [{ source: pkg, skills: [], extensions: ["-three.ts"] }] }));
+  await (await globalExtensionPlan(cwd, agent, new Set(), [join(pkg, "one.ts")]))!.save();
+  const toggles = await loadToggles(cwd, agent);
+  await toggles.set(toggles.resources.find(r => r.path === join(pkg, "three.ts"))!, true);
+  await (await globalExtensionPlan(cwd, agent, new Set()))!.save();
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { packages: [{ source: pkg, skills: [] }] });
+  assert.deepEqual((await loadToggles(cwd, agent)).resources.filter(r => !r.enabled), []);
+});
+
 test("a global preview refuses settings and discovery races without a partial write", async t => {
   const cwd = mkdtempSync(join(tmpdir(), "pi-preview-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
