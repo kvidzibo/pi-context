@@ -248,9 +248,13 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     if (ctx.mode !== "tui") return;
     const preset = active;
     if (!preset) return footer.update(ctx);
-    const [current, baseline] = await Promise.all([estimate(ctx, preset), estimate(ctx)]);
+    const [current, baseline] = await Promise.all([
+      currentProfile(ctx, agentDir, preset, base), currentProfile(ctx, agentDir, undefined, base),
+    ]);
+    // Projection reads Pi's context and tool registry, both invalid after shutdown.
     if (version !== recountVersion) return;
-    footer.update(ctx, { name: preset.name, ...startupDelta(current.chars, baseline.chars) });
+    const delta = startupDelta(costs(ctx, current, preset).chars, costs(ctx, baseline).chars);
+    footer.update(ctx, { name: preset.name, ...delta });
   }
 
   async function panel(ctx: ExtensionCommandContext, finish: () => void, preset?: Preset, folds?: Set<string>): Promise<Panel> {

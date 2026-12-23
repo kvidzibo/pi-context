@@ -1204,7 +1204,26 @@ test("idle bash output refreshes the footer once without a model turn", async t 
   assert.equal(reads, 2);
 });
 
-test("late footer saves and recounts cannot restart a shutdown watcher or access a stale context", async t => {
+test("shutdown cancels a pending first-request recount before it projects with a stale context", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-recount-shutdown-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const preset = { name: "Focus", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  const app = setup(dir);
+  await app.emit("session_start");
+  const messages = [{ role: "system", content: app.ctx.getSystemPrompt() }];
+  let loads = 0;
+  app.ctx.getSystemPromptOptions = () => { loads++; return { cwd: dir }; };
+  const pending = app.emit("context_with_system", { messages });
+  assert.equal(loads, 2, "preset and baseline profile loads have started");
+  await app.emit("session_shutdown");
+  app.ctx.getSystemPrompt = () => { throw new Error("Stale extension context"); };
+  assert.deepEqual((await pending).messages, messages);
+  assert.deepEqual(app.notices, []);
+  assert.equal(loads, 2);
+});
+
+test("late footer saves cannot restart a shutdown watcher or access a stale context", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-footer-shutdown-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const footer = createFooter(join(dir, "context-settings.json"));
