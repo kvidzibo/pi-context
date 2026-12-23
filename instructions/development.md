@@ -6,3 +6,4 @@
   2. **Reuse when appropriate**: Reuse existing drafts when they fit the request. Otherwise draft from scratch. <!-- id:reuse -->
 - **Visual drafts**: UI drafts are standalone HTML pages with real screenshots of the running app, never mockups. <!-- id:visual-drafts -->
 - **Prefer existing patterns**: Prefer existing patterns and workflows unless alternatives offer substantial benefits. <!-- id:prefer-existing-patterns -->
+- **Remove unnecessary code**: Remove code and functionality that are no longer needed. Don't keep them for hypothetical future use. <!-- id:remove-unnecessary-code -->

@@ -53,6 +53,7 @@
     "development/inspect-the-existing-ui",
     "development/visual-drafts",
     "development/prefer-existing-patterns",
+    "development/remove-unnecessary-code",
     "reasoning/compare-alternatives",
     "reasoning/challenge-assumptions",
     "reasoning/weigh-feedback",
