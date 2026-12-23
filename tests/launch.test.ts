@@ -7,6 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createEventBus, getPackageDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { loadBundles } from "../src/bundles.ts";
+import { bundledTexts } from "../src/instructions.ts";
 import { customize } from "../src/links.ts";
 import { launchPlan, registerLauncher } from "../src/launch.ts";
 import { defaultPreset } from "../src/preferences.ts";
@@ -91,6 +92,10 @@ test("Reviewer defaults to pi-context only and never elevates provider paths", a
   const plan = (...providerExtensions: string[]) => launchPlan({ ...request, providerExtensions }, dir, [reviewer], path => path === context);
   assert.deepEqual((await plan())!.extensions, [self]);
   assert.equal((await plan("fixture=" + provider))!.reviewMethodology, "replace");
+  const bullets = bundledTexts(reviewer.bundledRules!).map(text => "- " + text).join("\n");
+  reviewer.disabled = [{ source: "section:model_rules", text: "<model_rules>\n" + bullets + "\n</model_rules>", occurrence: 0, count: 1 }];
+  assert.equal((await plan())!.reviewMethodology, undefined);
+  reviewer.disabled = [];
   request.model = "llama.cpp/local";
   assert.deepEqual((await plan())!.extensions!.sort(), [self, "builtin:llama.cpp"].sort());
   request.model = "fixture/review";

@@ -222,7 +222,7 @@ The `pi-review` role overrides the review model’s preset without changing the 
 
 Starting with pi-context 0.29.0, explicitly assigning **Bundled · Reviewer** or a customized copy to `pi-review` replaces the default review checks in compatible pi-review versions. Pi-review still owns safety, tool use, severity, reporting and completion. Older workers ignore the new launch field and keep their defaults.
 
-The launch plan advertises `"reviewMethodology": "replace"` only for an explicit `pi-review` assignment with that preset field and at least one enabled `reviewer/` rule. A model assignment alone, a preset without the field or turning off every Reviewer rule keeps the built-in checks and adds the preset's instructions.
+The launch plan advertises `"reviewMethodology": "replace"` only for an explicit `pi-review` assignment with that preset field and at least one enabled `reviewer/` rule. A model assignment alone, a preset without the field or turning off every Reviewer rule keeps the built-in checks and adds the preset's instructions. If startup exclusions cover every selected check, pi-context also keeps the defaults. Use **Instructions** rather than startup exclusions to customize the checks.
 
 **Bundled · Reviewer** is provider-only (`"launchExtensions": "providers"`). Alongside its review tools, the worker loads only pi-context and the extensions needed for that attempt’s provider. Built-in providers need no mapping. For extension-backed providers, open **/pi-review → Edit raw JSON** and add `providerExtensions` to the existing `review.json`:
 

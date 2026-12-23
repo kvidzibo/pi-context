@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { DefaultPackageManager, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { bundledTexts } from "./instructions.ts";
 import type { Preset } from "./preferences.ts";
 import { real, selfPaths } from "./reload.ts";
 import { roleKey, selectPreset } from "./roles.ts";
@@ -37,6 +38,14 @@ function providerPaths(provider: string, mappings: string[]) {
   return paths;
 }
 
+function hasReviewChecks(preset: Preset) {
+  const checks = bundledTexts(preset.bundledRules?.filter(id => id.startsWith("reviewer/")) ?? []);
+  // Startup exclusions can hide individual bullets or a whole model_rules section.
+  // The final worker prompt isn't available here, so err on the side of keeping defaults.
+  return checks.some(check => !preset.disabled.some(({ source, text }) =>
+    (source === "prompt" || source === "section:model_rules") && text.includes("- " + check)));
+}
+
 export async function launchPlan({ role, model, cwd, providerExtensions = [] }: Omit<LaunchRequest, "reply">, agentDir: string,
   presets: Preset[], isSelf: (path: string) => boolean): Promise<LaunchPlan | undefined> {
   const preset = selectPreset(presets, model, role);
@@ -47,8 +56,7 @@ export async function launchPlan({ role, model, cwd, providerExtensions = [] }: 
   if (!preset) return;
   const result: LaunchPlan = { fingerprint: fingerprint(preset) };
   // An inherited model preset or an empty Reviewer group must not remove the default checks.
-  if (role === "pi-review" && preset.models.includes(roleKey(role)) && preset.reviewMethodology === "replace" &&
-      preset.bundledRules?.some(id => id.startsWith("reviewer/"))) {
+  if (role === "pi-review" && preset.models.includes(roleKey(role)) && preset.reviewMethodology === "replace" && hasReviewChecks(preset)) {
     result.reviewMethodology = "replace";
   }
   if (!isolated && !preset.disabledExtensions.length) return result;
