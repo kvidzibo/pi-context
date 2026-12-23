@@ -202,6 +202,23 @@ Worker does not disable extensions by default: provider requirements and install
 
 Enable pi-context as a user extension in the child. When the selected preset disables extensions, the launcher uses `--no-extensions` and explicit `-e` paths **before any worker extension runs**. The list includes pi-context, enabled user extensions minus exclusions, and enabled Pi built-ins. Project extensions and project extension overrides are not included, even in trusted folders: passing a project path as `-e` would bypass Pi's trust check. Keep any required provider enabled at user scope. If Pi needs to install a user package, resolve it with a normal Pi startup before retrying the filtered launch. The launcher retains its own guard. Without exclusions, normal Pi discovery applies. Neither path writes Pi settings.
 
+#### Dedicated pi-review preset
+
+With [pi-review’s worker launcher](https://github.com/kvidzibo/pi-review/pull/48), you can give reviewers their own rules without changing the parent or `pi-child`, even when they share a model. Installing pi-context alone does not opt in.
+
+1. Enable pi-context in Pi’s user settings. In **/pi-context → Presets → + New preset**, name the preset **Reviewer**. Under **Instructions**, select reviewer rules (for example, a file under **Additional rule files**). Pi-review supplies the base review prompt.
+2. Under **Extensions**, keep the provider extensions needed by the reviewer and any fallback model. Disable parent-only extensions such as pi-review itself, task tracking and delegation. Press **Ctrl+S**. Don’t apply these exclusions globally.
+3. In **Presets → Agent assignments → + Assign agent**, enter `pi-review` and select **Reviewer**. If the role already exists, select its row instead.
+4. In **/pi-review → Edit raw JSON**, add this field to the existing `review.json` in Pi’s agent directory:
+
+```json
+{
+  "launchArgsCommand": ["pi-context", "launch", "--role", "pi-review"]
+}
+```
+
+If `pi-context` isn’t on PATH, use the absolute Node invocation [below](#launch-cli) with `pi-review` as the role. To check the filtered plan, run `pi-context launch --role pi-review --model provider/id` in the reviewed worktree with the actual model ID. Look for `--no-extensions` and `-e` paths for pi-context and the required provider extension, but not the disabled extensions. Pi-review supplies its own review tools. Remove `launchArgsCommand` to return to standalone reviews.
+
 #### Launch CLI
 
 With **pi-child 0.4+**, add this field to the existing `pi-child.json` before enabling children. Replace `pi-child` with any assigned role, such as `reviewer`.

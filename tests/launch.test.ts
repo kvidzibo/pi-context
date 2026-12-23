@@ -9,6 +9,51 @@ import { createEventBus, getPackageDir, type ExtensionAPI } from "@earendil-work
 import { registerLauncher } from "../src/launch.ts";
 import { defaultPreset } from "../src/preferences.ts";
 
+test("pi-review launch sends reviewer rules to its provider without parent tools", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-review-launch-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const extensions = join(dir, "extensions");
+  await mkdir(extensions);
+  await symlink(fileURLToPath(new URL("../", import.meta.url)), join(extensions, "pi-context"), "junction");
+  const parent = join(extensions, "parent.ts");
+  await writeFile(parent, `export default pi => pi.registerTool({ name: "parent_only", label: "Parent",
+    description: "Parent only", parameters: { type: "object", properties: {} }, execute: async () => {} });`);
+  await writeFile(join(extensions, "provider.ts"), `
+    import { createFauxCore, fauxAssistantMessage, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
+    export default pi => {
+      const provider = createFauxCore({ provider: "fixture", models: [{ id: "review" }] });
+      provider.setResponses([({ messages }) => fauxAssistantMessage(JSON.stringify({
+        prompt: getCurrentSystemPrompt(messages), tools: getCurrentTools(messages).map(tool => tool.name)
+      }))]);
+      pi.registerProvider("fixture", { ...provider, baseUrl: "http://localhost", apiKey: "fixture" });
+    }`);
+  await mkdir(join(dir, "model-rules"));
+  await writeFile(join(dir, "model-rules", "reviewer.md"), "- Check rollback paths.");
+  const presets = [
+    { ...defaultPreset(), name: "Parent", models: ["fixture/review"] },
+    { ...defaultPreset(), name: "Reviewer", models: ["/agent/pi-review"], rules: ["reviewer.md"],
+      disabledExtensions: [await realpath(parent)] },
+  ];
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets }));
+  const env = { HOME: dir, PATH: process.env.PATH, PI_CODING_AGENT_DIR: dir, PI_PACKAGE_DIR: getPackageDir() };
+  const bin = fileURLToPath(new URL("../bin/pi-context.js", import.meta.url));
+  const plan = spawnSync(process.execPath, [bin, "launch", "--role", "pi-review"], {
+    cwd: dir, timeout: 15000, encoding: "utf8", env: { ...env, PI_CHILD_MODEL: "fixture/review" },
+  });
+  assert.equal(plan.status, 0, plan.stderr);
+  const output = JSON.parse(plan.stdout);
+  const result = spawnSync(process.execPath, [join(getPackageDir(), "dist", "bundle", "cli.js"),
+    "--offline", "--print", "--no-session", "--no-context-files", "--no-builtin-tools", "--provider", "fixture",
+    "--model", "review", "--system-prompt", "Review pinned changes.", ...output.args, "probe"], {
+    cwd: dir, timeout: 15000, encoding: "utf8", env: { ...env, ...output.env },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const { prompt, tools } = JSON.parse(result.stdout);
+  assert.match(prompt, /Review pinned changes\./);
+  assert.match(prompt, /Check rollback paths\./);
+  assert.ok(!tools.includes("parent_only"));
+});
+
 test("filtered Pi startup runs only enabled user factories, before the first input", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-launch-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
