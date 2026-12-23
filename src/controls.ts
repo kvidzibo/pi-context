@@ -4,11 +4,10 @@ import { Text } from "@earendil-works/pi-tui";
 import { terminalSafe } from "./capture.ts";
 import { createFooter } from "./footer.ts";
 import { branches, filterStartup, flatten, exclusionKey, type StartupMessage } from "./startup.ts";
-import { savePreferences, type Preset } from "./preferences.ts";
+import type { Preset } from "./preferences.ts";
 import { fingerprint, registerLauncher } from "./launch.ts";
 import { selectPreset } from "./roles.ts";
-import { readCatalog } from "./catalog.ts";
-import { stored } from "./links.ts";
+import { readCatalog, saveCatalog } from "./catalog.ts";
 import { withOutputLimit } from "./codemode.ts";
 import { real, currentLoadout } from "./reload.ts";
 import { loadToggles } from "./toggle.ts";
@@ -48,15 +47,12 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   let presets: Preset[] = [];
   let bundles = new Map<string, string>();
   const isBundled = (p: Preset) => bundles.has(p.name);
-  const local = (list: Preset[]) => list.filter(p => !isBundled(p));
   const bundleId = (p: Preset) => bundles.get(p.name);
   function bundle(id: string) {
     const base = presets.find(p => bundleId(p) === id);
     if (!base) throw new Error("Missing bundled preset: " + id);
     return base;
   }
-  const assignments = (list: Preset[]) => Object.fromEntries(list.filter(p => isBundled(p) && p.models.length)
-    .map(p => [bundles.get(p.name)!, p.models]));
   let active: Preset | undefined;
   let base: string | undefined;
   const modelSection = /<model>\n[\s\S]*?\n<\/model>/;
@@ -321,15 +317,14 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     get loadout() { return loadout; },
     get active() { return active; },
     get presets() { return presets; },
+    get bundles() { return bundles; },
     async refresh(ctx: ExtensionContext) {
       showSnapshot = false;
       await readSettings(ctx);
       await select(ctx);
     },
     async commit(ctx: ExtensionContext, next: Preset[]) {
-      await savePreferences(settingsPath, [], undefined, { previous: local(presets).map(stored), next: local(next).map(stored),
-        previousBundles: assignments(presets), nextBundles: assignments(next) });
-      presets = [...local(next), ...next.filter(isBundled)];
+      presets = await saveCatalog(settingsPath, { presets, bundles }, next);
       await select(ctx);
     },
   };
