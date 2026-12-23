@@ -132,6 +132,18 @@ Overrides are stored in `context-settings.json` by tool name and registered sour
 
 For rules with variants, **Enter** or **Space** cycles through the choices and back to **Off**. For example, [Git → Merge PRs](instructions/git.md) cycles **Never → Explicit approval → Off**. The preview shows the selected instruction, or all numbered choices when disabled. Only the selected text is added to the prompt. Enabling a group keeps existing selections and uses the first variant for disabled rules. The token estimate uses that first variant when disabled.
 
+| Rule | Choices, in cycle order (then Off) |
+| --- | --- |
+| Development → Draft creation | From scratch · Reuse when appropriate |
+| Communication → Decision autonomy | Ask first · Decide reversible details |
+| Git → Feature worktrees | Always · Non-trivial changes |
+| Git → Independent review | Before commit · After commit · Before push |
+| Git → Local merge | Explicit approval · Automatic after review |
+| Git → Push and PR | Explicit approval · Automatic after review |
+| Git → Versioning | Suggest bump · Ask before bumping · Automatic when needed |
+
+Enabling the Git group from Off does not enable automation. Only the automatic choices prompt for confirmation when selected. Choose **Turn rule off** in that prompt to skip automation, or **Cancel** to keep the current choice. Existing presets keep their previous instructions and approvals: for example, **Bundled · Minimal** still uses **After commit** and all three automatic choices. In the bundled Markdown, `id:@rule` preserves the old toggle's saved ID for that choice.
+
 **Protect the default branch** now only prohibits direct pushes. Bundled Minimal and presets with the old combined rule keep both direct-push protection and **Explicit approval**. If you cycle back to the original policy before saving, an existing exclusion for the combined rule or section takes precedence over temporary exclusions. Saving a changed policy makes the rules independent. Turning **Merge PRs** off adds no merge instruction; it does not remove restrictions from other sources.
 
 Bundled rules work with any model, even without a global AGENTS.md. They supplement rule files and global instructions rather than replacing them. To use just a few rules instead of a full global profile, set **Global AGENTS.md** to **Off** and enable the rules you want. Project instructions stay in place.

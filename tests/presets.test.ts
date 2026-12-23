@@ -211,7 +211,7 @@ test("bundled rules keep legacy choices and remember Off separately from New acr
 test("bundled variants use stable IDs and reject incomplete or conflicting choices", () => {
   const wrapped = "- **Review**: Get an independent\n  review. <!-- id:review confirm -->";
   assert.deepEqual(parseBundledRules(wrapped, "test", "test.md"), [{
-    id: "test/review", label: "Review", confirm: true, choices: [{ id: "test/review", text: "Get an independent review." }],
+    id: "test/review", label: "Review", choices: [{ id: "test/review", text: "Get an independent review.", confirm: true }],
   }]);
   const bare = wrapped + "\n-\n  **Second**: Keep this. <!-- id:second -->";
   assert.deepEqual(parseBundledRules(bare, "test", "test.md").map(r => r.id), ["test/review", "test/second"]);
@@ -220,15 +220,19 @@ test("bundled variants use stable IDs and reject incomplete or conflicting choic
   const second = "  2. **Long**: Explain fully. <!-- id:full -->";
   const parse = (...lines: string[]) => parseBundledRules([header, ...lines].join("\r\n"), "test", "test.md");
   assert.deepEqual(parse(first, second)[0].choices, [
-    { id: "test/style/brief", label: "Short", text: "Be brief." },
-    { id: "test/style/full", label: "Long", text: "Explain fully." },
+    { id: "test/style/brief", label: "Short", text: "Be brief.", confirm: false },
+    { id: "test/style/full", label: "Long", text: "Explain fully.", confirm: false },
   ]);
+  const original = "  2. **Original**: Apply it. <!-- id:@rule confirm -->";
+  assert.deepEqual(parse(first, original)[0].choices[1],
+    { id: "test/style", label: "Original", text: "Apply it.", confirm: true });
+  assert.throws(() => parse(original, original), /Duplicate variant/);
   assert.throws(() => parse(first), /Invalid variants/);
   assert.throws(() => parse(first, first), /Duplicate variant/);
   assert.throws(() => parse(first, "  2. Missing metadata"), /Invalid variant/);
   const never = "git/merge-prs/never", approval = "git/merge-prs/approval";
   for (const bundledRules of [["git/merge-prs"], ["git/merge-prs/unknown"], [never, approval],
-    ["git/protect-the-default-branch", never]]) {
+    ["git/protect-the-default-branch", never], ["git/versioning", "git/versioning/suggest"]]) {
     assert.equal(validPresets([{ ...preset(), bundledRules }]), false);
   }
 });
@@ -278,7 +282,10 @@ test("old branch protection and Minimal keep explicit approval; cycling Off leav
   const review = async () => (await git()).children!.find(row => row.id === "rule:git/independent-review")!;
   await (await review()).enter!();
   assert.ok((await currentProfile(ctx, dir, draft)).bullets.includes(combined));
-  await (await review()).enter!();
+  for (const value of ["After commit", "Before push", "off"]) {
+    await (await review()).enter!();
+    assert.equal((await review()).value, value);
+  }
   await (await merge()).enter!();
   assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, [direct]);
   draft.disabled.push({ source: "section:rules", text: "- " + direct + "\n", count: 1, occurrence: 0 });
@@ -315,7 +322,7 @@ test("excluding an identical personal bullet never converts split Git policies i
   const ctx = { getSystemPromptOptions: () => ({}) } as unknown as ExtensionCommandContext;
   const panel = await modelPanel(ctx, dir, draft);
   await panel.items.find(row => row.id === "group:git")!.children!.find(row => row.id === "rule:git/independent-review")!.enter!();
-  assert.deepEqual(draft.bundledRules, ["git/independent-review", "git/no-direct-push", "git/merge-prs/approval"]);
+  assert.deepEqual(draft.bundledRules, ["git/independent-review/before-commit", "git/no-direct-push", "git/merge-prs/approval"]);
   const base = "<tools>\n</tools>\n\n<rules>\n- Base\n</rules>\n\n<docs>\n</docs>";
   const content = provisionalPrompt(ctx, dir, await currentProfile(ctx, dir, draft), base);
   const [filtered] = filterStartup([{ role: "system", content }], draft.disabled);
@@ -323,39 +330,84 @@ test("excluding an identical personal bullet never converts split Git policies i
   assert.match(filtered.content, /- Never push directly to the default branch\.\n- Never merge PRs unless explicitly approved by the user\./);
 });
 
-test("automatic Git instructions require explicit consent, including group selection", async t => {
+test("former toggles retain their original instructions and cycle through alternatives", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-old-toggles-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const ctx = { getSystemPromptOptions: () => ({}) } as unknown as ExtensionCommandContext;
+  for (const [id, label, original, alternative] of [
+    ["development/draft-from-scratch", "From scratch", "Draft from scratch unless explicitly told to use existing drafts.", "reuse"],
+    ["communication/decide-reversible-details", "Decide reversible details", "Decide reversible details yourself. Ask before changing scope or intended outcomes, taking destructive actions or causing external side effects unless explicitly authorized.", "ask"],
+    ["git/separate-feature-worktrees", "Always", "Use separate feature worktrees under `/tmp`. Commit only task changes.", "non-trivial"],
+    ["git/independent-review", "After commit", "After committing, get independent review.", "before-push"],
+  ]) {
+    const draft = { ...preset(), bundledRules: [id] };
+    const row = async () => (await modelPanel(ctx, dir, draft)).items
+      .find(row => row.id === "group:" + id.split("/")[0])!.children!.find(row => row.id === "rule:" + id)!;
+    assert.equal((await row()).value, label);
+    assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, [original]);
+    await (await row()).space!();
+    if ((await row()).value === "off") await (await row()).enter!();
+    assert.deepEqual(draft.bundledRules, [id + "/" + alternative]);
+    const roundTrip = expandPreset(portablePreset(draft, dir).preset, dir);
+    assert.deepEqual((await currentProfile(ctx, dir, roundTrip)).bullets, [(await row()).raw]);
+  }
+});
+
+test("enabling Git uses conservative choices; only automatic variants require consent", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-bundled-git-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const draft: Preset = { ...preset(), knownBundledRules: [] };
-  let accept = false;
+  let answer = "Cancel";
   const prompts: string[] = [];
   const ctx = { getSystemPromptOptions: () => ({}), ui: {
     select: async (prompt: string, choices: string[]) => {
       prompts.push(prompt);
-      assert.deepEqual(choices, ["Cancel", "Enable automation"]);
-      return choices[accept ? 1 : 0];
+      assert.deepEqual(choices, ["Cancel", "Enable automation", "Turn rule off"]);
+      return answer;
     },
   } } as unknown as ExtensionCommandContext;
   const git = async () => (await modelPanel(ctx, dir, draft)).items.find(row => row.id === "group:git")!;
-  await (await git()).space!();
-  assert.equal(draft.bundledRules, undefined);
-  assert.match(prompts[0], /merge into main[\s\S]+automatically push/);
-  assert.match(prompts[0], /Bump versions when needed/);
-  const push = (await git()).children!.find(rule => rule.id === "rule:git/automatic-push-and-pr")!;
-  await push.enter!();
-  assert.equal(draft.bundledRules, undefined);
-  assert.doesNotMatch(prompts[1], /merge into main/);
-  assert.ok((await git()).children!.every(rule => rule.value === "new"));
-  accept = true;
-  await push.space!();
-  assert.deepEqual(draft.bundledRules, ["git/automatic-push-and-pr"]);
+  const row = async (id: string) => (await git()).children!.find(rule => rule.id === "rule:git/" + id)!;
   await (await git()).space!();
   assert.equal((await git()).value, "7/7");
-  assert.equal((await git()).children!.find(rule => rule.id === "rule:git/merge-prs")!.value, "Never");
+  assert.deepEqual((await git()).children!.map(rule => rule.value), [
+    "Always", "Before commit", "Explicit approval", "Explicit approval", "on", "Never", "Suggest bump",
+  ]);
+  assert.equal(prompts.length, 0);
+  await (await row("versioning")).enter!();
+  assert.equal((await row("versioning")).value, "Ask before bumping");
+  assert.equal(prompts.length, 0);
+  for (const [id, match] of [
+    ["automatic-local-merge", /merge into main/],
+    ["automatic-push-and-pr", /automatically push/],
+    ["versioning", /Bump versions when needed/],
+  ] as const) {
+    const before = structuredClone(draft);
+    answer = "Cancel";
+    await (await row(id)).enter!();
+    assert.deepEqual(draft, before);
+    assert.match(prompts.at(-1)!, match);
+    answer = "Enable automation";
+    await (await row(id)).space!();
+    assert.ok(draft.bundledRules!.includes("git/" + id));
+    assert.match((await row(id)).value!, /^Automatic/);
+  }
+  assert.equal(prompts.length, 6);
+  await (await row("merge-prs")).enter!();
+  await (await row("merge-prs")).enter!();
+  await (await git()).space!();
+  assert.equal((await row("merge-prs")).value, "Never");
+  assert.equal((await row("automatic-push-and-pr")).value, "Automatic after review");
   await (await git()).space!();
   assert.equal(draft.bundledRules, undefined);
   assert.ok((await git()).children!.every(rule => rule.value === "off"));
-  assert.equal(prompts.length, 4);
+  assert.equal(prompts.length, 6);
+  answer = "Turn rule off";
+  await (await row("automatic-push-and-pr")).enter!();
+  assert.equal((await row("automatic-push-and-pr")).value, "Explicit approval");
+  await (await row("automatic-push-and-pr")).enter!();
+  assert.equal(draft.bundledRules, undefined);
+  assert.equal(prompts.length, 7);
 });
 
 // Saved presets reference these instructions by ID. Treat changes to their

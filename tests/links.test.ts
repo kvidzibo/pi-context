@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadBundles, portablePreset } from "../src/bundles.ts";
-import { customize, editedLink, resolveLink, stored } from "../src/links.ts";
+import { automation, customize, editedLink, resolveLink, stored } from "../src/links.ts";
 import { loadProfile } from "../src/profile.ts";
 import { loadPreferences, savePreferences } from "../src/preferences.ts";
 
@@ -65,6 +65,25 @@ test("matching upstream changes cannot silently unpin local edits on a later sav
   assert.equal(updated.codemode?.maxOutputTokens, 5000);
   updated.codemode = base.codemode;
   assert.deepEqual(editedLink(updated, base).link.overrides, [{ kind: "agents", value: "original" }]);
+});
+
+test("non-automatic variants need no consent and do not authorize a later switch to automation", () => {
+  const base = minimal();
+  const manual = { ...base, bundledRules: [
+    "git/automatic-local-merge/approval", "git/automatic-push-and-pr/approval", "git/versioning/approval",
+  ] };
+  assert.deepEqual(automation(manual), []);
+  const local = editedLink(customize(manual, "minimal", "Mine"), manual);
+  assert.deepEqual(resolveLink(local, base).pending, automation(base));
+  const draft = customize(base, "minimal", "Mine");
+  draft.bundledRules = manual.bundledRules;
+  const saved = editedLink(draft, base);
+  assert.deepEqual(saved.link.approved, []);
+  const { preset, pending } = resolveLink(saved, base);
+  assert.deepEqual(pending, []);
+  assert.deepEqual(preset.bundledRules!.filter(id => manual.bundledRules.includes(id)), manual.bundledRules);
+  saved.link.overrides = [];
+  assert.deepEqual(resolveLink(saved, base).pending, automation(base));
 });
 
 test("new automation stays pending across unrelated edits; other new rules are inherited", () => {

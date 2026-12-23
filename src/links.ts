@@ -59,7 +59,7 @@ export function automation(p: Preset) {
   const hash = (...values: string[]) => createHash("sha256").update(JSON.stringify(values)).digest("hex");
   const actions = instructionLibrary().rules.flatMap(rule => {
     const choice = selected.get(rule.id);
-    if (!rule.confirm || !choice) return [];
+    if (!choice?.confirm) return [];
     return [{ id: rule.id, text: choice.text, fingerprint: hash(choice.id, choice.text) }];
   });
   const profile = globalProfile(p.agents);
