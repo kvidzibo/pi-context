@@ -4,11 +4,11 @@ import { allocateImageId, encodeKitty, getCapabilities, Text } from "@earendil-w
 import { terminalSafe } from "./capture.ts";
 import { layersPng } from "./layers.ts";
 import { branches, filterStartup, flatten, exclusionKey, type StartupMessage } from "./startup.ts";
-import { loadPreferences, savePreferences, type Preset } from "./preferences.ts";
+import { savePreferences, type Preset } from "./preferences.ts";
 import { fingerprint, registerLauncher } from "./launch.ts";
 import { selectPreset } from "./roles.ts";
-import { loadBundles } from "./bundles.ts";
-import { resolveLink, stored } from "./links.ts";
+import { readCatalog } from "./catalog.ts";
+import { stored } from "./links.ts";
 import { withOutputLimit } from "./codemode.ts";
 import { real, currentLoadout } from "./reload.ts";
 import { modelRules, currentProfile, provisionalPrompt, replacementSource } from "./models.ts";
@@ -59,51 +59,16 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   const warn = (ctx: ExtensionContext, error: unknown) => ctx.ui.notify(terminalSafe(String(error)), "error");
 
   const notified = new Set<string>();
-  // A queued launch reads fresh settings without changing the parent session
-  // or its open draft. In that path, propagate failures instead of falling back.
-  async function readCatalog(ctx?: ExtensionContext) {
-    const report = (message: string) => {
-      if (!ctx) throw new Error(message);
-      warn(ctx, message);
-    };
-    const config = await loadPreferences(settingsPath);
-    const custom = config.presets ?? [];
-    let presets: Preset[] = custom.filter(p => "agents" in p);
-    let bundles = new Map<string, string>();
-    try {
-      const shipped = loadBundles(agentDir, custom, config.invalidPresets === undefined ? config.bundledModels : undefined);
-      bundles = new Map(shipped.map(({ id, preset }) => [preset.name, id]));
-      const resolved: Preset[] = [];
-      for (const p of custom) {
-        if ("agents" in p) { resolved.push(p); continue; }
-        const base = shipped.find(b => b.id === p.link.bundle);
-        if (!base) {
-          report(`Missing bundle for ${p.name}. Check your pi-context version before saving presets.`);
-          continue;
-        }
-        const { preset, pending } = resolveLink(p, base.preset);
-        const key = JSON.stringify([p.name, pending]);
-        if (ctx && pending.length && !notified.has(key)) {
-          notified.add(key);
-          const notice = `${p.name}: ${pending.length} instruction update${pending.length === 1 ? "" : "s"} held back. Open Presets → a → Review updates.`;
-          if (ctx.hasUI || ctx.mode === "tui") ctx.ui.notify(notice, "warning"); else console.error(notice);
-        }
-        resolved.push(preset);
-      }
-      presets = [...resolved, ...shipped.map(b => b.preset)];
-    } catch (error) {
-      // A broken installation must not disable unrelated local presets. The settings
-      // conflict check still protects assignments to unavailable bundles on save.
-      report(`Bundled presets unavailable: ${error}`);
-    }
-    if (config.invalidPresets !== undefined) report("Invalid presets in " + settingsPath + ". Using Default until repaired.");
-    if (config.invalidBundledModels !== undefined) report("Unknown or invalid bundled assignments in " + settingsPath + ". Using local presets only.");
-    return { presets, bundles };
-  }
   async function readSettings(ctx: ExtensionContext) {
-    ({ presets, bundles } = await readCatalog(ctx));
+    ({ presets, bundles } = await readCatalog(settingsPath, agentDir, message => warn(ctx, message), (name, pending) => {
+      const key = JSON.stringify([name, pending]);
+      if (notified.has(key)) return;
+      notified.add(key);
+      const notice = `${name}: ${pending.length} instruction update${pending.length === 1 ? "" : "s"} held back. Open Presets → a → Review updates.`;
+      if (ctx.hasUI || ctx.mode === "tui") ctx.ui.notify(notice, "warning"); else console.error(notice);
+    }));
   }
-  registerLauncher(pi, agentDir, async () => (await readCatalog()).presets, () => active);
+  registerLauncher(pi, agentDir, async () => (await readCatalog(settingsPath, agentDir)).presets, () => active);
   const role = process.env.PI_CONTEXT_ROLE;
   const launched = process.env.PI_CONTEXT_FINGERPRINT;
   async function restore(ctx: ExtensionContext) {
