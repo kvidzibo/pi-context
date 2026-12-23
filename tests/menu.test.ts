@@ -487,6 +487,15 @@ test("Bundled Worker applies only to the assigned child, keeping project context
   const input = { code: "return 1" };
   await child.emit("tool_call", { toolName: "codemode", input });
   assert.equal(input.code, '// @options: {"max_output_tokens":2000}\nreturn 1');
+
+  // Copying the example from the worker's tool description should keep its output limit.
+  const messages = [{ role: "system", content: "Base", toolsAdded: [{ name: "codemode", description: "full" }] }];
+  const [system] = (await child.emit("context_with_system", { messages })).messages;
+  const example = system.toolsAdded[0].description.match(/^\/\/ @options: (.+)$/m);
+  assert.ok(example);
+  input.code = example[0] + "\nreturn 1";
+  await child.emit("tool_call", { toolName: "codemode", input });
+  assert.deepEqual(JSON.parse(input.code.split("\n")[0].slice("// @options: ".length)), { max_output_tokens: 2000, timeout_ms: 60000 });
 });
 
 test("agent assignments override a model only for launches and can revert to model selection", async t => {
