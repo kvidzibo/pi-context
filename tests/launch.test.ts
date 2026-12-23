@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { createEventBus, getPackageDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { registerLauncher } from "../src/launch.ts";
+import { defaultPreset } from "../src/preferences.ts";
+
+test("filtered Pi startup runs only enabled user factories, before the first input", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-launch-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const agent = join(dir, "agent");
+  const extensions = join(agent, "extensions");
+  const project = join(dir, ".pi", "extensions");
+  await mkdir(extensions, { recursive: true });
+  await mkdir(project, { recursive: true });
+  await symlink(fileURLToPath(new URL("../", import.meta.url)), join(extensions, "pi-context"), "junction");
+  const disabled = join(extensions, "disabled.ts");
+  const off = join(extensions, "off.ts");
+  const local = join(project, "project.ts");
+  for (const path of [disabled, off, local]) {
+    await writeFile(path, 'import {writeFileSync} from "node:fs"; export default () => writeFileSync("unexpected", "ran");');
+  }
+  const kept = join(extensions, "keep.ts");
+  await writeFile(kept, `export default pi => pi.on("input", () => {
+    pi.events.emit("pi-context:active-v1", {reply: id => console.log("preset=" + id)});
+    console.log("codemode=" + pi.getAllTools().some(t => t.name === "codemode"));
+    return {action:"handled"};
+  });`);
+  const settings = JSON.stringify({ extensions: ["-extensions/off.ts", "-builtin:mcp"] });
+  await writeFile(join(agent, "settings.json"), settings);
+  const preset = { ...defaultPreset(), name: "Worker", models: ["/agent/pi-child"], disabledExtensions: [await realpath(disabled)] };
+  await writeFile(join(agent, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  const events = createEventBus();
+  registerLauncher({ events, getCommands: () => [] } as unknown as ExtensionAPI, agent, async () => [preset], () => undefined);
+  let plan!: Promise<{ fingerprint: string; extensions: string[] }>;
+  events.emit("pi-context:launch-v1", { role: "pi-child", cwd: dir, model: "test/model",
+    reply: (result: typeof plan) => { plan = result; } });
+  const result = await plan;
+  assert.ok(result.extensions.includes("builtin:codemode"));
+  for (const path of [disabled, off, local, "builtin:mcp"]) assert.ok(!result.extensions.includes(path), path);
+  const cli = join(getPackageDir(), "dist", "bundle", "cli.js");
+  const { stdout, stderr, status } = spawnSync(process.execPath, [
+    cli, "--offline", "--print", "--no-session", "--no-extensions",
+    ...result.extensions.flatMap(path => ["-e", path]), "probe",
+  ], { cwd: dir, timeout: 15000, encoding: "utf8", env: { HOME: dir, PATH: process.env.PATH, PI_CODING_AGENT_DIR: agent,
+    PI_CONTEXT_ROLE: "pi-child", PI_CONTEXT_FINGERPRINT: result.fingerprint } });
+  assert.equal(status, 0, stdout + stderr);
+  assert.ok((stdout + stderr).includes("preset=" + result.fingerprint), stdout + stderr + result.fingerprint);
+  assert.match(stdout + stderr, /codemode=true/);
+  assert.doesNotMatch(stderr, /interactive preset reload/);
+  await assert.rejects(readFile(join(dir, "unexpected")), { code: "ENOENT" });
+  assert.equal(await readFile(join(agent, "settings.json"), "utf8"), settings);
+});

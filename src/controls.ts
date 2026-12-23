@@ -5,6 +5,8 @@ import { terminalSafe } from "./capture.ts";
 import { layersPng } from "./layers.ts";
 import { branches, filterStartup, flatten, exclusionKey, type StartupMessage } from "./startup.ts";
 import { loadPreferences, savePreferences, type Preset } from "./preferences.ts";
+import { fingerprint, registerLauncher } from "./launch.ts";
+import { selectPreset } from "./roles.ts";
 import { loadBundles } from "./bundles.ts";
 import { resolveLink, stored } from "./links.ts";
 import { withOutputLimit } from "./codemode.ts";
@@ -57,11 +59,17 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   const warn = (ctx: ExtensionContext, error: unknown) => ctx.ui.notify(terminalSafe(String(error)), "error");
 
   const notified = new Set<string>();
-  async function readSettings(ctx: ExtensionContext) {
+  // A queued launch reads fresh settings without changing the parent session
+  // or its open draft. In that path, propagate failures instead of falling back.
+  async function readCatalog(ctx?: ExtensionContext) {
+    const report = (message: string) => {
+      if (!ctx) throw new Error(message);
+      warn(ctx, message);
+    };
     const config = await loadPreferences(settingsPath);
     const custom = config.presets ?? [];
-    presets = custom.filter(p => "agents" in p);
-    bundles.clear();
+    let presets: Preset[] = custom.filter(p => "agents" in p);
+    let bundles = new Map<string, string>();
     try {
       const shipped = loadBundles(agentDir, custom, config.invalidPresets === undefined ? config.bundledModels : undefined);
       bundles = new Map(shipped.map(({ id, preset }) => [preset.name, id]));
@@ -70,12 +78,12 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
         if ("agents" in p) { resolved.push(p); continue; }
         const base = shipped.find(b => b.id === p.link.bundle);
         if (!base) {
-          warn(ctx, `Missing bundle for ${p.name}. Check your pi-context version before saving presets.`);
+          report(`Missing bundle for ${p.name}. Check your pi-context version before saving presets.`);
           continue;
         }
         const { preset, pending } = resolveLink(p, base.preset);
         const key = JSON.stringify([p.name, pending]);
-        if (pending.length && !notified.has(key)) {
+        if (ctx && pending.length && !notified.has(key)) {
           notified.add(key);
           const notice = `${p.name}: ${pending.length} instruction update${pending.length === 1 ? "" : "s"} held back. Open Presets → a → Review updates.`;
           if (ctx.hasUI || ctx.mode === "tui") ctx.ui.notify(notice, "warning"); else console.error(notice);
@@ -86,11 +94,18 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     } catch (error) {
       // A broken installation must not disable unrelated local presets. The settings
       // conflict check still protects assignments to unavailable bundles on save.
-      warn(ctx, `Bundled presets unavailable: ${error}`);
+      report(`Bundled presets unavailable: ${error}`);
     }
-    if (config.invalidPresets !== undefined) warn(ctx, "Invalid presets in " + settingsPath + ". Using Default until repaired.");
-    if (config.invalidBundledModels !== undefined) warn(ctx, "Unknown or invalid bundled assignments in " + settingsPath + ". Using local presets only.");
+    if (config.invalidPresets !== undefined) report("Invalid presets in " + settingsPath + ". Using Default until repaired.");
+    if (config.invalidBundledModels !== undefined) report("Unknown or invalid bundled assignments in " + settingsPath + ". Using local presets only.");
+    return { presets, bundles };
   }
+  async function readSettings(ctx: ExtensionContext) {
+    ({ presets, bundles } = await readCatalog(ctx));
+  }
+  registerLauncher(pi, agentDir, async () => (await readCatalog()).presets, () => active);
+  const role = process.env.PI_CONTEXT_ROLE;
+  const launched = process.env.PI_CONTEXT_FINGERPRINT;
   async function restore(ctx: ExtensionContext) {
     presets = [];
     base = undefined;
@@ -116,7 +131,10 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       next.some(path => !loadout.disabled.includes(path) && !loadout.unavailable.includes(path));
   }
   async function select(ctx: ExtensionContext) {
-    active = presets.find(p => p.models.includes(modelKey(ctx.model)));
+    active = selectPreset(presets, modelKey(ctx.model), role);
+    if (launched && active && launched === fingerprint(active)) {
+      loadout = { disabled: active.disabledExtensions, unavailable: [], omitted: [] };
+    }
     if (ctx.mode === "tui") {
       ctx.ui.setStatus("pi-context-preset", pending() ? "⚠ /pi-context · reload extensions" : undefined);
     } else if (pending()) console.error("pi-context: preset extension changes need an interactive preset reload.");

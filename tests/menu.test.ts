@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
-import { createCodemodeExtension, createReadToolDefinition, initTheme, SessionManager, type ExtensionAPI, type ExtensionCommandContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { createEventBus, createCodemodeExtension, createReadToolDefinition, initTheme, SessionManager, type ExtensionAPI, type ExtensionCommandContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import contextInspector from "../src/index.ts";
 import { parse } from "yaml";
 import { stripVTControlCharacters } from "node:util";
@@ -39,7 +39,9 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   let confirm = true;
   const oldAgentDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = agentDir;
+  const events = createEventBus();
   contextInspector({
+    events,
     on(name: string, handler: (event: any, ctx: any) => unknown) { handlers.set(name, [...(handlers.get(name) ?? []), handler]); },
     getActiveTools: () => tools.map(tool => tool.name), getAllTools: () => tools, getCommands: () => commands,
     getSettings: () => settings,
@@ -94,7 +96,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     },
   } as unknown as ExtensionCommandContext;
   return {
-    ctx, menus, notices, prefills, requests, statuses, settings, commands, tools,
+    events, ctx, menus, notices, prefills, requests, statuses, settings, commands, tools,
     bar: (width = 160) => bar && stripVTControlCharacters(bar.render(width)[0]) as string | undefined,
     whileOpen: (action: () => void) => { whileOpen = action; },
     click: (x: number) => bar.handleMouse({ type: "click", button: "left", x, y: 0 }),
@@ -435,6 +437,52 @@ test("startup branches filter only exact source matches and persist across reque
   assert.equal(await readFile(settings, "utf8"), "broken");
 });
 
+test("agent assignments override a model only for launches and can revert to model selection", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-roles-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const preset = { name: "Parent", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  const presets = [preset, { ...preset, name: "Worker", models: [] }];
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets }));
+  const app = setup(dir);
+  await app.emit("session_start");
+  function launch(role: string, model = "test/model") {
+    let result: Promise<{ fingerprint: string } | undefined> | undefined;
+    app.events.emit("pi-context:launch-v1", { role, model, cwd: dir, reply: (value: typeof result) => { result = value; } });
+    assert.ok(result);
+    return result;
+  }
+  const parent = await launch("pi-child");
+  assert.ok(parent);
+  assert.equal(await launch("other", "other/model"), undefined);
+  app.ctx.ui.select = async () => "Worker";
+  app.previewKeys("\x1b[F", "\x1b[A", "\r");
+  await app.command();
+  assert.match(app.menus.at(-1)!, /AGENT ASSIGNMENTS[\s\S]*pi-child +Worker/);
+  assert.doesNotMatch(app.menus.at(-1)!, /\/agent\//);
+  assert.deepEqual((await loadPreferences(path)).presets![1].models, ["/agent/pi-child"]);
+  const worker = await launch("pi-child");
+  assert.ok(worker);
+  assert.notDeepEqual(worker, parent);
+  assert.deepEqual(await launch("pi-child", "other/model"), worker);
+  assert.deepEqual(await launch("other"), parent);
+  let current: string | undefined;
+  app.events.emit("pi-context:active-v1", { reply: (value: string) => { current = value; } });
+  assert.equal(current, parent.fingerprint);
+
+  app.ctx.ui.select = async () => "Default";
+  app.previewKeys("\x1b[F", "\x1b[A", "\r");
+  await app.command();
+  assert.deepEqual((await loadPreferences(path)).presets, presets);
+  assert.deepEqual(await launch("pi-child"), parent);
+
+  // Other sessions can update assignments between queued launches.
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets, bundledModels: { minimal: ["/agent/pi-child"] } }));
+  assert.notDeepEqual(await launch("pi-child"), parent);
+  await writeFile(path, "invalid");
+  await assert.rejects(launch("pi-child"), SyntaxError);
+});
+
 test("Assign model uses /model scope and search without switching models", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-assign-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -455,7 +503,7 @@ test("Assign model uses /model scope and search without switching models", async
   await app.emit("session_start");
   const prompts: string[] = [];
   app.ctx.ui.select = async prompt => { prompts.push(prompt); return "Light"; };
-  app.previewKeys("\x1b[F", "\r", "\x13", "\x1b"); // Ctrl+S must not select or set a default.
+  app.previewKeys("\x1b[F", "\x1b[A", "\x1b[A", "\r", "\x13", "\x1b"); // Ctrl+S must not select or set a default.
   await app.command();
   assert.deepEqual(prompts, []);
   const scoped = app.menus.find(menu => menu.includes("Scope:"))!;
@@ -463,7 +511,7 @@ test("Assign model uses /model scope and search without switching models", async
   assert.doesNotMatch(scoped, /proxy|set as default/);
   assert.deepEqual((await loadPreferences(settings)).presets![0].models, []);
 
-  app.previewKeys("\x1b[F", "\r", "\t", ..."brst", "\r");
+  app.previewKeys("\x1b[F", "\x1b[A", "\x1b[A", "\r", "\t", ..."brst", "\r");
   await app.command();
   assert.ok(app.menus.some(menu => menu.includes("Bright Star") && menu.includes("[proxy] · default") && !menu.includes("[test]")));
   assert.equal(prompts.length, 1);

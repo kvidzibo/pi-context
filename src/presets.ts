@@ -7,6 +7,7 @@ import { automation, customize, editedLink, linkedSettings, overrideLabel, resol
 import { modelKey, startupDelta, type startupControls } from "./controls.ts";
 import { defaultPreset, validName, type Preset } from "./preferences.ts";
 import { confirmAction, tokens, type Item, type Navigation, type Panel } from "./preview.ts";
+import { assignmentLabel, isRole, roleKey } from "./roles.ts";
 import { reloadExtensions } from "./reload.ts";
 import { extensionName } from "./tree.ts";
 import { terminalSafe } from "./capture.ts";
@@ -61,7 +62,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     const linked = copy === "Customize";
     if (copy && preset && controls.isBundled(preset) && !await confirmBundle(preset, copy)) return;
     if (!copy && preset?.name === draft?.name) { nav.tab = "Startup"; return; }
-    const name = copy ? await askName(preset ? `${copy} ${preset.name} · model assignments stay with the original`
+    const name = copy ? await askName(preset ? `${copy} ${preset.name} · assignments stay with the original`
       : "New preset · start from Default") : undefined;
     if ((copy && !name) || !await discard()) return;
     if (name && linked && preset) draft = customize(preset, controls.bundleId(preset)!, name);
@@ -79,24 +80,25 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     const name = draft?.name ?? await askName("Save a named copy · Default stays unchanged");
     if (!name) return;
     if (previous?.models.length && !await ctx.ui.confirm(`Save changes to ${previous.name}?`,
-      "Affects assigned models: " + previous.models.join(", "))) return;
+      "Affects assignments: " + previous.models.map(assignmentLabel).join(", "))) return;
     const next = structuredClone({ ...value, name });
     if (next.link) next.link = editedLink(next, controls.bundle(next.link.bundle)).link;
     await controls.commit(ctx, previous ? controls.presets.map(p => p === previous ? next : p) : [...controls.presets, next]);
     draft = structuredClone(next);
     nav.tab = "Presets";
     nav.selected.Presets = "preset:" + name;
-    ctx.ui.notify("Saved " + name + (next.models.length ? "." : ". Assign it to a model to use it."), "info");
+    ctx.ui.notify("Saved " + name + (next.models.length ? "." : ". Assign it to a model or agent to use it."), "info");
   }
   async function assign(key: string) {
     if (dirty()) throw new Error("Save or discard the draft before assigning a preset.");
     const assigned = controls.presets.find(p => p.models.includes(key))?.name ?? "Default";
     const choices = ["Default", ...controls.presets.map(p => p.name)];
-    const name = await ctx.ui.select(`Assign preset to ${terminalSafe(key)}\nCurrent: ${assigned}   ·   Bundled presets require confirmation`,
+    const hint = isRole(key) ? "\nDefault removes the agent override and follows the model assignment." : "";
+    const name = await ctx.ui.select(`Assign preset to ${terminalSafe(assignmentLabel(key))}\nCurrent: ${assigned}   ·   Bundled presets require confirmation${hint}`,
       [assigned, ...choices.filter(option => option !== assigned)]);
     if (!name || name === assigned) return;
     const target = controls.presets.find(p => p.name === name);
-    if (target && controls.isBundled(target) && !await confirmBundle(target, "Assign preset", key)) return;
+    if (target && controls.isBundled(target) && !await confirmBundle(target, "Assign preset", assignmentLabel(key))) return;
     const next = controls.presets.map(p => ({ ...p, models: p.name === name ?
       [...new Set([...p.models, key])] : p.models.filter(m => m !== key) }));
     await controls.commit(ctx, next);
@@ -176,11 +178,13 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     }
     if (!await discard()) return;
     if (choice === "Delete") {
-      const impact = p.models.length ? p.models.join(", ") + " will use Default." : "No assigned models.";
-      if (!await confirmAction(ctx, `Delete ${p.name}?\n${impact}`, "Delete preset")) return;
+      const models = p.models.filter(key => !isRole(key)).join(", ");
+      const agents = p.models.filter(isRole).map(assignmentLabel).join(", ");
+      const impact = [models && models + " will use Default.", agents && agents + " will use model assignments."];
+      if (!await confirmAction(ctx, `Delete ${p.name}?\n${impact.filter(Boolean).join("\n") || "No assignments."}`, "Delete preset")) return;
       await controls.commit(ctx, controls.presets.filter(item => item !== p));
     } else {
-      const name = await askName(`Rename ${p.name} · existing model assignments are kept`);
+      const name = await askName(`Rename ${p.name} · existing assignments are kept`);
       if (!name) return;
       await controls.commit(ctx, controls.presets.map(item => item === p ? { ...item, name } : item));
       nav.selected.Presets = "preset:" + name;
@@ -208,7 +212,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       const estimate = await controls.estimate(ctx, draft);
       items.push({ id: "save", enterLabel: "save", badge: "warning", label: "Save draft · " + draft.name, chars: estimate.chars, value: "Ctrl+S",
         override: estimate.overridden.size ? {} : undefined,
-        source: "Unsaved changes", raw: "Save before assigning to a model.", enter: save });
+        source: "Unsaved changes", raw: "Save before assigning to a model or agent.", enter: save });
     }
     const list = [defaultPreset(), ...controls.presets];
     const estimates = await Promise.all(list.map((p, i) => controls.estimate(ctx, i ? p : undefined)));
@@ -232,9 +236,9 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         override: overridden.size ? {} : undefined, enterLabel: bundled ? "view preset" : i ? "edit preset" : "open startup",
         hint: bundled ? "Press a → Customize to follow updates, or Duplicate for an independent copy."
           : info?.pending.length ? "Instruction updates held back. Press a → Review updates."
-          : info?.local.link.overrides.length ? "Press a → Reset to inherited to remove an override." : !i ? "Default applies to models without a preset assignment." : p.models.length ? "Assigned to: " + p.models.join(", ") : "Not assigned to any model.",
+          : info?.local.link.overrides.length ? "Press a → Reset to inherited to remove an override." : !i ? "Default applies to models without a preset assignment." : p.models.length ? "Assigned to: " + p.models.map(assignmentLabel).join(", ") : "Not assigned.",
         chars, value: (i ? (delta > 0 ? "+" : "") + delta + (percent === undefined ? " tok" : "%") : "base") + (error ? " ⚠" : ""),
-        source: "≈ " + tokens(chars) + " startup tokens · " + (p.models.length ? p.models.join(", ") : i ? "Unassigned" : "All other models"),
+        source: "≈ " + tokens(chars) + " startup tokens · " + (p.models.length ? p.models.map(assignmentLabel).join(", ") : i ? "Unassigned" : "All other models"),
         raw: describe(p.disabledExtensions), preview: describe(p.disabledExtensions.map(extensionName)),
         enter: () => edit(i ? p : undefined) });
     });
@@ -242,7 +246,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     items.push({ id: "new", enterLabel: "create", badge: "action", label: "+ New preset", source: "Start from Default", raw: "Edit Startup, Instructions and Extensions, then Ctrl+S to save.", enter: () => edit(undefined, "Duplicate") });
     const firstModel = items.length;
     const assigned = controls.presets.flatMap(p => p.models);
-    for (const key of new Set([current, ...assigned].filter(Boolean))) {
+    for (const key of new Set([current, ...assigned.filter(key => !isRole(key))].filter(Boolean))) {
       const name = controls.presets.find(p => p.models.includes(key))?.name ?? "Default";
       items.push({ id: "model:" + key, label: key, value: name, badge: key === current ? "current" : undefined,
         enterLabel: "assign", hint: "Choosing a local preset or Default saves immediately. Bundled presets require confirmation.",
@@ -254,6 +258,20 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         if (key) await assign(key);
       } });
     items[firstModel].section = ["Model assignments", "Preset"];
+    const firstAgent = items.length;
+    for (const key of new Set([roleKey("pi-child"), ...assigned.filter(isRole)])) {
+      const label = assignmentLabel(key);
+      const value = controls.presets.find(p => p.models.includes(key))?.name ?? "Use model assignment";
+      items.push({ id: key, label, value, enterLabel: "assign", source: "Agent preset",
+        hint: "Overrides the model assignment for new launches only. Choose Default to follow the model assignment.",
+        raw: label + " → " + value, enter: () => assign(key) });
+    }
+    items[firstAgent].section = ["Agent assignments", "Preset"];
+    items.push({ id: "agent", enterLabel: "choose agent", badge: "action", label: "+ Assign agent",
+      source: "Agent role", raw: "Enter the role supplied by the agent launcher.", enter: async () => {
+        const role = (await ctx.ui.input("Agent role · for example pi-child"))?.trim();
+        if (role) await assign(roleKey(role));
+      } });
     return { title: "Active preset  " + active, summary: current || "This project", items, actions: manage,
       save: dirty() ? save : undefined };
   }
