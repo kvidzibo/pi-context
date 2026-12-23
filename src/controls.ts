@@ -11,6 +11,7 @@ import { readCatalog } from "./catalog.ts";
 import { stored } from "./links.ts";
 import { withOutputLimit } from "./codemode.ts";
 import { real, currentLoadout } from "./reload.ts";
+import { loadToggles } from "./toggle.ts";
 import { modelRules, currentProfile, provisionalPrompt, replacementSource } from "./models.ts";
 import type { Profile } from "./profile.ts";
 import { renderBreakdown, startupCosts, type Breakdown } from "./breakdown.ts";
@@ -71,7 +72,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   registerLauncher(pi, agentDir, async () => (await readCatalog(settingsPath, agentDir)).presets, () => active);
   const role = process.env.PI_CONTEXT_ROLE;
   const launched = process.env.PI_CONTEXT_FINGERPRINT;
-  async function restore(ctx: ExtensionContext) {
+  async function restore(ctx: ExtensionContext, startup = false) {
     presets = [];
     base = undefined;
     expanded = new Set();
@@ -87,6 +88,17 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
         if (Array.isArray(data?.expanded) && data.expanded.every((value) => typeof value === "string")) expanded = new Set(data.expanded);
       }
       if (entry.customType === SNAPSHOT && Array.isArray(entry.data)) snapshot = structuredClone(entry.data);
+    }
+    // Snapshot at startup, not when the menu opens: saving global filters
+    // doesn't unload anything from a running session. Explicit -e can still
+    // expose a globally disabled extension's commands or tools.
+    if (startup && presets.some(p => p.disabledExtensions.length)) {
+      try {
+        const { resources } = await loadToggles(ctx.cwd, agentDir);
+        const off = new Set(resources.filter(r => !r.enabled).map(r => real(r.path)));
+        for (const item of [...pi.getCommands(), ...pi.getAllTools()]) off.delete(real(item.sourceInfo.path));
+        loadout.unavailable = [...new Set([...loadout.unavailable, ...off])];
+      } catch (error) { warn(ctx, error); }
     }
     await select(ctx);
   }
@@ -111,7 +123,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     table = undefined;
     showStartup = ctx.mode === "tui" && event.reason === "startup" && !pi.getSettings().quietStartup;
     loadout = currentLoadout();
-    await restore(ctx);
+    await restore(ctx, true);
   });
   pi.registerEntryRenderer(BREAKDOWN, (entry, _options, theme) => {
     if (!table || entry.id !== table.id) return;

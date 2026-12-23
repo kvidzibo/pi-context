@@ -8,7 +8,8 @@ import { modelKey, startupDelta, type startupControls } from "./controls.ts";
 import { defaultPreset, validName, type Preset } from "./preferences.ts";
 import { confirmAction, tokens, type Item, type Navigation, type Panel } from "./preview.ts";
 import { assignmentLabel, isRole, roleKey } from "./roles.ts";
-import { reloadExtensions } from "./reload.ts";
+import { reloadExtensions, selfPaths } from "./reload.ts";
+import { globalExtensionPlan, hasExtensionUndo } from "./global-extensions.ts";
 import { extensionName } from "./tree.ts";
 import { terminalSafe } from "./capture.ts";
 
@@ -157,9 +158,28 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       : ["Edit", "Duplicate", "Export preset", "Rename", "Delete"];
     if (info?.local.link.overrides.length) options.splice(1, 0, "Reset to inherited");
     if (info?.pending.length) options.splice(1, 0, "Review updates");
+    const apply = "Apply extension settings globally";
+    const restore = "Restore previous extension settings";
+    if (id?.startsWith("preset:")) {
+      if (hasExtensionUndo(ctx.cwd, controls.agentDir)) options.push(restore);
+      else if (p?.disabledExtensions.length) options.push(apply);
+    }
     if (dirty()) options.push("Save draft", "Discard draft");
     const choice = await ctx.ui.select(p ? "Manage preset  /  " + p.name : "Presets", options);
     if (!choice) return;
+    if (choice === apply || choice === restore) {
+      if (dirty()) throw new Error("Save or discard the draft before changing global extension settings.");
+      const applying = choice === apply;
+      const plan = await globalExtensionPlan(ctx.cwd, controls.agentDir, selfPaths(pi), applying ? p!.disabledExtensions : undefined);
+      if (!plan) return ctx.ui.notify(applying ? "No enabled user extensions to disable." : "No global extension changes to restore.", "info");
+      const question = applying ? `Disable globally from ${terminalSafe(p!.name)}?` : "Undo the last global preset application?";
+      const prompt = [question, "All models and projects · Applies on next startup or /reload",
+        ...plan.paths.map(path => (applying ? "Disable: " : "Remove exclusion: ") + terminalSafe(path))].join("\n");
+      if (!await confirmAction(ctx, prompt, applying ? "Disable globally" : "Restore globally")) return;
+      await plan.save();
+      ctx.ui.notify("Global extension settings saved. Run /reload to apply here.", "info");
+      return;
+    }
     if (choice === "Save draft") return save();
     if (choice === "Discard draft") {
       if (await discard()) draft = structuredClone(controls.active);
