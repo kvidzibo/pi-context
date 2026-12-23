@@ -9,6 +9,8 @@ import { bundledTexts, parseBundledRules } from "../src/instructions.ts";
 import { expandPreset, loadBundles, portablePreset } from "../src/bundles.ts";
 import { DefaultResourceLoader, getDocsPath, SettingsManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { loadPreferences, savePreferences, validPresets, type Preset } from "../src/preferences.ts";
+import { readCatalog, saveCatalog } from "../src/catalog.ts";
+import { customize, stored } from "../src/links.ts";
 import { extensionsPanel } from "../src/extensions.ts";
 import { currentLoadout, reloadExtensions } from "../src/reload.ts";
 import { branches, filterStartup } from "../src/startup.ts";
@@ -70,7 +72,9 @@ test("a Reviewer update cannot break Worker lookups in an already loaded extensi
   await writeFile(settings, JSON.stringify({ version: 1, disabled: [], bundledModels: { worker: ["/agent/pi-child"] } }));
 
   const current = await readCatalog(settings, dir);
-  assert.deepEqual(current.presets.find(p => p.models.includes("/agent/pi-child")), { ...original, models: ["/agent/pi-child"] });
+  assert.deepEqual(current.presets.find(p => p.models.includes("/agent/pi-child")), {
+    ...customize(original, "worker", "worker"), models: ["/agent/pi-child"],
+  });
   const checks = (catalog: typeof first) => catalog.presets.find(p => p.name === "Bundled · Reviewer")!.bundledRules;
   assert.deepEqual(checks(current), checks(first));
   await cp(join(dir, "src"), join(dir, "reloaded"), { recursive: true });
@@ -99,20 +103,53 @@ test("preset limits must be positive safe integers", () => {
   }
 });
 
-test("bundle assignments are locked with local assignments and survive unrelated editor writes", async t => {
+test("legacy assignments become linked locals only on an explicit catalog save", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-assignments-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "context-settings.json");
-  const change = { previous: [], next: [preset()] };
-  const invalid: Record<string, string[]>[] = [{ minimal: ["one/model"] }, { minimal: ["bad"] }, { unknown: ["test/model"] }];
-  for (const nextBundles of invalid) {
-    await assert.rejects(savePreferences(path, [], undefined, { ...change, nextBundles }), /Invalid preset/);
+  const bundledModels = { minimal: ["test/model", "/agent/other"], reviewer: ["/agent/pi-review"], worker: ["/agent/pi-child"] };
+  const locals = [{ ...preset(), name: "MiNiMaL" }, { ...preset(), name: "MINIMAL (2)", models: [] }];
+  const contents = JSON.stringify({ version: 1, disabled: [], presets: locals, bundledModels });
+  await writeFile(path, contents);
+  const catalog = await readCatalog(path, dir);
+  assert.equal(await readFile(path, "utf8"), contents);
+  const copies = catalog.presets.filter(p => p.link);
+  const templates = catalog.presets.filter(p => catalog.bundles.has(p.name));
+  assert.equal(copies.length, 3);
+  for (const { id, preset: base } of loadBundles(dir, [])) {
+    const name = id === "minimal" ? "minimal (3)" : id;
+    assert.deepEqual(templates.find(p => p.name === base.name), base);
+    assert.deepEqual(copies.find(p => p.name === name), {
+      ...customize(base, id, name), models: bundledModels[id as keyof typeof bundledModels],
+    });
   }
-  const nextBundles = { minimal: ["test/model"] };
-  await savePreferences(path, [], undefined, { ...change, nextBundles });
+  const direct = catalog.presets.map(p => p === templates[0] ? { ...p, models: ["new/model"] } : p);
+  await assert.rejects(saveCatalog(path, catalog, direct), /bundled preset/);
+  assert.equal(await readFile(path, "utf8"), contents);
   await savePreferences(path, [], "vim");
-  await assert.rejects(savePreferences(path, [], undefined, { previous: [preset()], next: [] }), /another session/);
-  assert.deepEqual((await loadPreferences(path)).bundledModels, nextBundles);
+  assert.deepEqual((await loadPreferences(path)).bundledModels, bundledModels);
+  const next = catalog.presets.map(p => p.name === "reviewer" ? { ...p, models: [...p.models, "new/model"] } : p);
+  await saveCatalog(path, catalog, next);
+  assert.deepEqual(JSON.parse(await readFile(path, "utf8")), {
+    version: 1, disabled: [], editor: "vim", presets: next.filter(p => !catalog.bundles.has(p.name)).map(stored),
+  });
+  assert.deepEqual((await readCatalog(path, dir)).presets, next);
+  await assert.rejects(saveCatalog(path, catalog, next), /another session/);
+});
+
+test("catalog save compares both legacy and local assignments with the original file", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-stale-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const settings = { version: 1, disabled: [], presets: [preset()], bundledModels: { minimal: ["test/model"] } };
+  await writeFile(path, JSON.stringify(settings));
+  const catalog = await readCatalog(path, dir);
+  for (const change of [{ bundledModels: { minimal: ["another/model"] } }, { presets: [] }]) {
+    const contents = JSON.stringify({ ...settings, ...change });
+    await writeFile(path, contents);
+    await assert.rejects(saveCatalog(path, catalog, catalog.presets), /another session/);
+    assert.equal(await readFile(path, "utf8"), contents);
+  }
 });
 
 test("unknown, malformed or conflicting bundle assignments do not hide locals or break unrelated writes", async t => {
@@ -128,6 +165,10 @@ test("unknown, malformed or conflicting bundle assignments do not hide locals or
     assert.equal(loaded.editor, "vim");
     assert.equal(loaded.bundledModels, undefined);
     assert.deepEqual(loaded.invalidBundledModels, bundledModels);
+    await assert.rejects(readCatalog(path, dir), /bundled assignments/);
+    const catalog = await readCatalog(path, dir, message => assert.match(message, /bundled assignments/));
+    assert.deepEqual(catalog.presets.filter(p => !catalog.bundles.has(p.name)), settings.presets);
+    await assert.rejects(saveCatalog(path, catalog, catalog.presets), /bundled assignments/);
     const extra = { ...exclusion, text: "second" };
     await savePreferences(path, [extra], "code");
     await assert.rejects(savePreferences(path, [], undefined, { previous: [preset()], next: [] }), /bundled assignments/);

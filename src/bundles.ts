@@ -5,7 +5,7 @@ import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { expandDocs, piDir, portableDocs } from "./package-path.ts";
 import { terminalSafe } from "./capture.ts";
 import { globalProfile, instructionLibrary } from "./instructions.ts";
-import { validPresets, type BundleModels, type Preset } from "./preferences.ts";
+import { validPresets, type Preset } from "./preferences.ts";
 import { confirmAction } from "./preview.ts";
 
 // Only stable, agent-relative extension identities. Never guess by tool name or basename.
@@ -70,17 +70,20 @@ export function expandPreset(data: Portable, agentDir: string): Preset {
   return preset;
 }
 
-export function loadBundles(agentDir: string, local: Pick<Preset, "name">[], assignments: BundleModels = {}) {
+export function uniqueName(label: string, names: Set<string>) {
+  let name = label;
+  for (let n = 2; names.has(name.toLowerCase()); n++) name = `${label} (${n})`;
+  names.add(name.toLowerCase());
+  return name;
+}
+
+export function loadBundles(agentDir: string, local: Pick<Preset, "name">[]) {
   const names = new Set(local.map(p => p.name.toLowerCase()));
   const { presets } = instructionLibrary();
   if ("error" in presets) throw presets.error;
   return presets.files.map(({ id, json }) => {
     const preset = expandPreset(JSON.parse(json), agentDir);
-    const label = "Bundled · " + preset.name;
-    preset.name = label;
-    for (let n = 2; names.has(preset.name.toLowerCase()); n++) preset.name = `${label} (${n})`;
-    names.add(preset.name.toLowerCase());
-    preset.models = assignments[id] ?? [];
+    preset.name = uniqueName("Bundled · " + preset.name, names);
     return { id, preset };
   });
 }

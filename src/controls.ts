@@ -7,7 +7,7 @@ import { branches, filterStartup, flatten, exclusionKey, type StartupMessage } f
 import type { Preset } from "./preferences.ts";
 import { fingerprint, registerLauncher } from "./launch.ts";
 import { selectPreset } from "./roles.ts";
-import { readCatalog, saveCatalog } from "./catalog.ts";
+import { readCatalog, saveCatalog, type Catalog } from "./catalog.ts";
 import { withOutputLimit } from "./codemode.ts";
 import { real, currentLoadout } from "./reload.ts";
 import { loadToggles } from "./toggle.ts";
@@ -43,12 +43,11 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     if (ctx.mode === "tui") ctx.ui.setWidget(FOOTER, undefined);
   });
   let showSnapshot = false;
-  let presets: Preset[] = [];
-  let bundles = new Map<string, string>();
-  const isBundled = (p: Preset) => bundles.has(p.name);
-  const bundleId = (p: Preset) => bundles.get(p.name);
+  let catalog: Catalog = { presets: [], bundles: new Map() };
+  const isBundled = (p: Preset) => catalog.bundles.has(p.name);
+  const bundleId = (p: Preset) => catalog.bundles.get(p.name);
   function bundle(id: string) {
-    const base = presets.find(p => bundleId(p) === id);
+    const base = catalog.presets.find(p => bundleId(p) === id);
     if (!base) throw new Error("Missing bundled preset: " + id);
     return base;
   }
@@ -65,21 +64,21 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
 
   const notified = new Set<string>();
   async function readSettings(ctx: ExtensionContext) {
-    const catalog = await readCatalog(settingsPath, agentDir, message => warn(ctx, message), (name, pending) => {
+    const next = await readCatalog(settingsPath, agentDir, message => warn(ctx, message), (name, pending) => {
       const key = JSON.stringify([name, pending]);
       if (notified.has(key)) return;
       notified.add(key);
       const notice = `${name}: ${pending.length} instruction update${pending.length === 1 ? "" : "s"} held back. Open Presets → a → Review updates.`;
       if (ctx.hasUI || ctx.mode === "tui") ctx.ui.notify(notice, "warning"); else console.error(notice);
     });
-    ({ presets, bundles } = catalog);
-    footer.configure(catalog.footer);
+    catalog = next;
+    footer.configure(next.footer);
   }
   registerLauncher(pi, agentDir, async () => (await readCatalog(settingsPath, agentDir)).presets, () => active);
   const role = process.env.PI_CONTEXT_ROLE;
   const launched = process.env.PI_CONTEXT_FINGERPRINT;
   async function restore(ctx: ExtensionContext, startup = false) {
-    presets = [];
+    catalog = { presets: [], bundles: new Map() };
     footer.configure();
     base = undefined;
     expanded = new Set();
@@ -99,7 +98,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     // Snapshot at startup, not when the menu opens: saving global filters
     // doesn't unload anything from a running session. Explicit -e can still
     // expose a globally disabled extension's commands or tools.
-    if (startup && presets.some(p => p.disabledExtensions.length)) {
+    if (startup && catalog.presets.some(p => p.disabledExtensions.length)) {
       try {
         const { resources } = await loadToggles(ctx.cwd, agentDir);
         const off = new Set(resources.filter(r => !r.enabled).map(r => real(r.path)));
@@ -115,7 +114,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       next.some(path => !loadout.disabled.includes(path) && !loadout.unavailable.includes(path));
   }
   async function select(ctx: ExtensionContext) {
-    active = selectPreset(presets, modelKey(ctx.model), role);
+    active = selectPreset(catalog.presets, modelKey(ctx.model), role);
     if (launched && active && launched === fingerprint(active)) {
       loadout = { disabled: active.disabledExtensions, unavailable: [], omitted: [] };
     }
@@ -304,15 +303,16 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     hideSnapshot() { showSnapshot = false; },
     get loadout() { return loadout; },
     get active() { return active; },
-    get presets() { return presets; },
-    get catalog() { return { presets, bundles }; },
+    get presets() { return catalog.presets; },
+    get catalog() { return catalog; },
     async refresh(ctx: ExtensionContext) {
       showSnapshot = false;
       await readSettings(ctx);
       await select(ctx);
     },
-    async commit(ctx: ExtensionContext, next: Preset[], previous = { presets, bundles }) {
-      presets = await saveCatalog(settingsPath, previous, next);
+    async commit(ctx: ExtensionContext, next: Preset[], previous = catalog) {
+      const presets = await saveCatalog(settingsPath, previous, next);
+      catalog = { presets, bundles: previous.bundles };
       await select(ctx);
     },
   };

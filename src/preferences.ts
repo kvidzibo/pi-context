@@ -78,7 +78,7 @@ function validAssignments(keys: unknown, models: Set<string>) {
   return Array.isArray(keys) && keys.every(m => isEditor(m) && m.includes("/") && unique(models, m));
 }
 
-function validBundles(value: unknown, models = new Set<string>()): value is BundleModels {
+function validBundles(value: unknown, models: Set<string>): value is BundleModels {
   return !!value && typeof value === "object" && !Array.isArray(value) && Object.entries(value).every(([id, keys]) =>
     bundleIds.includes(id) && validAssignments(keys, models));
 }
@@ -87,9 +87,9 @@ const file = (v: unknown) => isEditor(v) && !/[\\/]/.test(v) && !v.startsWith(".
 const validFiles = (v: unknown) => v === "auto" || (Array.isArray(v) && v.every(file));
 const validAgents = (v: string) => ["auto", "original", "off"].includes(v) || globalProfile(v) !== undefined || file(v);
 
-export function validPresets(value: unknown, bundledModels: BundleModels = {}): value is Preset[] {
+export function validPresets(value: unknown): value is Preset[] {
   const names = new Set<string>(), models = new Set<string>();
-  return validBundles(bundledModels, models) && Array.isArray(value) && value.every(p =>
+  return Array.isArray(value) && value.every(p =>
     p && validName(p.name) && unique(names, p.name.toLowerCase()) &&
     validAssignments(p.models, models) &&
     Array.isArray(p.disabled) && p.disabled.every(isExclusion) &&
@@ -135,7 +135,7 @@ function validOverride(o: Override): boolean {
   }
 }
 
-function validStored(value: unknown, assignments?: BundleModels): value is StoredPreset[] {
+function validStored(value: unknown): value is StoredPreset[] {
   if (!Array.isArray(value)) return false;
   const locals = [];
   for (const p of value) {
@@ -146,7 +146,7 @@ function validStored(value: unknown, assignments?: BundleModels): value is Store
         !Array.isArray(link.overrides) || !link.overrides.every((o: Override) => validOverride(o) && unique(seen, storedOverrideKey(o)))) return false;
     locals.push({ ...defaultPreset(), name, models, knownBundledRules });
   }
-  return validPresets(locals, assignments);
+  return validPresets(locals);
 }
 
 export const footerDefaults = {
@@ -237,10 +237,10 @@ export async function loadPreferences(path: string): Promise<Preferences> {
 
 /** Merges exclusions into the file; `editor`, when given, replaces the saved editor command. */
 export async function savePreferences(path: string, disabled: Exclusion[], editor?: string,
-  change?: { previous: StoredPreset[]; next: StoredPreset[]; previousBundles?: BundleModels; nextBundles?: BundleModels }): Promise<void> {
+  change?: { previous: StoredPreset[]; next: StoredPreset[]; previousBundles?: BundleModels }): Promise<void> {
   if (change) {
     change = structuredClone(change);
-    if (!validStored(change.next, change.nextBundles)) throw new Error("Invalid preset or duplicate name or assignment");
+    if (!validStored(change.next)) throw new Error("Invalid preset or duplicate name or assignment");
   }
   if (!Array.isArray(disabled) || !disabled.every(isExclusion)) {
     throw new Error("Invalid exclusions: refusing to save preferences");
@@ -258,7 +258,7 @@ export async function savePreferences(path: string, disabled: Exclusion[], edito
     }
     if (change) {
       latest.presets = change.next;
-      latest.bundledModels = change.nextBundles && Object.keys(change.nextBundles).length ? change.nextBundles : undefined;
+      delete latest.bundledModels;
     }
     const seen = new Set<string>();
     const merged: Exclusion[] = [];

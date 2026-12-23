@@ -68,7 +68,7 @@ export function automation(p: Preset) {
   return actions;
 }
 
-/** Called only after the user has confirmed the bundle's current automation. */
+/** Keep the automation confirmed for a new copy or already in use by a legacy assignment. */
 export function customize(base: Preset, bundle: string, name: string): Preset {
   return { ...structuredClone(base), name, models: [],
     link: { bundle, approved: automation(base).map(a => a.fingerprint), overrides: [] } };

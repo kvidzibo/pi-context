@@ -462,20 +462,25 @@ test("startup branches filter only exact source matches and persist across reque
   assert.equal(await readFile(settings, "utf8"), "broken");
 });
 
-test("Bundled Worker applies only to the assigned child, keeping project context without parent automation", async t => {
+test("a saved Worker copy applies only to the assigned child, keeping project context without parent automation", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-worker-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "context-settings.json");
   const app = setup(dir);
   await app.emit("session_start");
-  assert.equal((await loadPreferences(path)).bundledModels, undefined);
+  app.ctx.ui.input = async () => "Child";
+  const down = "\x1b[B";
+  app.previewKeys(down, down, "\r", "\x13");
+  await app.command();
   app.ctx.ui.select = async (_, choices) => {
-    if (choices.includes("Bundled · Worker")) return "Bundled · Worker";
-    assert.deepEqual(choices, ["Cancel", "Assign preset"]);
-    return "Assign preset";
+    assert.deepEqual(choices, ["Default", "Child"]);
+    return "Child";
   };
-  assert.equal(await app.assignment("pi-child", true), "Bundled · Worker");
-  assert.deepEqual((await loadPreferences(path)).bundledModels, { worker: ["/agent/pi-child"] });
+  assert.equal(await app.assignment("pi-child", true), "Child");
+  const [copy] = (await loadPreferences(path)).presets!;
+  assert.equal(copy.link!.bundle, "worker");
+  assert.deepEqual(copy.link!.overrides, []);
+  assert.deepEqual(copy.models, ["/agent/pi-child"]);
   const global = { path: join(dir, "AGENTS.md"), content: "Global" };
   const project = { path: join(dir, "project", "AGENTS.md"), content: "Project" };
   const options = () => ({ promptGuidelines: [] as string[], contextFiles: [global, project] });
@@ -576,48 +581,52 @@ test("agent assignments override a model only for launches and can revert to mod
   await assert.rejects(launch("pi-child"), SyntaxError);
 });
 
-test("assignment event reads the saved role only and shares the menu picker and confirmations", async t => {
+test("assignment event reads saved roles and offers only Default and saved local presets", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-assignment-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "context-settings.json");
   const preset = { name: "Parent", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
-  const original = JSON.stringify({ version: 1, disabled: [], presets: [preset] });
+  const review = { name: "Audit", models: [], link: { bundle: "reviewer", approved: [], overrides: [] } };
+  const original = JSON.stringify({ version: 1, disabled: [], presets: [review, preset] });
   await writeFile(path, original);
   const app = setup(dir);
   await app.emit("session_start");
   const choices: Array<string | undefined> = [];
   const prompts: string[] = [];
-  app.ctx.ui.select = async title => {
+  app.ctx.ui.select = async (title, options) => {
     prompts.push(title);
+    assert.deepEqual([...options].sort(), ["Audit", "Default", "Parent"]);
     return choices.shift();
   };
   const assignment = (edit = false, role = "pi-child") => app.assignment(role, edit);
   assert.equal(await assignment(), "Default");
   assert.deepEqual(prompts, []);
-  const worker = "Bundled · Worker";
-  choices.push(worker, "Cancel");
-  assert.equal(await assignment(true), "Default");
+  assert.equal(await assignment(true), "Default"); // Escape
   assert.match(prompts[0], /Assign preset to pi-child/);
-  assert.match(prompts[1], /Assign Bundled · Worker to pi-child/);
   assert.equal(await readFile(path, "utf8"), original);
-  choices.push(worker, "Assign preset");
-  assert.equal(await assignment(true), worker);
-  assert.equal(await assignment(true), worker); // Escape
-  assert.equal(await assignment(false, "pi-review"), "Default");
-  choices.push("Bundled · Reviewer", "Assign preset");
-  assert.equal(await assignment(true, "pi-review"), "Bundled · Reviewer");
-  await app.command();
-  assert.match(app.menus.at(-1)!, /MODEL ASSIGNMENTS[\s\S]*\+ Assign model/);
-  assert.doesNotMatch(app.menus.at(-1)!, /AGENT ASSIGNMENTS|\+ Assign agent|\/agent\/|pi-child|pi-review/);
-  choices.push("Parent", "Default");
+  choices.push("Parent", "Audit");
   assert.equal(await assignment(true), "Parent");
-  assert.deepEqual((await loadPreferences(path)).presets![0].models, ["test/model", "/agent/pi-child"]);
+  assert.equal(await assignment(true, "pi-review"), "Audit");
+  assert.equal(prompts.length, 3);
+  assert.deepEqual((await loadPreferences(path)).presets![1].models, ["test/model", "/agent/pi-child"]);
+  await app.command();
+  const menu = app.menus.at(-1)!;
+  assert.match(menu, /MODEL ASSIGNMENTS[\s\S]*\+ Assign model/);
+  assert.doesNotMatch(menu, /AGENT ASSIGNMENTS|\+ Assign agent|\/agent\//);
+  assert.match(menu, /Parent +· Independent.*→ pi-child/);
+  assert.match(menu, /Audit.*0 overrides.*→ pi-review/);
+  choices.push("Default", "Default");
   assert.equal(await assignment(true), "Default");
-  assert.deepEqual((await loadPreferences(path)).presets, [preset]);
+  assert.equal(await assignment(true, "pi-review"), "Default");
+  assert.deepEqual((await loadPreferences(path)).presets, [review, preset]);
+  choices.push("Bundled · Reviewer");
+  await assert.rejects(assignment(true, "pi-review"), /Unknown preset selection/);
+  assert.equal(await assignment(false, "pi-review"), "Default");
 
   const changed = JSON.stringify({ version: 1, disabled: [], presets: [preset], bundledModels: { minimal: ["/agent/pi-child"] } });
   await writeFile(path, changed);
-  assert.equal(await assignment(), "Bundled · Minimal");
+  assert.equal(await assignment(), "minimal");
+  assert.equal(await readFile(path, "utf8"), changed);
   app.ctx.ui.select = async () => { await writeFile(path, original); return "Default"; };
   await assert.rejects(assignment(true), /changed in another session/);
   assert.equal(await readFile(path, "utf8"), original);
@@ -646,7 +655,11 @@ test("Assign model uses /model scope and search without switching models", async
   });
   await app.emit("session_start");
   const prompts: string[] = [];
-  app.ctx.ui.select = async prompt => { prompts.push(prompt); return "Light"; };
+  app.ctx.ui.select = async (prompt, choices) => {
+    assert.deepEqual(choices, ["Default", "Light"]);
+    prompts.push(prompt);
+    return "Light";
+  };
   app.previewKeys(...assignModelKeys, "\x13", "\x1b"); // Ctrl+S must not select or set a default.
   await app.command();
   assert.deepEqual(prompts, []);
@@ -704,33 +717,42 @@ test("edit and assign a preset, compare with Default and switch models after a c
   assert.equal(resumed.statuses.get("pi-context"), "󰌨 Light 0 tok (0%)");
 });
 
-test("bundled Minimal coexists with local Minimal, requires consent and reapplies by ID without copying settings", async t => {
+test("legacy Minimal assignments use a distinct linked copy and migrate only on explicit save", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-bundle-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "context-settings.json");
-  const local = { name: "Minimal", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
-  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [local] }));
+  const local = { name: "minimal", models: [], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  const sibling = { name: "alt", models: [], link: { bundle: "minimal", approved: [], overrides: [] } };
+  const bundledModels = { minimal: ["test/model", "/agent/pi-helper"], reviewer: ["/agent/pi-review"] };
+  const original = JSON.stringify({ version: 1, disabled: [], presets: [sibling, local], bundledModels });
+  await writeFile(path, original);
   const app = setup(dir);
   await app.emit("session_start");
-  const bundle = "Bundled · Minimal";
-  let consent = false;
-  app.ctx.ui.select = async (prompt, choices) => {
-    if (choices.includes(bundle)) return bundle;
-    assert.match(prompt, /Global AGENTS.md: off[\s\S]*push the feature branch/);
-    assert.deepEqual(choices, ["Cancel", "Assign preset"]);
-    return choices[consent ? 1 : 0];
+  const name = await app.assignment("pi-helper");
+  assert.equal(name, "minimal (2)");
+  assert.equal(await app.assignment("pi-review"), "reviewer");
+  app.ctx.ui.select = async (_, choices) => {
+    assert.equal(choices[0], name);
+    assert.deepEqual([...choices].sort(), ["Default", "alt", "minimal", name, "reviewer"].sort());
+    return name;
   };
-  for (consent of [false, true]) {
-    app.previewKeys(...currentModelKeys);
-    await app.command();
-    const settings = await loadPreferences(path);
-    assert.deepEqual(settings.presets, [{ ...local, models: consent ? [] : local.models }]);
-    assert.deepEqual(settings.bundledModels, consent ? { minimal: local.models } : undefined);
-  }
+  app.previewKeys(...currentModelKeys);
+  await app.command();
+  const rows = app.menus[0].split("\n").map(line => line.split("│")[0]);
+  const start = rows.findIndex(line => line.includes("Bundled · Minimal"));
+  assert.match(rows[start - 2], /Default.*base/);
+  assert.match(rows[start - 1], /minimal +· Independent/);
+  assert.match(rows[start], /Bundled · Minimal +\+ Create copy/);
+  assert.match(rows[start + 1], /├─ alt · 0 overrides/);
+  assert.match(rows[start + 2], /└─ minimal \(2\) · 0 overrides +✓ Active +→ pi-helper/);
+  assert.match(rows[start + 3], /Bundled · Worker +\+ Create copy/);
+  assert.match(rows[start + 4], /Bundled · Reviewer +\+ Create copy/);
+  assert.match(rows[start + 5], /└─ reviewer · 0 overrides +→ pi-review/);
+  assert.equal(await readFile(path, "utf8"), original);
   const resumed = setup(dir);
   resumed.tools.push({ name: "codemode", description: "full", sourceInfo: { path: "builtin:codemode" } });
   await resumed.emit("session_start");
-  assert.match(resumed.statuses.get("pi-context")!, /Bundled · Minimal/);
+  assert.ok(resumed.statuses.get("pi-context")!.includes(name));
   for (const options of ['{"max_output_tokens":0}', '{"timeout_ms":5000,"max_output_tokens":5000}', "bad", "[]", "null"]) {
     const code = "// @options: " + options + "\nreturn 1";
     const input = { code };
@@ -749,10 +771,21 @@ test("bundled Minimal coexists with local Minimal, requires consent and reapplie
   const result = (await resumed.emit("context_with_system", { messages })).messages[0];
   assert.equal(result.content, "<rules>\n- Keep\n</rules>");
   assert.match(result.toolsAdded[0].description, /^Run raw async JavaScript/);
+  assert.equal(await readFile(path, "utf8"), original);
   resumed.ctx.ui.select = async () => "Default";
   resumed.previewKeys(...currentModelKeys);
   await resumed.command();
-  assert.equal((await loadPreferences(path)).bundledModels, undefined);
+  const settings = await loadPreferences(path);
+  assert.equal(settings.bundledModels, undefined);
+  assert.deepEqual(settings.presets!.find(p => p.name === "minimal"), local);
+  for (const [bundle, role] of [["minimal", "pi-helper"], ["reviewer", "pi-review"]]) {
+    const copy = settings.presets!.find(p => p.link?.bundle === bundle && p.models.length);
+    assert.ok(copy);
+    assert.equal(copy.name, bundle === "minimal" ? name : bundle);
+    assert.deepEqual(copy.models, ["/agent/" + role]);
+    assert.deepEqual(copy.link!.overrides, []);
+    assert.ok(!("agents" in copy));
+  }
   call.input.code = "return 1";
   await resumed.emit("tool_call", call);
   assert.equal(call.input.code, "return 1");
@@ -805,7 +838,11 @@ test("bundled tabs are read-only; duplicate and export a local copy without over
   const app = setup(dir);
   await app.emit("session_start");
   const down = "\x1b[B", path = join(dir, "context-settings.json"), output = join(dir, "copy.json");
-  app.previewKeys(down, "\r", " ", "\x13", "\t", "\r", down, " ", "\x13", "\t", "\x13");
+  app.ctx.ui.select = async (_, choices) => {
+    assert.deepEqual(choices, ["Customize", "View", "Duplicate"]);
+    return "View";
+  };
+  app.previewKeys(down, "a", " ", "\x13", "\t", "\r", down, " ", "\x13", "\t", "\x13");
   await app.command();
   const views = app.menus.filter(m => m.includes("Minimal  ·  Read-only"));
   assert.ok(["Startup", "Instructions", "Extensions"].every(tab => views.some(m => m.includes(`[${tab}]`))));
@@ -855,28 +892,36 @@ test("Customize saves only overrides, assigns by name and resets a single inheri
   const app = setup(dir);
   await app.emit("session_start");
   const down = "\x1b[B", save = "\x13";
+  let confirmations = 0;
   app.ctx.ui.input = async () => "Mine";
-  let consent = false;
   app.ctx.ui.select = async (prompt, choices) => {
-    if (choices.includes("Mine")) return "Mine";
-    if (choices.includes("Cancel")) {
-      assert.match(prompt, /follow package updates[\s\S]*push the feature branch/);
-      if (!consent) return "Cancel";
+    if (choices.includes("Mine")) {
+      assert.deepEqual(choices, ["Default", "Mine"]);
+      return "Mine";
     }
-    return "Customize";
+    if (choices.includes("View")) return "Customize";
+    if (choices.includes("Discard changes")) return "Discard changes";
+    assert.deepEqual(choices, ["Cancel", "Customize"]);
+    assert.match(prompt, /follow package updates[\s\S]*Global AGENTS.md: off[\s\S]*push the feature branch/);
+    return ++confirmations === 1 ? "Cancel" : "Customize";
   };
   app.previewKeys(down, "a");
   await app.command();
+  assert.equal(confirmations, 1);
   assert.deepEqual(await readdir(dir), []);
-  consent = true;
-  app.previewKeys(down, "a", "\t", "\r", down, " ", save, ...currentModelKeys);
+  app.previewKeys(down, "\r", "\x1b", "\x1b");
+  await app.command();
+  assert.equal(confirmations, 2);
+  assert.match(app.menus.at(-1)!, /Save draft · Mine/);
+  assert.deepEqual(await readdir(dir), []);
+  app.previewKeys(down, "\r", "\t", "\r", down, " ", save, ...currentModelKeys);
   await app.command();
   const [local] = (await loadPreferences(path)).presets!;
   assert.deepEqual(local.models, ["test/model"]);
   assert.equal(local.link!.bundle, "minimal");
   assert.deepEqual(local.link!.overrides, [{ kind: "rule", id: "development/smallest-correct-change", value: null }]);
   assert.ok(!("disabled" in local));
-  assert.match(app.menus.join("\n"), /Mine +↳ Minimal · 1 override/);
+  assert.match(app.menus.at(-1)!, /Mine +· 1 override.*✓ Active/);
   const resumed = setup(dir);
   await resumed.emit("session_start");
   async function instructions() {
@@ -996,7 +1041,7 @@ test("Override marks the preset, startup table, included tools and their groups,
   app.previewKeys("\r", "\x1b[F", "p", "\r", "v", "\x1b", "p", "\t", "\t", "\r");
   await app.command();
   const [presets, startup, , split, expanded, reader, , , , extensions, tools] = app.menus;
-  assert.match(presets, /Lean +✓ Active +Override/);
+  assert.match(presets, /Lean · Independent +✓ Active +Tool override/);
   assert.doesNotMatch(presets, /Default.*Override/);
   assert.match(startup, /▸ demo +Override −1 +Partial/);
   assert.match(split, /short · Override · \d+ → \d+ tokens/);

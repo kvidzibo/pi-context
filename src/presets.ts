@@ -17,9 +17,8 @@ import { terminalSafe } from "./capture.ts";
 
 type Controls = ReturnType<typeof startupControls>;
 
-async function confirmBundle(ctx: ExtensionCommandContext, p: Preset, action: "Assign preset" | "Customize" | "Duplicate", model?: string) {
-  const question = model ? `Assign ${p.name} to ${terminalSafe(model)}?`
-    : action === "Customize" ? `Customize ${p.name}? Untouched settings follow package updates.`
+async function confirmBundle(ctx: ExtensionCommandContext, p: Preset, action: "Customize" | "Duplicate") {
+  const question = action === "Customize" ? `Customize ${p.name}? Untouched settings follow package updates.`
     : `Duplicate ${p.name} as an independent copy?`;
   const lines = [question, `Global AGENTS.md: ${p.agents}.`];
   if (p.launchExtensions === "providers") lines.push("Worker launches: pi-context and provider only. Use --provider-extension for custom providers.");
@@ -32,14 +31,12 @@ function assignmentName(presets: Preset[], key: string) {
 
 async function pickAssignment(ctx: ExtensionCommandContext, key: string, { presets, bundles }: Catalog) {
   const assigned = assignmentName(presets, key);
-  const choices = presetNames(presets);
+  const choices = presetNames(presets.filter(p => !bundles.has(p.name)));
   const hint = isRole(key) ? "\nDefault removes the agent override and follows the model assignment." : "";
-  const name = await ctx.ui.select(`Assign preset to ${terminalSafe(assignmentLabel(key))}\nCurrent: ${assigned}   ·   Bundled presets require confirmation${hint}`,
+  const name = await ctx.ui.select(`Assign preset to ${terminalSafe(assignmentLabel(key))}\nCurrent: ${terminalSafe(assigned)}   ·   Create copies in /pi-context → Presets${hint}`,
     [assigned, ...choices.filter(option => option !== assigned)]);
   if (!name || name === assigned) return;
-  const target = presets.find(p => p.name === name);
-  if (!target && name !== "Default") throw new Error("Unknown preset selection.");
-  if (target && bundles.has(target.name) && !await confirmBundle(ctx, target, "Assign preset", assignmentLabel(key))) return;
+  if (!choices.includes(name)) throw new Error("Unknown preset selection.");
   return presets.map(p => ({ ...p, models: p.name === name ?
     [...new Set([...p.models, key])] : p.models.filter(m => m !== key) }));
 }
@@ -109,7 +106,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     const linked = copy === "Customize";
     if (copy && preset && controls.isBundled(preset) && !await confirmBundle(ctx, preset, copy)) return;
     if (!copy && preset?.name === draft?.name) { nav.tab = "Startup"; return; }
-    const name = copy ? await askName(preset ? `${copy} ${preset.name} · assignments stay with the original`
+    const name = copy ? await askName(preset ? `${copy} ${preset.name} · ${linked ? "name your linked copy" : "assignments stay with the original"}`
       : "New preset · start from Default") : undefined;
     if ((copy && !name) || !await discard()) return;
     if (name && linked && preset) draft = customize(preset, controls.bundleId(preset)!, name);
@@ -154,8 +151,9 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     const local = p === draft ? editedLink(p, base) : linkedSettings(p);
     const count = local.link.overrides.length;
     const { pending } = resolveLink(local, base);
-    const summary = `↳ ${base.name.replace(/^Bundled · /, "")} · ${count} override${count === 1 ? "" : "s"}`;
-    return { base, local, pending, summary };
+    const overrides = `${count} override${count === 1 ? "" : "s"}`;
+    const summary = `↳ ${base.name.replace(/^Bundled · /, "")} · ${overrides}`;
+    return { base, local, pending, overrides, summary };
   }
   async function changeLink(p: Preset, review: boolean) {
     const { base, local, pending } = structuredClone(linkInfo(p)!);
@@ -203,7 +201,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     const restore = "Restore previous extension settings";
     if (id?.startsWith("preset:")) {
       if (hasExtensionUndo(ctx.cwd, controls.agentDir)) options.push(restore);
-      else if (p?.disabledExtensions.length) options.push(apply);
+      else if (p?.disabledExtensions.length && !controls.isBundled(p)) options.push(apply);
     }
     if (dirty()) options.push("Save draft", "Discard draft");
     const choice = await ctx.ui.select(p ? "Manage preset  /  " + p.name : "Presets", options);
@@ -275,7 +273,13 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         override: estimate.overridden.size ? {} : undefined,
         source: "Unsaved changes", raw: "Save before assigning to a model or agent.", enter: save });
     }
-    const list = [defaultPreset(), ...controls.presets];
+    // Keep the saved order within each group. A matching name alone is not a link.
+    const independent = controls.presets.filter(p => !p.link && !controls.isBundled(p));
+    const list = [defaultPreset(), ...independent];
+    for (const template of controls.presets.filter(controls.isBundled)) {
+      const id = controls.bundleId(template);
+      list.push(template, ...controls.presets.filter(p => p.link?.bundle === id));
+    }
     const estimates = await Promise.all(list.map((p, i) => controls.estimate(ctx, i ? p : undefined)));
     list.forEach((p, i) => {
       const { chars, error, instructions, declarations, messages, overridden } = estimates[i];
@@ -283,7 +287,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       const info = linkInfo(p);
       const { difference, percent } = startupDelta(chars, estimates[0].chars);
       const delta = percent ?? difference;
-      const details = [error, ...(info?.local.link.overrides.map(overrideLabel) ?? []),
+      const details = [error, info && `Follows ${info.base.name} · ${info.overrides}`, ...(info?.local.link.overrides.map(overrideLabel) ?? []),
         "Instructions: ≈ " + tokens(instructions), "Tools: ≈ " + tokens(declarations),
         "Startup messages: ≈ " + tokens(messages), p.disabled.length + " exclusions",
         overridden.size && "Override: " + [...overridden.keys()].join(", "),
@@ -294,15 +298,20 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         p.bundledRules?.length && "Bundled rules: " + selectedRules(p.bundledRules).size,
         "Global AGENTS.md: " + (globalProfile(p.agents)?.label ?? p.agents), "Disabled extensions: "];
       const describe = (extensions: string[]) => details.filter(Boolean).join("\n") + (extensions.join(", ") || "none");
-      items.push({ id: "preset:" + p.name, label: info ? p.name + "  " + info.summary : p.name, badge: p.name === active ? "active" : undefined,
-        override: overridden.size ? {} : undefined, enterLabel: bundled ? "view preset" : i ? "edit preset" : "open startup",
-        hint: bundled ? "Press a → Customize to follow updates, or Duplicate for an independent copy."
+      items.push({ id: "preset:" + p.name, label: p.name, badge: p.name === active ? "active" : undefined,
+        preset: bundled ? "template" : !i ? undefined : {
+          branch: info ? (list[i + 1]?.link?.bundle === info.local.link.bundle ? "├" : "└") : undefined,
+          note: info?.overrides ?? "Independent",
+          agents: p.models.filter(isRole).map(assignmentLabel).join(", "),
+        },
+        override: overridden.size ? {} : undefined, enterLabel: bundled ? "create linked copy" : i ? "edit preset" : "open startup",
+        hint: bundled ? "Read-only template. Your copy follows updates except for settings you override."
           : info?.pending.length ? "Instruction updates held back. Press a → Review updates."
           : info?.local.link.overrides.length ? "Press a → Reset to inherited to remove an override." : !i ? "Default applies to models without a preset assignment." : p.models.length ? "Assigned to: " + p.models.map(assignmentLabel).join(", ") : "Not assigned.",
         chars, value: (i ? (delta > 0 ? "+" : "") + delta + (percent === undefined ? " tok" : "%") : "base") + (error ? " ⚠" : ""),
-        source: "≈ " + tokens(chars) + " startup tokens · " + (p.models.length ? p.models.map(assignmentLabel).join(", ") : i ? "Unassigned" : "All other models"),
+        source: "≈ " + tokens(chars) + " startup tokens · " + (bundled ? "Read-only template" : p.models.length ? p.models.map(assignmentLabel).join(", ") : i ? "Unassigned" : "All other models"),
         raw: describe(p.disabledExtensions), preview: describe(p.disabledExtensions.map(extensionName)),
-        enter: () => edit(i ? p : undefined) });
+        enter: () => bundled ? edit(p, "Customize") : edit(i ? p : undefined) });
     });
     items[firstPreset].section = ["Presets", "≈ Startup tokens  vs base"];
     items.push({ id: "new", enterLabel: "create", badge: "action", label: "+ New preset", source: "Start from Default", raw: "Edit Startup, Instructions and Extensions, then Ctrl+S to save.", enter: () => edit(undefined, "Duplicate") });
@@ -311,7 +320,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     for (const key of new Set([current, ...assigned.filter(key => !isRole(key))].filter(Boolean))) {
       const name = assignmentName(controls.presets, key);
       items.push({ id: "model:" + key, label: key, value: name, badge: key === current ? "current" : undefined,
-        enterLabel: "assign", hint: "Choosing a local preset or Default saves immediately. Bundled presets require confirmation.",
+        enterLabel: "assign", hint: "Choose a saved preset or Default. The assignment saves immediately.",
         source: "Assign preset", raw: key + " → " + name, enter: () => assign(key) });
     }
     items.push({ id: "assign", enterLabel: "choose model", badge: "action", label: "+ Assign model", source: "All unassigned models use Default",
@@ -364,7 +373,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       }
       if (draft && controls.isBundled(draft)) {
         panel.title = draft.name + "  ·  Read-only";
-        panel.banner = "Presets → a → Customize to follow updates, or Duplicate for an independent copy.";
+        panel.banner = "Presets → Enter to create a linked copy, or a → Duplicate for an independent copy.";
         panel.hint = panel.actions = undefined;
         function readOnly(item: Item) {
           item.enter = item.space = item.description = undefined;

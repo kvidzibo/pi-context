@@ -54,6 +54,31 @@ test("wide menus keep the selection and summary compact when preview opens", asy
   }
 });
 
+test("linked presets retain counts, roles and active status before long names", async () => {
+  const menu = await layoutMenu({ tab: "Presets", selected: {} }, {
+    title: "Presets", summary: "", items: [
+      { id: "preset:long", label: "min " + "界".repeat(50), badge: "active", chars: 5000, value: "-10%",
+        preset: { branch: "├", note: "2 overrides", agents: "" }, source: "", raw: "" },
+      { id: "preset:worker", label: "worker", override: {}, chars: 4000, value: "-20%",
+        preset: { branch: "└", note: "14 overrides", agents: "pi-child" }, source: "", raw: "" },
+      { id: "preset:Lean", label: "Lean", override: {}, chars: 3200, value: "-25%",
+        preset: { note: "Independent", agents: "" }, source: "", raw: "" },
+    ],
+  });
+  for (const width of [64, 88, 104]) {
+    const lines = menu.render(width).map(stripVTControlCharacters);
+    assert.ok(lines.every(line => visibleWidth(line) <= width));
+    assert.match(lines.find(line => line.includes("├─"))!, /min .*… · 2 overrides +✓ Active.*1,250 +-10%/);
+    assert.match(lines.find(line => line.includes("└─"))!, /worker · 14 overrides +→ pi-child +Tool (?:override|edit).*1,000 +-20%/);
+    assert.match(lines.find(line => line.includes("Lean"))!, /Lean · Independent +Tool (?:override|edit).*800 +-25%/);
+  }
+  for (const width of [36, 48]) {
+    const row = menu.render(width).find(line => line.includes("Lean"))!;
+    assert.match(row, /Lean.*Tool edit +800/);
+    assert.ok(visibleWidth(row) <= width);
+  }
+});
+
 test("model assignments align preset names with the heading", async () => {
   const model = "provider/model-界-long-4-5";
   const menu = await layoutMenu({ tab: "Presets", selected: {}, split: false }, {
