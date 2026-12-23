@@ -148,9 +148,10 @@ function bundledItems(ctx: ExtensionCommandContext, preset: Preset): Item[] {
     const children = group.rules.map(rule => {
       const choice = selected.get(rule.id);
       const variants = rule.choices.length > 1;
-      const raw = choice?.text ?? (variants
-        ? rule.choices.map((c, i) => (i + 1) + ". " + c.text).join("\n")
-        : rule.choices[0].text);
+      const ruleOptions = variants ? rule.choices.map((c, i) => ({
+        text: (i + 1) + ". " + c.text, label: (i + 1) + ". " + (c.label ?? c.text), selected: c === choice,
+      })) : undefined;
+      const raw = choice?.text ?? ruleOptions?.map(option => option.text).join("\n") ?? rule.choices[0].text;
       const fresh = isNew(rule);
       const value = fresh ? "new" : choice ? choice.label ?? "on" : "off";
       const cycle = () => {
@@ -160,7 +161,7 @@ function bundledItems(ctx: ExtensionCommandContext, preset: Preset): Item[] {
       };
       const action = fresh ? "mark off" : variants ? "cycle" : choice ? "disable" : "enable";
       return { id: "rule:" + rule.id, label: rule.label, value,
-        source: group.path, raw, chars: (choice ?? rule.choices[0]).text.length + 3,
+        source: group.path, raw, ruleOptions, chars: (choice ?? rule.choices[0]).text.length + 3,
         enterLabel: action, enter: cycle, spaceLabel: action, space: cycle };
     });
     const count = group.rules.filter(rule => selected.has(rule.id)).length;

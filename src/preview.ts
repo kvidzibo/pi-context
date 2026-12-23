@@ -1,6 +1,6 @@
 import { DynamicBorder, type ExtensionCommandContext, type ToolInfo } from "@earendil-works/pi-coding-agent";
 import { ScrollView, Text, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
-import { renderList } from "./layout.ts";
+import { renderList, ruleText } from "./layout.ts";
 import { editDescription } from "./description-editor.ts";
 import type { Preset } from "./preferences.ts";
 import { normalizedText } from "./startup.ts";
@@ -15,6 +15,11 @@ export interface Navigation {
   selected: Partial<Record<Tab, string>>;
 }
 export type Action = () => void | Promise<void>;
+export interface RuleOption {
+  text: string;
+  label: string;
+  selected: boolean;
+}
 export interface Item {
   id: string;
   label: string;
@@ -24,6 +29,7 @@ export interface Item {
   enterLabel?: string;
   hint?: string;
   preview?: string;
+  ruleOptions?: RuleOption[];
   description?: { preset: Preset; tool: ToolInfo };
   override?: { delta?: number };
   source: string;
@@ -112,7 +118,8 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
     function read(item: Item, yaml = false) {
       detail = true;
       normalized = yaml;
-      text.setText(safeLines(yaml ? normalizedText(item.raw) : item.raw));
+      text.setText(item.ruleOptions ? ruleText(theme, item.ruleOptions)
+        : safeLines(yaml ? normalizedText(item.raw) : item.raw));
       scroll.scrollToStart();
     }
     function reader(width: number, row: Row) {
