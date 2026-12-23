@@ -485,7 +485,8 @@ test("Bundled Worker applies only to the assigned child, keeping project context
     if (previous === undefined) delete process.env.PI_CONTEXT_ROLE;
     else process.env.PI_CONTEXT_ROLE = previous;
   }
-  child.tools.push({ name: "codemode", description: "full", sourceInfo: { path: "builtin:codemode" } });
+  const names = ["codemode", "read", "bash", "edit", "write"];
+  child.tools.push(...names.map(name => ({ name, description: "full", sourceInfo: { path: "builtin:" + name } })));
   await child.emit("session_start");
   const worker = options();
   await child.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: worker });
@@ -501,8 +502,14 @@ test("Bundled Worker applies only to the assigned child, keeping project context
   assert.equal(input.code, '// @options: {"max_output_tokens":2000}\nreturn 1');
 
   // Copying the example from the worker's tool description should keep its output limit.
-  const messages = [{ role: "system", content: "Base", toolsAdded: [{ name: "codemode", description: "full" }] }];
+  const toolsAdded = names.map(name => ({ name, description: "full", parameters: { type: "object" } }));
+  const messages = [{ role: "system", content: "Base", toolsAdded }];
   const [system] = (await child.emit("context_with_system", { messages })).messages;
+  assert.equal(system.toolsAdded.length, names.length);
+  for (const [i, tool] of toolsAdded.entries()) {
+    assert.notEqual(system.toolsAdded[i].description, "full");
+    assert.deepEqual(system.toolsAdded[i], { ...tool, description: system.toolsAdded[i].description });
+  }
   const example = system.toolsAdded[0].description.match(/^\/\/ @options: (.+)$/m);
   assert.ok(example);
   input.code = example[0] + "\nreturn 1";
