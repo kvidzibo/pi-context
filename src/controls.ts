@@ -37,8 +37,11 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   pi.on("turn_end", footer.refreshUsage);
   pi.on("agent_settled", footer.refreshUsage);
   pi.on("session_compact", footer.refreshUsage);
-  pi.on("session_shutdown", footer.stopWatching);
   let recountVersion = 0;
+  pi.on("session_shutdown", () => {
+    recountVersion++;
+    footer.shutdown();
+  });
   let showSnapshot = false;
   let presets: Preset[] = [];
   let bundles = new Map<string, string>();
@@ -127,6 +130,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   let showStartup = false;
   let table: { id: string | null; data: Breakdown | (() => Breakdown) } | undefined;
   pi.on("session_start", async (event, ctx) => {
+    footer.start();
     table = undefined;
     showStartup = ctx.mode === "tui" && event.reason === "startup" && !pi.getSettings().quietStartup;
     loadout = currentLoadout();

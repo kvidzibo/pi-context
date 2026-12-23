@@ -44,6 +44,7 @@ export function createFooter(settingsPath: string) {
 
   // Idle !commands append directly to the session without a completion event.
   // Check only the leaf ID; never rebuild the projection on an unchanged session.
+  let closed = false;
   let timer: NodeJS.Timeout | undefined;
   let renderedLeaf: string | null;
   function stopWatching() {
@@ -52,21 +53,20 @@ export function createFooter(settingsPath: string) {
   }
   function watch(ctx: ExtensionContext) {
     stopWatching();
-    if (ctx.mode !== "tui" || !tracksUsage()) return;
+    if (closed || ctx.mode !== "tui" || !tracksUsage()) return;
     timer = setInterval(() => {
       try {
         if (ctx.sessionManager.getLeafId() !== renderedLeaf && ctx.isIdle()) render(ctx);
       } catch {
-        // Unlike extension hooks, a timer has no Pi error boundary.
+        // The runner can invalidate every context getter, including ctx.ui.
         stopWatching();
-        ctx.ui.notify("Could not refresh idle context usage. Reopen /pi-context to retry.", "warning");
       }
     }, 500);
     timer.unref();
   }
 
   function render(ctx: ExtensionContext) {
-    if (ctx.mode !== "tui") return;
+    if (closed || ctx.mode !== "tui") return;
     if (tracksUsage()) renderedLeaf = ctx.sessionManager.getLeafId();
     const theme = ctx.ui.theme;
     const v = values(preset, live() ? ctx.getContextUsage() : undefined);
@@ -88,7 +88,11 @@ export function createFooter(settingsPath: string) {
   }
 
   return {
-    stopWatching,
+    start() { closed = false; },
+    shutdown() {
+      closed = true;
+      stopWatching();
+    },
     configure(settings?: Partial<FooterSettings>) {
       stopWatching();
       show = { ...footerDefaults, ...settings };

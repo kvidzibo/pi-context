@@ -5,6 +5,7 @@ import { isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
 import { createEventBus, createCodemodeExtension, createReadToolDefinition, initTheme, SessionManager, type ExtensionAPI, type ExtensionCommandContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import contextInspector from "../src/index.ts";
+import { createFooter } from "../src/footer.ts";
 import { parse } from "yaml";
 import { stripVTControlCharacters } from "node:util";
 import { getKeybindings, setCapabilities, visibleWidth } from "@earendil-works/pi-tui";
@@ -1201,6 +1202,28 @@ test("idle bash output refreshes the footer once without a model turn", async t 
   session.appendMessage(bash);
   t.mock.timers.tick(1000);
   assert.equal(reads, 2);
+});
+
+test("late footer saves and recounts cannot restart a shutdown watcher or access a stale context", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-footer-shutdown-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const footer = createFooter(join(dir, "context-settings.json"));
+  const { ctx } = setup(dir);
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  footer.start();
+  const saving = footer.panel(ctx).items.find(item => item.id === "tokensUsed")!.space!();
+  footer.shutdown();
+  const stale = () => { throw new Error("Stale extension context"); };
+  for (const key of ["sessionManager", "mode", "ui"]) Object.defineProperty(ctx, key, { get: stale });
+  await saving;
+  footer.update(ctx, { name: "Late", difference: 0, percent: 0 });
+  t.mock.timers.tick(1000);
+
+  const next = setup(dir).ctx;
+  footer.start();
+  footer.update(next);
+  for (const key of ["sessionManager", "ui"]) Object.defineProperty(next, key, { get: stale });
+  t.mock.timers.tick(1000);
 });
 
 test("Kitty renders the bundled Layers icon in two cells without moving the text", async t => {
