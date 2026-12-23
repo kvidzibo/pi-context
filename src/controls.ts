@@ -317,14 +317,14 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     get loadout() { return loadout; },
     get active() { return active; },
     get presets() { return presets; },
-    get bundles() { return bundles; },
+    get catalog() { return { presets, bundles }; },
     async refresh(ctx: ExtensionContext) {
       showSnapshot = false;
       await readSettings(ctx);
       await select(ctx);
     },
-    async commit(ctx: ExtensionContext, next: Preset[]) {
-      presets = await saveCatalog(settingsPath, { presets, bundles }, next);
+    async commit(ctx: ExtensionContext, next: Preset[], previous = { presets, bundles }) {
+      presets = await saveCatalog(settingsPath, previous, next);
       await select(ctx);
     },
   };

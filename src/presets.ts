@@ -137,9 +137,12 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
   }
   async function assign(key: string) {
     if (dirty()) throw new Error("Save or discard the draft before assigning a preset.");
-    const next = await pickAssignment(ctx, key, controls);
+    // A model switch can refresh controls while the picker is open. Check
+    // for concurrent edits against the same catalog the user saw.
+    const catalog = controls.catalog;
+    const next = await pickAssignment(ctx, key, catalog);
     if (!next) return;
-    await controls.commit(ctx, next);
+    await controls.commit(ctx, next, catalog);
     draft = structuredClone(key === current ? controls.active : saved());
     folds.clear();
     nav.selected.Presets = "preset:" + (controls.active?.name ?? "Default");

@@ -574,8 +574,17 @@ test("agent assignments override a model only for launches and can revert to mod
   assert.deepEqual((await loadPreferences(path)).presets, presets);
   assert.deepEqual(await launch("pi-child"), parent);
 
-  // Other sessions can update assignments between queued launches.
-  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets, bundledModels: { minimal: ["/agent/pi-child"] } }));
+  // A refresh while the picker is open must not let a stale selection overwrite another session.
+  const updated = JSON.stringify({ version: 1, disabled: [], presets, bundledModels: { minimal: ["/agent/pi-child"] } });
+  app.ctx.ui.select = async () => {
+    await writeFile(path, updated);
+    await app.emit("model_select");
+    return "Worker";
+  };
+  app.previewKeys(...childKeys);
+  await app.command();
+  assert.match(app.notices.at(-1)!, /changed in another session/);
+  assert.equal(await readFile(path, "utf8"), updated);
   assert.notDeepEqual(await launch("pi-child"), parent);
   await writeFile(path, "invalid");
   await assert.rejects(launch("pi-child"), SyntaxError);
