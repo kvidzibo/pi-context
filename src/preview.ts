@@ -118,7 +118,9 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
     function read(item: Item, yaml = false) {
       detail = true;
       normalized = yaml;
-      text.setText(item.ruleOptions ? ruleText(theme, item.ruleOptions)
+      // A compact rule pane may shorten the source. Let it wrap and scroll here.
+      text.setText(item.ruleOptions
+        ? muted("Source: " + terminalSafe(item.source)) + "\n" + ruleText(theme, item.ruleOptions)
         : safeLines(yaml ? normalizedText(item.raw) : item.raw));
       scroll.scrollToStart();
     }
@@ -128,7 +130,8 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
       const header = [
         ...border.render(width),
         (row.item.override ? theme.fg("accent", " Override ·") : "") + accent(" " + terminalSafe(path.join(" › "))),
-        muted(" Source: " + terminalSafe(row.item.source)) + (row.item.state === "off" ? theme.fg("warning", "   ·   Excluded from startup") : ""),
+        ...(row.item.ruleOptions ? [] : [muted(" Source: " + terminalSafe(row.item.source))
+          + (row.item.state === "off" ? theme.fg("warning", "   ·   Excluded from startup") : "")]),
         ...(startup ? [(normalized ? muted("  Original text   ") + accent(theme.bold("[Normalized YAML]"))
           : accent(theme.bold(" [Original text]")) + muted("   Normalized YAML")) + muted("   ·   Tab to switch"), ""] : []),
       ];

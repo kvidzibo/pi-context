@@ -203,7 +203,8 @@ test("rule previews bold only the selected option in the footer, side pane and r
   const panel = await modelPanel(ctx, dir, preset, new Set(["group:git"]));
   const nav: Navigation = { tab: "Instructions", selected: { Instructions: "rule:git/automatic-push-and-pr" }, split: true };
   const git = panel.items.find(item => item.id === "group:git")!;
-  git.children!.find(item => item.id === nav.selected.Instructions)!.source = join("/long/path".repeat(6), "instructions", "git.md");
+  const source = join("/long/path".repeat(6), "instructions", "git.md");
+  git.children!.find(item => item.id === nav.selected.Instructions)!.source = source;
   for (const [rows, columns, split] of [[24, 90, true], [21, 90, true], [14, 100, false]] as const) {
     const menu = await layoutMenu({ ...nav, split }, panel, style, rows);
     const compact = menu.render(columns).join("\n");
@@ -217,7 +218,9 @@ test("rule previews bold only the selected option in the footer, side pane and r
   }
   const menu = await layoutMenu(nav, panel, style, 24);
   menu.handleInput!("v");
-  assert.match(menu.render(90).join("\n"), /2\. Once review passes/);
+  const reader = menu.render(80).map(line => stripVTControlCharacters(line).trim()).join("");
+  assert.ok(reader.includes("Source:") && reader.includes(source), reader);
+  assert.match(reader, /2\. Once review passes/);
 
   nav.selected.Instructions = "rule:git/versioning";
   const short = await layoutMenu({ ...nav, split: false }, panel, style, 14);
