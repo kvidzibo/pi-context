@@ -54,6 +54,8 @@ export interface Preset {
   disabledExtensions: string[];
   /** Restrict worker launches, not interactive Pi sessions. */
   launchExtensions?: "providers";
+  /** Opt in to replacing pi-review's default checks, never its protocol. */
+  reviewMethodology?: "replace";
 }
 
 export function defaultPreset(): Preset {
@@ -98,6 +100,7 @@ export function validPresets(value: unknown, bundledModels: BundleModels = {}): 
     (p.bundledRules === undefined || validBundledRules(p.bundledRules)) &&
     (p.knownBundledRules === undefined || (Array.isArray(p.knownBundledRules) && p.knownBundledRules.every(isEditor))) &&
     (p.launchExtensions === undefined || p.launchExtensions === "providers") &&
+    (p.reviewMethodology === undefined || p.reviewMethodology === "replace") &&
     validAgents(p.agents) &&
     Array.isArray(p.disabledExtensions) && p.disabledExtensions.every((v: unknown) => isEditor(v) && isAbsolute(v)));
 }
