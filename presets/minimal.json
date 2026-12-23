@@ -59,6 +59,7 @@
     "reasoning/verify-current-information",
     "communication/use-local-file-links",
     "communication/number-questions",
+    "communication/brevity",
     "verification/work-around-blockers",
     "verification/verify-in-the-intended-runtime",
     "git/separate-feature-worktrees",
