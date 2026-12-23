@@ -5,11 +5,40 @@ import { parseArgs } from "node:util";
 import {
   createAgentSessionFromServices, createAgentSessionServices, createCodemodeExtension, createMcpExtension,
   createToolSearchExtension, DefaultPackageManager, getAgentDir, SessionManager, SettingsManager,
+  type ExtensionCommandContext, type LoadExtensionsResult,
 } from "@earendil-works/pi-coding-agent";
 import { requestText } from "./capture.ts";
 import { namedPreset, readCatalog } from "./catalog.ts";
 import { startupContext } from "./projection.ts";
 import { real } from "./reload.ts";
+
+// In print mode Pi's built-in /mcp status command waits for background tool
+// registration. Call only that handler, never a replacement or the prompt pipeline.
+async function waitForMcp(loaded: LoadExtensionsResult, ctx: ExtensionCommandContext, warnings: string[]) {
+  const status = loaded.extensions.find(e => e.path === "builtin:mcp")?.commands.get("mcp");
+  if (!status) return;
+  function notify(message: string) {
+    // Don't copy server stderr or configuration values into the projection.
+    if (/^config error:/m.test(message)) warnings.push("Invalid MCP configuration. Check pi mcp list.");
+    for (const [line] of message.matchAll(/^[\w-]+: (?:failed|needs sign-in|disconnected|starting)/gm)) {
+      warnings.push("MCP server " + line + ". Some tools may be missing.");
+    }
+  }
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      status.handler("", { ...ctx, ui: { ...ctx.ui, notify } }),
+      new Promise<void>(resolve => {
+        timer = setTimeout(() => {
+          warnings.push("MCP startup exceeded 10 seconds. Some tools may be missing.");
+          resolve();
+        }, 10_000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export async function exportContext(args: string[]) {
   const { values: { preset: name, model, output } } = parseArgs({ args, options: {
@@ -61,7 +90,9 @@ export async function exportContext(args: string[]) {
       if (modelFallbackMessage) warnings.push(modelFallbackMessage);
       session.agent.streamFunction = () => { throw new Error("Cannot run a model during context export."); };
       await session.bindExtensions({ mode: "print", onError: e => warnings.push(`${e.extensionPath}: ${e.error}`) });
-      const data = await startupContext(loaded.runtime, session.extensionRunner.createCommandContext(), agentDir, preset);
+      const ctx = session.extensionRunner.createCommandContext();
+      await waitForMcp(loaded, ctx, warnings);
+      const data = await startupContext(loaded.runtime, ctx, agentDir, preset);
       data.warnings.push(...warnings);
       const yaml = requestText(data, "YAML");
       if (!output) return yaml;

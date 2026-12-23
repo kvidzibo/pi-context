@@ -58,6 +58,21 @@ test("CLI exports startup YAML with only trusted, preset-enabled extensions", as
   await writeFile(join(agent, "models.json"), JSON.stringify({ providers: { test: {
     baseUrl: "http://127.0.0.1:1/v1", api: "openai-completions", apiKey: "dummy", models: [{ id: "base" }, { id: "chosen" }],
   } } }));
+  // Direct tools arrive asynchronously, after session_start returns.
+  const server = `
+    const lines = require("node:readline").createInterface({ input: process.stdin });
+    lines.on("line", line => {
+      const { id, method } = JSON.parse(line);
+      if (id === undefined) return;
+      const result = method === "initialize"
+        ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "local", version: "1" } }
+        : { tools: [{ name: "query", description: "Test query", inputSchema: { type: "object", properties: {} } }] };
+      console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+    });`;
+  await writeFile(join(agent, "mcp.json"), JSON.stringify({ mcpServers: {
+    local: { command: process.execPath, args: ["-e", server], exposure: "direct" },
+    broken: { command: process.execPath, args: ["-e", "process.exit(1)"], exposure: "direct" },
+  } }));
   await writeFile(join(cwd, "AGENTS.md"), "Example project instructions.");
   await writeFile(join(user, "lookup.ts"), `export default pi => {
     console.log("extension noise");
@@ -86,6 +101,9 @@ test("CLI exports startup YAML with only trusted, preset-enabled extensions", as
   assert.match(spec.messages[0].content, /Example project instructions/);
   assert.equal(spec.messages[1].content, "Startup note");
   assert.ok(spec.messages[0].toolsAdded.some((tool: { name: string }) => tool.name === "lookup"));
+  assert.ok(spec.messages[0].toolsAdded.some((tool: { name: string }) => tool.name === "mcp__local__query"), JSON.stringify(spec.warnings));
+  assert.ok(spec.extensions.find((e: { path: string }) => e.path === "builtin:mcp").declaredTools.includes("mcp__local__query"));
+  assert.match(spec.warnings.join("\n"), /broken: failed/);
   assert.equal(spec.extensions.find((ext: { path: string }) => ext.path === disabled)?.disabledByPreset, true);
   assert.equal(existsSync(join(home, "disabled")), false);
 
