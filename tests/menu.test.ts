@@ -1205,7 +1205,7 @@ test("native menu cycles formats, defaults to a temporary directory, and resets 
   assert.match(directory, new RegExp(`^${tmpdir()}/pi-context-`));
   await assert.rejects(stat(directory), { code: "ENOENT" });
   const menu = app.menus.find(text => text.includes("[Capture]"))!;
-  assert.match(menu, /Request capture +○ Off/);
+  assert.match(menu, /Request capture   │   ○ Off/);
   assert.match(menu, /Unredacted files may contain secrets[\s\S]*Recording +Start recording/);
   assert.match(menu, /File format +Normalized YAML/);
   assert.match(menu, /ALL SESSIONS[\s\S]*Editor command/);
@@ -1231,7 +1231,7 @@ test("native menu cycles formats, defaults to a temporary directory, and resets 
     await app.emit(event);
     app.choose(2);
     await app.command();
-    assert.match(app.menus.at(-1)!, /Request capture +○ Off/);
+    assert.match(app.menus.at(-1)!, /Request capture   │   ○ Off/);
     assert.match(app.menus.at(-1)!, /File format +Normalized YAML/);
     assert.notEqual(app.prefills.at(-1), directory);
     await app.emit("before_provider_request", { payload: { reset: true } });
@@ -1360,7 +1360,7 @@ test("directory editing preserves capture state, saves privately, and reports pa
     app.choose(2, undefined);
     await app.command();
     assert.equal(app.prefills.at(-1), folder);
-    assert.match(app.menus.at(-1)!, /Request capture +○ Off/, "cancelling preserves capture state");
+    assert.match(app.menus.at(-1)!, /Request capture   │   ○ Off/, "cancelling preserves capture state");
 
     app.folder("\n");
     app.choose(2, undefined);
@@ -1458,7 +1458,7 @@ test("the capture bar stops capture or opens the directory with the saved editor
   app.whileOpen(() => app.click(0));
   await app.command();
   assert.equal(app.bar(), undefined);
-  assert.match(app.menus.at(-1)!, /Request capture +○ Off[\s\S]*Start recording[\s\S]*Enter start/, "an open menu follows the bar");
+  assert.match(app.menus.at(-1)!, /Request capture   │   ○ Off[\s\S]*Start recording[\s\S]*Enter start/, "an open menu follows the bar");
   await app.emit("before_provider_request", { payload: {} });
   assert.equal((await readdir(directory)).length, 1, "capture is off after the click");
 
