@@ -135,6 +135,47 @@ test("extensions separate token estimates from declaration and enablement states
   assert.match(render(96), /│.*two tools/);
 });
 
+test("automatic previews use spare width without squeezing the list and follow resizes until toggled", async () => {
+  for (const tab of ["Instructions", "Startup"] as const) {
+    const menu = await layoutMenu({ tab, selected: {} }, {
+      title: "Draft", summary: "", items: [
+        { id: "rule:first", label: "First", source: "fixture", raw: "First excerpt", chars: 100 },
+        { id: "rule:next", label: "Next", source: "fixture", raw: "Next excerpt", chars: 80 },
+      ],
+    });
+    const render = (width: number) => menu.render(width).map(stripVTControlCharacters).join("\n");
+    const threshold = tab === "Instructions" ? 129 : 137;
+    const below = render(threshold - 1);
+    assert.match(below, /\n  First excerpt\n/);
+    const beside = render(threshold);
+    assert.ok(beside.includes(below.split("\n").find(line => line.includes("›"))! + "  │"));
+    assert.match(beside, /│  First excerpt/);
+    assert.match(beside, /p preview below/);
+    assert.equal(beside.match(/fixture/g)?.length, 1);
+    menu.handleInput!("\x1b[B");
+    const next = render(180);
+    assert.match(next, /│  Next excerpt/);
+    assert.equal(next.match(/excerpt/g)?.length, 1);
+    assert.match(render(100), /\n  Next excerpt\n/);
+    assert.equal(render(180), next);
+    menu.handleInput!("p");
+    assert.match(render(180), /\n  Next excerpt\n/);
+    assert.match(render(180), /p side preview/);
+    menu.handleInput!("p");
+    assert.match(render(100), /│  Next excerpt/);
+    assert.match(render(70), /\n  Next excerpt\n/);
+  }
+});
+
+test("automatic side previews keep text visible on short terminals with long paths", async () => {
+  const menu = await layoutMenu({ tab: "Startup", selected: {} }, {
+    title: "Draft", summary: "", items: [
+      { id: "first", label: "First", source: "/folder".repeat(50), raw: "First line\nSecond line\nLast line" },
+    ],
+  }, theme, 16);
+  assert.match(menu.render(140).map(stripVTControlCharacters).join("\n"), /│  First line/);
+});
+
 test("the bundled rule footer follows selection and wraps without duplicating split preview", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-rule-footer-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

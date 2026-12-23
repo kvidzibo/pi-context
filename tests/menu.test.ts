@@ -182,7 +182,7 @@ test("startup table stays out of replacement sessions, quiet startup, non-TUI an
 const currentModelKeys = ["\x1b[F", "\x1b[A", "\x1b[A", "\x1b[A", "\r"];
 const newPresetKeys = ["\x1b[F", "\x1b[A", "\x1b[A", "\x1b[A", "\x1b[A", "\r"];
 
-test("Enter and Space cycle PR policy, update the footer and save only the chosen variant", async t => {
+test("Enter and Space cycle PR policy, update the preview and save only the chosen variant", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-variants-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const app = setup(dir);
@@ -202,7 +202,7 @@ test("Enter and Space cycle PR policy, update the footer and save only the chose
   assert.match(approval, /› +Merge PRs +\d+ +Explicit approval/);
   assert.match(off, /Merge PRs +\d+ +○ Off/);
   for (const view of [fresh, acknowledged, never, approval, off]) {
-    assert.match(view, /1\. Never merge PRs\.\s+2\. Never merge PRs unless explicitly approved by the user\./);
+    assert.match(view, /│  1\. Never merge PRs\.\n.*│  2\. Never merge PRs unless explicitly approved by the user\./);
   }
   const [saved] = (await loadPreferences(join(dir, "context-settings.json"))).presets!;
   assert.ok("agents" in saved);
@@ -226,9 +226,9 @@ test("group toggles skip New rules and save only individually acknowledged choic
   assert.match(screens, /▸ Development +· +6 new +\d+ +0\/6/);
   assert.match(screens, /Smallest correct change +16 +○ New/);
   assert.match(screens, /Visual drafts +\d+ +○ New/);
-  assert.match(screens, /▾ Development +· +5 new +\d+ +0\/6\s+› +Smallest correct change +16 +○ Off/);
+  assert.match(screens, /▾ Development +· +5 new +\d+ +0\/6.*\n +› +Smallest correct change +16 +○ Off/);
   assert.match(screens, /› +▾ Development +· +5 new +\d+ +1\/6/);
-  assert.match(screens, /▾ Development +· +5 new +\d+ +1\/6\s+› +Smallest correct change +16 +● On/);
+  assert.match(screens, /▾ Development +· +5 new +\d+ +1\/6.*\n +› +Smallest correct change +16 +● On/);
   assert.doesNotMatch(screens, /Inspect the implementation +\d+ +(○ Off|● On)/);
   assert.match(screens, /Make the smallest correct change\. Preserve unrelated work\./);
   const settings = join(dir, "context-settings.json");
@@ -1272,7 +1272,7 @@ test("presets open first and split preview and tab navigation share selection", 
   const app = setup(dir);
   app.previewKeys("\t", "p", "\t", "\t", "\t", "\t", "\t", "\t", "\t", "p");
   await app.command();
-  const [presets, startup, split, model, extensions, capture, live, settings, , back, full] = app.menus;
+  const [presets, startup, below, model, extensions, capture, live, settings, , back, restored] = app.menus;
   assert.match(settings, /\[Settings\][\s\S]*Bottom bar/);
   assert.match(live, /\[Live\][\s\S]*No messages in context/);
   assert.doesNotMatch(live, /hide preview|↑↓ move/);
@@ -1284,16 +1284,16 @@ test("presets open first and split preview and tab navigation share selection", 
   assert.match(startup, /\[Startup\].*Instructions.*Extensions.*Capture/);
   assert.match(startup, /≈ 4 tokens/);
   assert.match(startup, /━━/);
-  assert.match(startup, /\n  Startup rules\n/);
-  assert.match(split, /│.*Startup rules/);
-  assert.doesNotMatch(split, /\n  Startup rules\n/);
+  assert.match(startup, /│.*Startup rules/);
+  assert.doesNotMatch(startup, /\n  Startup rules\n/);
+  assert.match(below, /\n  Startup rules\n/);
   assert.match(model, /\[Instructions\]/);
   assert.match(model, /SHARED FOLDERS/);
   assert.match(extensions, /\[Extensions\]/);
   assert.match(extensions, /Global Pi settings[\s\S]*after \/reload/);
   assert.match(capture, /\[Capture\]/);
-  assert.equal(back, split);
-  assert.equal(full, startup);
+  assert.equal(back, below);
+  assert.equal(restored, startup);
 });
 
 test("Live uses the active preset and projected messages without editing the session or preset", async t => {

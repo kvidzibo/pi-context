@@ -10,7 +10,7 @@ export const tabs = ["Presets", "Startup", "Instructions", "Extensions", "Captur
 export type Tab = typeof tabs[number];
 export interface Navigation {
   tab: Tab;
-  split: boolean;
+  split?: boolean; // Unset until p overrides the responsive layout.
   live?: { split: boolean; flat: boolean; expanded: Set<string> };
   selected: Partial<Record<Tab, string>>;
 }
@@ -95,6 +95,7 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
     let detail = false;
     let normalized = false;
     let height = 1;
+    let split = false;
     const select = (at: number) => {
       index = Math.max(0, Math.min(rows.length - 1, at));
       nav.selected[nav.tab] = rows[index]?.item.id;
@@ -165,6 +166,7 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
         const list = renderList({ theme, nav, tabs, panel, rows, index, expanded, max, width,
           available: tui.terminal.rows - 4 - 2 * edges.length });
         height = list.height;
+        split = list.split;
         return [...edges, ...list.lines, ...edges].map(line => fit(line, width));
       },
       invalidate() { border.invalidate(); text.invalidate(); },
@@ -194,7 +196,7 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
         else if (matchesKey(data, "p") && item) {
           if (tui.terminal.columns < 80) read(item);
           else if (panel.live && nav.live) nav.live.split = !nav.live.split;
-          else nav.split = !nav.split;
+          else nav.split = !(nav.split ?? split);
         } else if (matchesKey(data, "s") && panel.live && item) return done(panel.live.sort);
         else if (matchesKey(data, "e") && item?.description && panel.save) {
           return activate(() => editDescription(ctx, item, panel, tabs));

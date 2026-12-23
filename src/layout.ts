@@ -72,7 +72,8 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   const { tab } = nav;
   const current = rows[index]?.item;
   const live = panel.live;
-  const split = current && (live ? nav.live?.split : nav.split) && width >= 80;
+  const isRule = tab === "Instructions" && current?.id.startsWith("rule:");
+  const hasExcerpt = tab === "Startup" || isRule;
   // Size settings and assignments by their content so long paths and model IDs
   // can use spare space. Four cells each for cursor/margin and the column gap.
   const assignment = (id: string) => id.startsWith("model:") || isRole(id) || id === "assign";
@@ -95,10 +96,12 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
 
   const room = Math.max(1, width - 4);
   const summaryWidth = Math.min(room, limit);
-  // Keep the list in place when there is room for a 60–80 column preview.
-  // On smaller screens share the available width, favoring the list.
   const gutter = 5;
-  const left = split ? Math.min(summaryWidth, Math.max(room - gutter - 60, Math.floor(room * 0.57))) : summaryWidth;
+  // Move existing excerpts only if the full list and a readable pane fit.
+  // Explicit previews can still share a narrower screen, favoring the list.
+  const autoSide = hasExcerpt && room - summaryWidth - gutter >= 40;
+  const split = !!current && width >= 80 && (live ? !!nav.live?.split : nav.split ?? autoSide);
+  const left = split && !autoSide ? Math.min(summaryWidth, Math.max(room - gutter - 60, Math.floor(room * 0.57))) : summaryWidth;
   const right = split ? Math.min(80, room - left - gutter) : 0;
   const inner = split ? left + gutter + right : left;
 
@@ -211,9 +214,9 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   const note = current?.inherited ? "Excluded by parent. Restore the parent first."
     : current?.state === "mixed" ? "Partial: some items in this group are excluded."
     : current?.state === "off" ? "Excluded from startup. The source text is unchanged."
-    : panel.note ?? current?.hint ?? panel.hint ?? (current ? shortPath(current.source) : "No entries.");
-  const showRule = !split && tab === "Instructions" && current?.id.startsWith("rule:");
-  const footer = showRule && !panel.note ? [] : wrapTextWithAnsi(muted(terminalSafe(note)), inner).slice(0, 2);
+    : panel.note ?? current?.hint ?? panel.hint ?? (!current ? "No entries." : split && hasExcerpt ? undefined : shortPath(current.source));
+  const showRule = !split && isRule;
+  const footer = !note || (showRule && !panel.note) ? [] : wrapTextWithAnsi(muted(terminalSafe(note)), inner).slice(0, 2);
   // Wrap between shortcuts, never between a key and its action.
   const keys: string[] = [];
   function shortcuts(...pairs: [string, string | undefined][]) {
@@ -236,7 +239,8 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   } else {
     shortcuts(["s", live && current && (live.flat ? "group by source" : "largest first")], ["e", current?.description && "edit description"], ["Enter", enter], ["Space", current?.space && current.spaceLabel],
       ["Ctrl+S", panel.save && (panel.saveLabel ?? "save preset")], ["a", panel.actions && (panel.actionsLabel ?? "actions")]);
-    const previewLabel = width < 80 ? "full view" : split ? "hide preview" : "preview";
+    const previewLabel = width < 80 ? "full view" : hasExcerpt ? (split ? "preview below" : "side preview")
+      : split ? "hide preview" : "preview";
     shortcuts(["↑↓", current && "move"], ["Tab", "section"], ["p", current && previewLabel],
       ["v", current && width >= 80 ? "full view" : undefined], ["Esc", panel.back ? panel.backLabel ?? "presets" : "close"]);
   }
@@ -304,6 +308,8 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   if (split && current) {
     info.push(accent(theme.bold(fit(terminalSafe(current.label), right))),
       ...wrapTextWithAnsi(muted(terminalSafe(current.source)), right), "");
+    // On short screens don't let the source path crowd out the excerpt.
+    if (hasExcerpt && !current.ruleOptions) info.splice(Math.max(0, maxCount - 2));
     // Reserve space for each choice. Shorten the path before hiding it;
     // the full source is always available in the reader.
     if (current.ruleOptions && maxCount - info.length <= current.ruleOptions.length) {
@@ -329,5 +335,5 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   }
   const position = body.length > height ? `  ${index + 1} of ${rows.length}` : "";
   lines.push(dim("─".repeat(Math.max(0, inner - position.length))) + muted(position), ...footer);
-  return { lines: lines.map(line => "  " + line), height };
+  return { lines: lines.map(line => "  " + line), height, split };
 }

@@ -22,7 +22,7 @@ Requires Node.js 22.19+ and Pi 1.5.0+. Restart Pi after installing. After editin
 
 ## Usage
 
-Run **`/pi-context`** to open Presets. **Tab** and **Shift+Tab** switch sections. **↑/↓** move, **p** toggles the side preview (at least 80 columns; opens the reader on narrower terminals), **v** reads the full selection, and **Esc** goes back or closes. The side preview follows the selection across tabs. Live has a separate preview, on by default.
+Run **`/pi-context`** to open Presets. **Tab** and **Shift+Tab** switch sections. **↑/↓** move, **p** toggles the side preview (at least 80 columns; opens the reader on narrower terminals), **v** reads the full selection, and **Esc** goes back or closes. Startup and bundled rules preview on the right when at least 40 columns remain beside the full list, otherwise below it. A manual **p** choice carries across tabs until you close the menu. Live has a separate preview, on by default.
 
 ### Startup breakdown
 
@@ -115,7 +115,7 @@ The total estimates remaining text and serialized declarations at roughly four c
 
 The source/section tree shows initial system instructions, tool declarations, and extension-message text before the first user message—not conversation history. An unmarked branch is included. **Partial** means some descendants are excluded. **Excluded** marks an explicit exclusion; **Inherited** means a parent is excluded. Parent exclusions cover descendants; enable the parent before changing an inherited exclusion. Tool declarations are selectable only as whole tools; their schemas are read-only. Fenced code blocks and indented examples do not create heading or source boundaries. If an unterminated fence contains source tags, or a fence crosses file-closing/opening tags, the range is labeled **Unsplit context (ambiguous source delimiters)**: it can be read or excluded as a whole, but granular exclusions are not applied to guessed file boundaries.
 
-- Highlight a branch to preview its text below the list, including excluded content. For tools with description overrides, the preview shows the replacement. **p** moves the preview to the side on wide terminals.
+- Highlight a branch to preview its text, including excluded content. For tools with description overrides, the preview shows the replacement. **p** switches between the side and bottom previews.
 - **Enter** expands/collapses a branch, or reads a leaf. **→** opens a branch or moves into it; **←** collapses it or moves to its parent. Configured Pi tree-fold keys also work.
 - **Space** on a named preset disables/restores the selected branch. Restoring a parent preserves its individually disabled descendants.
 - **v** reads the full original branch, with its source and breadcrumb. **Tab** switches between original text and normalized YAML. Both are read-only views of the selected source, **including disabled text**, not the filtered request.
@@ -135,19 +135,19 @@ On a named preset, press **a** for the following actions:
 
 ### Tool description overrides
 
-**Override** marks presets, tool groups and tools with a description override in the current projection. The startup table and Startup tab show the estimated token change beside the badge when space permits. Group changes compare the same included tools, so exclusions don’t count as description savings. Press **p** on a collapsed Startup group to preview replacements on wide terminals. **v** still shows the originals. In a preset’s Extensions tab, the badge refers to Startup; live token counts still describe the registered tools.
+**Override** marks presets, tool groups and tools with a description override in the current projection. The startup table and Startup tab show the estimated token change beside the badge when space permits. Group changes compare the same included tools, so exclusions don’t count as description savings. Highlight a collapsed Startup group to preview replacements. **v** still shows the originals. In a preset’s Extensions tab, the badge refers to Startup; live token counts still describe the registered tools.
 
 In a named preset’s **Startup** tab, expand a tool group, select an included tool and press **e**. Edit the description the model sees without changing the tool’s parameters, grammar or execution. **Tab** switches between editing and scrolling the original (one pane at a time below 80 columns). The estimates update as you type.
 
 - **Enter** inserts a line. **F3** clears the editor. **F4** restores the registered description, removing the override when saved.
 - **Ctrl+Enter** or **F2** applies the edit to the draft. **Ctrl+S** saves the entire preset. **Esc** cancels the current edit.
-- **Override** marks edited tools. **p** previews the replacement on wide terminals; **v** still reads the original declaration. Restoring an excluded tool retains its override.
+- **Override** marks edited tools. The preview shows the replacement; **v** still reads the original declaration. Restoring an excluded tool retains its override.
 
 Overrides are stored in `context-settings.json` by tool name and registered source path. They apply after exact exclusions on normal requests, including tool follow-ups. Pi’s appended Codemode return hints and older inline nested tool catalog are preserved. Other dynamically rewritten descriptions, tool listings in the prompt and tool discovery results are not replaced. Projected counts use the registered declarations, not provider-specific metadata. Review overrides after tool updates: the same name and path keep the replacement even when the registered documentation changes.
 
 ### Instructions
 
-**Bundled rules** are off by default. Edit a named preset, open **Instructions** and press **Enter** to expand a [group](instructions/): Development, Reasoning, Communication, Verification, Git, Environment, [Security](instructions/security.md), Delegation or [Worker](instructions/worker.md). Highlight a rule to read its text below the list, or press **v** for the full text. **p** toggles a side preview on wide terminals. The token estimate is for the entire row, even when off; the preset total reflects your selections. Enabling automatic merges, pushes, or version bumps asks for confirmation.
+**Bundled rules** are off by default. Edit a named preset, open **Instructions** and press **Enter** to expand a [group](instructions/): Development, Reasoning, Communication, Verification, Git, Environment, [Security](instructions/security.md), Delegation or [Worker](instructions/worker.md). Highlight a rule to preview it beside or below the list, or press **v** for the full text. The token estimate is for the entire row, even when off; the preset total reflects your selections. Enabling automatic merges, pushes, or version bumps asks for confirmation.
 
 **New** rules are disabled. Press **Enter** or **Space** on a **New** rule to mark it **Off** without enabling it. Press again to enable it. Reading or previewing a rule leaves it **New**. **Ctrl+S** saves your choices per preset.
 
