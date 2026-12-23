@@ -45,7 +45,7 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
     const codemode = path === "builtin:codemode" && tools.some(t => t.name === "codemode");
     if (codemode) children.push(outputLimitItem(ctx, preset));
     const state = codemode ? "built-in" : !resource ? "read-only" : preset && !resource.enabled ? "off in Pi" : resource.enabled && !off ? "on" : "off";
-    const toggle = preset ? resource?.enabled ? () => {
+    const toggle = preset ? resource && (resource.enabled || off) ? () => {
       preset.disabledExtensions = off ? preset.disabledExtensions.filter(p => p !== key) : [...preset.disabledExtensions, key];
     } : undefined : resource && toggles ? async () => {
       const verb = resource.enabled ? "Disable" : "Enable";
@@ -54,14 +54,15 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
       await toggles.set(resource, !resource.enabled);
       ctx.ui.notify("Extension settings saved. Run /reload to apply.", "info");
     } : undefined;
-    return { id: path, label: extensionName(path), source: path, value: state, chars: toolChars, children,
+    const forget = state === "off in Pi" && off;
+    return { id: path, label: extensionName(path) + (forget ? " · saved exclusion" : ""), source: path, value: state, chars: toolChars, children,
       raw: children.map(child => child.label + "   " + (child.chars !== undefined ? "≈ " + tokens(child.chars) : child.value)).join("\n") || "No registered tools.",
-      space: toggle, spaceLabel: state === "on" ? "disable" : "enable" };
+      space: toggle, spaceLabel: forget ? "forget exclusion" : state === "on" ? "disable" : "enable" };
   });
   // A removed package or changed symlink is no longer a toggle, but its
   // saved exclusion must remain removable without editing JSON.
   for (const path of preset?.disabledExtensions ?? []) {
-    if (entries.get(path)?.resource?.enabled) continue;
+    if (entries.get(path)?.resource) continue;
     items.push({ id: "stale:" + path, label: extensionName(path) + " · saved exclusion", value: "unavailable",
       source: path, raw: path, spaceLabel: "forget", space: () => {
         if (preset) preset.disabledExtensions = preset.disabledExtensions.filter(p => p !== path);

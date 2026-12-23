@@ -11,34 +11,44 @@ export interface Toggles {
 
 const TYPES = ["extensions", "skills", "prompts", "themes"] as const;
 
+export async function resolveUserResources(cwd: string, agentDir: string, settingsManager: SettingsManager) {
+  const [failure] = settingsManager.drainErrors();
+  if (failure) throw failure.error;
+  const resolved = await new DefaultPackageManager({ cwd, agentDir, settingsManager }).resolve(async () => "skip");
+  const states = new Map(TYPES.flatMap(type => resolved[type].map(r => [`${type}:${r.path}`, r.enabled] as const)));
+  return { resources: resolved.extensions.filter(r => r.metadata.scope === "user"), states };
+}
+
+export function extensionFilter(resource: ResolvedResource, agentDir: string) {
+  const { metadata, path } = resource;
+  const packaged = metadata.origin === "package";
+  return {
+    source: packaged ? metadata.source : undefined,
+    pattern: relative(metadata.baseDir ?? (packaged ? dirname(path) : agentDir), path),
+  };
+}
+
 /** Same `+path` / `-path` entries that `pi config` writes, so both tools stay interchangeable. */
 export async function loadToggles(cwd: string, agentDir: string): Promise<Toggles> {
   // Project settings are left to `pi config --local`: they need a trust decision.
   const open = () => SettingsManager.create(cwd, agentDir, { projectTrusted: false });
-  const resolve = async (settings = open()) => {
-    const resolved = await new DefaultPackageManager({ cwd, agentDir, settingsManager: settings }).resolve(async () => "skip");
-    const states = new Map(TYPES.flatMap((type) => resolved[type].map((resource) => [`${type}:${resource.path}`, resource.enabled] as const)));
-    return { resolved, states };
-  };
-  let { states, resolved } = await resolve();
+  let { states, resources } = await resolveUserResources(cwd, agentDir, open());
   return {
-    resources: resolved.extensions.filter((resource) => resource.metadata.scope === "user"),
+    resources,
     async set(resource, enabled) {
-      const { metadata } = resource;
+      const { source, pattern } = extensionFilter(resource, agentDir);
       const global = open().getGlobalSettings();
       const extensions = global.extensions ?? [];
       const packages: PackageSource[] = global.packages ?? [];
       let entries = extensions;
-      let pattern = relative(metadata.baseDir ?? agentDir, resource.path);
       type Change = { extensions: string[] } | { packages: PackageSource[] };
       let change = (updated: string[]): Change => ({ extensions: updated });
-      if (metadata.origin === "package") {
-        const index = packages.findIndex((pkg) => (typeof pkg === "string" ? pkg : pkg.source) === metadata.source);
-        if (index === -1) throw new Error(`package ${metadata.source} is not in user settings`);
+      if (source !== undefined) {
+        const index = packages.findIndex((pkg) => (typeof pkg === "string" ? pkg : pkg.source) === source);
+        if (index === -1) throw new Error(`package ${source} is not in user settings`);
         const pkg = packages[index];
         const filters = typeof pkg === "string" ? { source: pkg } : pkg;
         entries = filters.extensions ?? [];
-        pattern = relative(metadata.baseDir ?? dirname(resource.path), resource.path);
         change = (updated) => {
           const { extensions: _, ...rest } = filters;
           const next = updated.length || filters.extensions?.length === 0 ? { ...rest, extensions: updated } : rest;
@@ -54,7 +64,7 @@ export async function loadToggles(cwd: string, agentDir: string): Promise<Toggle
         const patch = change(updated);
         // Never persist a trial: even restoring an absent setting as [] changes the file.
         const trial = SettingsManager.inMemory({ ...global, ...patch }, { projectTrusted: false });
-        const candidate = await resolve(trial);
+        const candidate = await resolveUserResources(cwd, agentDir, trial);
         if (candidate.states.get(key) !== enabled || candidate.states.size !== states.size ||
           [...states].some(([path, state]) => path !== key && candidate.states.get(path) !== state)) continue;
 

@@ -1043,6 +1043,51 @@ test("a failed first-request preset projection cannot bypass filtering", async t
   assert.match(app.notices.at(-1)!, /prompt unavailable/);
 });
 
+test("global apply previews only saved changes, defaults to cancel and suppresses warnings only after restart", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-global-ui-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, "extensions"));
+  const probe = join(dir, "extensions", "probe.ts");
+  await writeFile(probe, "export default () => {};");
+  const preset = { name: "Light", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [probe] };
+  const settings = join(dir, "settings.json");
+  const context = join(dir, "context-settings.json");
+  const saved = JSON.stringify({ version: 1, disabled: [], presets: [preset] });
+  await writeFile(context, saved);
+  const app = setup(dir);
+  await app.emit("session_start");
+  let confirm = false;
+  const prompts: string[] = [];
+  app.ctx.ui.select = async (prompt, choices) => {
+    if (prompt.startsWith("Manage preset")) return choices.find(c => c === "Apply extension settings globally");
+    prompts.push(prompt);
+    return choices[0] === "Cancel" && confirm ? choices[1] : choices[0];
+  };
+  for (confirm of [false, true]) {
+    app.previewKeys("\x1b[B", "\x1b[B", "a");
+    await app.command();
+    assert.ok(prompts.at(-1)?.includes("Disable: " + probe));
+    if (!confirm) await assert.rejects(stat(settings), /ENOENT/);
+  }
+  assert.ok(app.statuses.has("pi-context-preset"));
+  assert.deepEqual(JSON.parse(await readFile(settings, "utf8")).extensions, ["-extensions/probe.ts"]);
+  const fresh = setup(dir);
+  await fresh.emit("session_start");
+  assert.ok(!fresh.statuses.has("pi-context-preset"));
+  fresh.ctx.ui.select = async (prompt, choices) => {
+    if (prompt === "Presets") return choices.find(c => c === "Restore previous extension settings");
+    prompts.push(prompt);
+    return choices[1];
+  };
+  fresh.previewKeys("\x1b[A", "a"); // Restore from Default, independent of preset ownership.
+  await fresh.command();
+  assert.ok(prompts.at(-1)?.includes("Remove exclusion: " + probe));
+  assert.deepEqual(JSON.parse(await readFile(settings, "utf8")), {});
+  assert.equal(await readFile(context, "utf8"), saved);
+  await fresh.emit("session_start");
+  assert.ok(fresh.statuses.has("pi-context-preset"));
+});
+
 test("the reload warning remains when returning to Default clears the preset delta", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-pending-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

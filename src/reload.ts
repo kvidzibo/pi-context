@@ -56,7 +56,7 @@ export async function reloadExtensions(ctx: ExtensionCommandContext, pi: Extensi
       return { ...result, extensions: result.extensions.filter(resource => {
         const path = real(resource.path);
         if (resource.metadata.scope !== "user" || !disabled.includes(path)) return true;
-        suppressed.add(path);
+        if (resource.enabled) suppressed.add(path);
         return false;
       }) };
     };

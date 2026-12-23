@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { globalExtensionPlan, hasExtensionUndo } from "../src/global-extensions.ts";
 import { loadToggles } from "../src/toggle.ts";
 
 test("a rejected top-level toggle leaves settings without an extensions key untouched", async t => {
@@ -58,4 +60,74 @@ test("The Pi package resolver disables and re-enables user extensions and packag
   assert.equal(saved().theme, "dark");
   for (const resource of on) await toggles.set(resource, true);
   assert.deepEqual(await states(), initial);
+});
+
+test("a global preset skips manual exclusions, projects and itself; fresh Pi loaders honor the filters and undo", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "pi-global-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const agent = join(cwd, "agent");
+  const pkg = join(cwd, "pkg");
+  const dir = join(agent, "extensions");
+  const project = join(cwd, ".pi", "extensions");
+  for (const folder of [dir, pkg, project]) mkdirSync(folder, { recursive: true });
+  const self = join(dir, "self.ts"), off = join(dir, "off.ts"), local = join(dir, "local.ts");
+  const one = join(pkg, "one.ts"), two = join(pkg, "two.ts"), other = join(pkg, "other.ts");
+  const untrusted = join(project, "untrusted.ts");
+  for (const file of [self, local, off, one, two, other, untrusted]) writeFileSync(file, "export default () => {};");
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "pkg", pi: { extensions: ["one.ts", "two.ts", "other.ts"] } }));
+  const path = join(agent, "settings.json");
+  const initial = { theme: "dark", extensions: ["-extensions/off.ts", "+extensions/local.ts"], packages: [pkg] };
+  writeFileSync(path, JSON.stringify(initial));
+  const saved = () => JSON.parse(readFileSync(path, "utf8"));
+  const plan = (paths?: string[]) => globalExtensionPlan(cwd, agent, new Set([self]), paths);
+  async function loaded() {
+    const settingsManager = SettingsManager.create(cwd, agent, { projectTrusted: false });
+    const loader = new DefaultResourceLoader({ cwd, agentDir: agent, settingsManager });
+    await loader.reload();
+    assert.deepEqual(loader.getExtensions().errors, []);
+    return loader.getExtensions().extensions.map(r => r.resolvedPath).sort();
+  }
+  assert.equal(await plan([off, untrusted, self]), undefined);
+  const apply = await plan([local, off, one, two, self, untrusted, join(dir, "missing.ts")]);
+  assert.deepEqual(apply!.paths.toSorted(), [one, two, local].sort());
+  assert.deepEqual(saved(), initial);
+  await apply!.save();
+  assert.ok(hasExtensionUndo(cwd, agent));
+  assert.deepEqual(await loaded(), [self, other].sort());
+  assert.deepEqual(saved().extensions, [...initial.extensions, "-extensions/local.ts"]);
+  await assert.rejects(plan([other]), /Restore previous/);
+  const applied = saved();
+  applied.theme = "light";
+  applied.extensions.push("-extensions/new.ts");
+  writeFileSync(path, JSON.stringify(applied));
+  const restore = await plan();
+  assert.deepEqual(restore!.paths.toSorted(), apply!.paths.toSorted());
+  await restore!.save();
+  assert.deepEqual(saved(), { theme: "light", extensions: [...initial.extensions, "-extensions/new.ts"], packages: [pkg] });
+  assert.deepEqual(await loaded(), [local, self, one, two, other].sort());
+  assert.equal(await plan(), undefined);
+});
+
+test("a global preview refuses settings and discovery races without a partial write", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "pi-preview-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const agent = join(cwd, "agent");
+  const dir = join(agent, "extensions");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "local.ts");
+  writeFileSync(file, "export default () => {};");
+  const path = join(agent, "settings.json");
+  const plan = () => globalExtensionPlan(cwd, agent, new Set(), [file]);
+  const first = await plan();
+  assert.throws(() => readFileSync(path), /ENOENT/);
+  const change = '{"theme":"light"}';
+  writeFileSync(path, change);
+  await assert.rejects(first!.save(), /settings changed/);
+  const second = await plan();
+  writeFileSync(join(dir, "new.ts"), "export default () => {};");
+  await assert.rejects(second!.save(), /other resources/);
+  assert.equal(readFileSync(path, "utf8"), change);
+  await (await plan())!.save();
+  await (await globalExtensionPlan(cwd, agent, new Set()))!.save();
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { theme: "light" });
 });
