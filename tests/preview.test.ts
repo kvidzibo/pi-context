@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { initTheme, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, visibleWidth, type Component } from "@earendil-works/pi-tui";
-import { preview, type Navigation } from "../src/preview.ts";
+import { preview, tabs, type Navigation, type Panel } from "../src/preview.ts";
+import { roleKey } from "../src/roles.ts";
 import { modelPanel } from "../src/models.ts";
 import { defaultPreset } from "../src/preferences.ts";
 import { startupPanel } from "../src/tree.ts";
@@ -14,6 +15,100 @@ import { branches, flatten } from "../src/startup.ts";
 
 initTheme("dark");
 const theme = { fg: (_: string, s: string) => s, bg: (_: string, s: string) => s, bold: (s: string) => s };
+
+async function layoutMenu(nav: Navigation, panel: Panel) {
+  let menu!: Component;
+  const terminal = { columns: 252, rows: 34 };
+  const ctx = { ui: { custom: async (factory: any) => {
+    menu = factory({ terminal, requestRender() {} }, theme, getKeybindings(), () => {});
+  } } } as unknown as ExtensionCommandContext;
+  await preview(ctx, nav, panel);
+  return menu;
+}
+
+test("wide menus keep the selection and summary compact when preview opens", async () => {
+  for (const tab of tabs) {
+    const nav: Navigation = { tab, selected: {}, split: false };
+    if (tab === "Live") nav.live = { split: false, expanded: new Set(), flat: false };
+    const menu = await layoutMenu(nav, {
+      title: "Summary", summary: "42 tokens",
+      live: nav.live && { total: 42, percent: 25, flat: false, sort() {} },
+      items: [{ id: "sample", label: "Sample 界", value: "on", source: "fixture", raw: "Details",
+        chars: tab === "Capture" || nav.live ? undefined : 168, liveTokens: nav.live && 42 }],
+    });
+    const render = (width: number) => {
+      const lines = menu.render(width).map(stripVTControlCharacters);
+      assert.ok(lines.every(line => visibleWidth(line) <= width), `${tab} at ${width}`);
+      return { header: lines.find(s => s.includes("Summary"))!, row: lines.find(s => s.includes("›"))!, lines };
+    };
+    const wide = render(252);
+    assert.ok(visibleWidth(wide.row) <= 102 && wide.row.includes("Sample 界"), tab);
+    assert.ok(visibleWidth(wide.header) <= 102 && wide.header.includes("42 tokens"), tab);
+    if (nav.live) assert.match(wide.header, /█.*25.0% used/);
+    else assert.match(wide.header, /Summary   │   42 tokens/);
+    menu.handleInput!("p");
+    const split = render(252);
+    assert.equal(split.header, wide.header);
+    assert.ok(split.row.startsWith(wide.row + "  │  "), tab);
+    assert.ok(split.lines.some(line => line.includes("│  Details")), tab);
+    for (const width of [48, 80, 104]) assert.match(render(width).row, /Sample 界/);
+  }
+});
+
+test("assignment headings and values share a display column across model and agent rows", async () => {
+  const model = "provider/model-界-long-4-5";
+  const menu = await layoutMenu({ tab: "Presets", selected: {}, split: false }, {
+    title: "Active preset", summary: model, items: [
+      { section: ["Model assignments", "Preset"], id: "model:" + model, label: model, badge: "current", value: "Minimal", source: "", raw: "" },
+      { section: ["Agent assignments", "Preset"], id: roleKey("pi-child"), label: "pi-child", value: "Use model assignment", source: "", raw: "" },
+    ],
+  });
+  const lines = menu.render(252).map(stripVTControlCharacters);
+  const columns = lines.flatMap(line => {
+    const start = line.search(/\bPreset\b|Minimal|Use model assignment/);
+    return start < 0 ? [] : [visibleWidth(line.slice(0, start))];
+  });
+  assert.deepEqual(columns, Array(4).fill(visibleWidth("     " + model + "  Current    ")));
+
+  // A long agent fallback must not squeeze the current model on a different row.
+  for (const width of [55, 56, 64]) assert.ok(menu.render(width).some(line => line.includes(model + "  Current")));
+  menu.handleInput!("p");
+  assert.ok(menu.render(104).some(line => line.includes(model + "  Current")));
+});
+
+test("Capture keeps the full destination when it fits, including long temporary roots", async () => {
+  const folder = "/tmp/pi-context-" + "a".repeat(36);
+  const destination = { id: "directory", label: "Save to", value: folder, source: "", raw: "" };
+  const menu = await layoutMenu({ tab: "Capture", selected: {}, split: false }, {
+    title: "Request capture", summary: "○ Off", items: [
+      destination, { id: "output", label: "File format", value: "Normalized YAML", source: "", raw: "" },
+    ],
+  });
+  for (const width of [80, 252]) {
+    if (width === 252) destination.value = "/private/var/folders/" + "x".repeat(35) + folder;
+    const lines = menu.render(width);
+    const start = lines.find(line => line.includes("Save to"))!.indexOf(destination.value);
+    assert.ok(start > 0 && start < 32);
+    assert.equal(lines.find(line => line.includes("File format"))!.indexOf("Normalized YAML"), start);
+  }
+});
+
+test("Instructions uses available space for long shared-folder paths", async () => {
+  const root = "/tmp/" + "long-root-".repeat(6);
+  const items = [
+    { id: "rulesDir", label: "Rule files", value: root + "/model-rules", source: "", raw: "" },
+    { id: "agentsDir", label: "AGENTS.md replacements", value: root + "/model-agents", source: "", raw: "" },
+  ];
+  const menu = await layoutMenu({ tab: "Instructions", selected: {}, split: false }, {
+    title: "Instructions", summary: "", items,
+  });
+  for (const width of [120, 252]) {
+    const lines = menu.render(width);
+    for (const item of items) {
+      assert.ok(lines.some(line => line.includes(item.label) && line.includes(item.value)), item.id);
+    }
+  }
+});
 
 test("extensions separate token estimates from declaration and enablement states", async () => {
   const nav: Navigation = { tab: "Extensions", selected: {}, split: false };

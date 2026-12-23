@@ -3,6 +3,7 @@ import { sep } from "node:path";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { terminalSafe } from "./capture.ts";
+import { isRole } from "./roles.ts";
 import type { Navigation, Panel, Row, Tab } from "./preview.ts";
 
 export const tokens = (chars: number) => Math.ceil(chars / 4).toLocaleString("en-US");
@@ -11,6 +12,10 @@ export function overrideBadge(theme: Pick<Theme, "fg">, delta: number | undefine
   return theme.fg(delta && delta > 0 ? "warning" : "success", label.length <= room ? label : "Override");
 }
 
+const listWidths: Record<Tab, number> = {
+  Presets: 100, Startup: 88, Live: 92, Instructions: 80, Extensions: 80, Capture: 84,
+};
+const currentBadge = "  Current";
 const home = homedir() + sep;
 const shortPath = (path: string) => path.startsWith(home) ? "~" + sep + path.slice(home.length) : path;
 const fit = (s: string, width: number) => truncateToWidth(s, Math.max(1, width), "…");
@@ -55,11 +60,44 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   const dim = (s: string) => theme.fg("dim", s);
   const { tab } = nav;
   const current = rows[index]?.item;
-  const inner = Math.max(1, width - 4);
   const live = panel.live;
   const split = (live ? nav.live?.split : nav.split) && width >= 80;
-  const left = split ? Math.floor(inner * (live ? 0.54 : 0.46)) : inner;
-  const right = inner - left - 5;
+  // Size settings and assignments by their content so long paths and model IDs
+  // can use spare space. Four cells each for cursor/margin and the column gap.
+  const assignment = (id: string) => id.startsWith("model:") || isRole(id) || id === "assign";
+  let limit = listWidths[tab];
+  let labelWidth = 18, valueWidth = 0;
+  if (tab === "Presets" || tab === "Capture" || tab === "Instructions") {
+    for (const { item } of rows) {
+      if (tab === "Presets" && !assignment(item.id)) continue;
+      if (tab === "Instructions" && item.chars !== undefined) continue;
+      const badge = item.badge === "current" ? currentBadge : "";
+      const label = visibleWidth(terminalSafe(item.label) + badge);
+      const value = terminalSafe(item.value ?? "");
+      const size = visibleWidth(tab === "Instructions" ? shortPath(value) : value);
+      limit = Math.max(limit, label + 8 + size);
+      labelWidth = Math.max(labelWidth, label);
+      valueWidth = Math.max(valueWidth, size, visibleWidth(item.section?.[1] ?? ""));
+    }
+    if (tab === "Capture") limit = Math.max(limit, labelWidth + 8 + valueWidth);
+  }
+
+  const room = Math.max(1, width - 4);
+  const summaryWidth = Math.min(room, limit);
+  // Keep the list in place when there is room for a 60–80 column preview.
+  // On smaller screens share the available width, favoring the list.
+  const gutter = 5;
+  const left = split ? Math.min(summaryWidth, Math.max(room - gutter - 60, Math.floor(room * 0.57))) : summaryWidth;
+  const right = split ? Math.min(80, room - left - gutter) : 0;
+  const inner = split ? left + gutter + right : left;
+
+  // Fall back to per-row sizing rather than trim text just to line up columns.
+  const fits = labelWidth + 1 + valueWidth <= left - 4;
+  const column = fits ? Math.min(labelWidth + 4, left - 4 - valueWidth) : labelWidth + 4;
+  const alignAssignments = tab === "Presets" && fits;
+  function fields(label: string, value: string) {
+    return label + spaces(column - visibleWidth(label)) + value;
+  }
   const compact = available < 15 || (available <= 18 && (tab === "Startup" || tab === "Extensions"));
   const header = [menuHeader(theme, tabs, tab, width)];
   if (!compact) header.push("");
@@ -71,21 +109,23 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   if (tab === "Capture") summary = summary.startsWith("●") ? theme.fg("error", theme.bold(summary)) : muted(summary);
   if (panel.unsaved) {
     const marker = warn("● Unsaved");
-    title = visibleWidth(title + summary + marker) + 3 <= inner ? title + "  " + marker : marker + "  " + title;
+    title = visibleWidth(title + summary + marker) + 3 <= summaryWidth ? title + "  " + marker : marker + "  " + title;
   }
   if (live && live.percent != null) {
     const used = accent(live.percent.toFixed(1) + "% used");
-    const cells = inner - visibleWidth(title + summary + used) - 6;
+    const cells = summaryWidth - visibleWidth(title + summary + used) - 6;
     if (cells >= 8) {
       const n = Math.max(0, Math.min(cells, Math.round(cells * live.percent / 100)));
       title += "  " + theme.bold(summary) + "  " + accent("█".repeat(n)) + dim("░".repeat(cells - n));
       summary = used;
-    } else if (inner >= visibleWidth(summary + used) + 2) {
+    } else if (summaryWidth >= visibleWidth(summary + used) + 2) {
       title = summary;
       summary = used;
     }
   }
-  header.push(pair(title, summary, inner, live ? Math.min(visibleWidth(title), Math.max(0, inner - visibleWidth(summary) - 1)) : undefined));
+  header.push(summary && visibleWidth(title + summary) + 7 <= summaryWidth
+    ? title + dim("   │   ") + summary
+    : pair(title, summary, summaryWidth, live ? Math.min(visibleWidth(title), Math.max(0, summaryWidth - visibleWidth(summary) - 1)) : undefined));
   if (panel.banner) {
     const banner = tab === "Capture" ? warn("!  " + panel.banner) : muted(panel.banner);
     header.push(...wrapTextWithAnsi(banner, inner).slice(0, 2));
@@ -99,7 +139,7 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
     let label = terminalSafe(item.label);
     if (active) label = theme.bold(label);
     if (item.badge === "active") label += good("  ✓ Active");
-    if (item.badge === "current") label += accent("  Current");
+    if (item.badge === "current") label += accent(currentBadge);
     if (item.badge === "action") label = accent(label);
     if (item.badge === "warning") label = warn(label);
     if (item.state === "off" || (tab === "Extensions" && depth)) label = muted(label);
@@ -146,7 +186,9 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
       reserve = Math.max(2, Math.min(10, width - visibleWidth(value) - 1));
     }
     if (tab === "Capture" && (item.id === "open" || item.id === "capture")) value = accent(value);
-    const line = (active ? accent(" › ") : "   ") + pair(indent + label, value, width, reserve) + " ";
+    const columns = (tab === "Capture" && column + visibleWidth(value) <= width) || (alignAssignments && assignment(item.id));
+    const cells = columns ? fields(label, value) : pair(indent + label, value, width, reserve);
+    const line = (active ? accent(" › ") : "   ") + cells + (columns ? spaces(width - visibleWidth(cells)) : "") + " ";
     return active ? theme.bg("selectedBg", line) : line;
   }
 
@@ -184,9 +226,9 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   const footerLimit = Math.max(0, available - header.length - 2);
   if (showRule && footer.length < footerLimit) {
     // Keep warnings and shortcuts, with at least one line for the reader hint.
-    const room = Math.max(1, footerLimit - footer.length - keys.length);
-    const rule = wrapTextWithAnsi(current.raw.split("\n").map(terminalSafe).join("\n"), inner);
-    if (rule.length > room) rule.splice(room - 1, rule.length, accent("… v to read"));
+    const ruleRows = Math.max(1, footerLimit - footer.length - keys.length);
+    const rule = wrapTextWithAnsi(current.raw.split("\n").map(terminalSafe).join("\n"), Math.min(room, 104));
+    if (rule.length > ruleRows) rule.splice(ruleRows - 1, rule.length, accent("… v to read"));
     footer.push(...rule);
   }
   footer.push(...keys);
@@ -201,14 +243,16 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
       if (body.length && separate) body.push("");
       const [name, columns] = item.section;
       const heading = live && left < 32 ? "≈ Tokens" : columns ?? "";
-      body.push(muted(pair("   " + theme.bold(name.toUpperCase()), heading + " ", left)));
+      const section = theme.bold(name.toUpperCase());
+      body.push(muted(alignAssignments && assignment(item.id) ? "   " + fields(section, heading)
+        : pair("   " + section, heading + " ", left)));
     }
     if (index === at) cursor = body.length;
     body.push(at);
   });
   const start = Math.max(0, Math.min(cursor - Math.floor(height / 2), body.length - height));
   const preview = current?.preview ?? current?.raw ?? "";
-  const info = split && current ? [accent(theme.bold(terminalSafe(current.label))),
+  const info = split && current ? [accent(theme.bold(fit(terminalSafe(current.label), right))),
     ...wrapTextWithAnsi(muted(terminalSafe(current.source)), right), "",
     ...wrapTextWithAnsi(preview.slice(0, 4096).split("\n").map(terminalSafe).join("\n"), right),
   ] : [];
