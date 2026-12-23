@@ -172,7 +172,7 @@ test("link storage enforces assignment and override validation, preserves editor
     const next = [{ ...local, link: { ...local.link!, overrides } }];
     await assert.rejects(savePreferences(path, [], undefined, { previous: [], next: next as typeof change.next }), /Invalid preset/);
   }
-  await assert.rejects(savePreferences(path, [], undefined, { ...change, nextBundles: { minimal: local.models } }), /Invalid preset/);
+  await assert.rejects(savePreferences(path, [], undefined, { ...change, next: [local, { ...local, name: "Other" }] }), /Invalid preset/);
   await savePreferences(path, [], undefined, change);
   await savePreferences(path, [], "vim");
   assert.deepEqual((await loadPreferences(path)).presets, [local]);

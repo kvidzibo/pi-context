@@ -71,7 +71,9 @@ test("only an isolated, explicitly assigned pi-review preset with opted-in check
   await mkdir(join(dir, "extensions"));
   await writeFile(join(dir, "extensions", "context.ts"), "export default () => {};");
   const request = { role: "pi-review", model: "fixture/review", cwd: dir };
-  const preset = loadBundles(dir, [], { reviewer: ["/agent/pi-review"] }).find(b => b.id === "reviewer")!.preset;
+  const base = loadBundles(dir, []).find(b => b.id === "reviewer")!.preset;
+  const preset = customize(base, "reviewer", "reviewer");
+  preset.models = ["/agent/pi-review"];
   const plan = (p: typeof preset, role = request.role) => launchPlan({ ...request, role }, dir, [p], () => true);
   assert.equal((await plan(preset))?.reviewMethodology, "replace");
   assert.equal((await plan({ ...preset, launchExtensions: undefined }))?.reviewMethodology, undefined);

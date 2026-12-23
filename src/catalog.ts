@@ -1,6 +1,6 @@
-import { loadBundles } from "./bundles.ts";
-import { resolveLink, stored } from "./links.ts";
-import { loadPreferences, savePreferences, type Preset } from "./preferences.ts";
+import { loadBundles, uniqueName } from "./bundles.ts";
+import { customize, resolveLink, stored } from "./links.ts";
+import { loadPreferences, savePreferences, type BundleModels, type Preset, type StoredPreset } from "./preferences.ts";
 
 // Launchers read saved assignments afresh, without changing the interactive
 // session or its draft. Only the editor may recover from an invalid catalog.
@@ -11,8 +11,9 @@ export async function readCatalog(settingsPath: string, agentDir: string,
   const custom = config.presets ?? [];
   let presets: Preset[] = custom.filter(p => "agents" in p);
   let bundles = new Map<string, string>();
+  let legacy: Catalog["legacy"];
   try {
-    const shipped = loadBundles(agentDir, custom, config.invalidPresets === undefined ? config.bundledModels : undefined);
+    const shipped = loadBundles(agentDir, custom);
     bundles = new Map(shipped.map(({ id, preset }) => [preset.name, id]));
     const resolved: Preset[] = [];
     for (const p of custom) {
@@ -26,6 +27,21 @@ export async function readCatalog(settingsPath: string, agentDir: string,
       if (pending.length) notify?.(p.name, pending);
       resolved.push(preset);
     }
+    if (config.invalidPresets === undefined && config.bundledModels) {
+      // Existing assignments already run today's automation. Pin that approval
+      // on the copy, and compare against the pre-migration file on first save.
+      const names = new Set(custom.map(p => p.name.toLowerCase()));
+      const copies = [];
+      for (const { id, preset } of shipped) {
+        const models = config.bundledModels[id];
+        if (!models?.length) continue;
+        const copy = customize(preset, id, uniqueName(id, names));
+        copy.models = [...models];
+        copies.push(copy);
+      }
+      legacy = structuredClone({ previous: resolved.map(stored), previousBundles: config.bundledModels });
+      resolved.push(...copies);
+    }
     presets = [...resolved, ...shipped.map(b => b.preset)];
   } catch (error) {
     // A broken installation must not disable unrelated local presets. The settings
@@ -34,7 +50,7 @@ export async function readCatalog(settingsPath: string, agentDir: string,
   }
   if (config.invalidPresets !== undefined) report("Invalid presets in " + settingsPath + ". Using Default until repaired.");
   if (config.invalidBundledModels !== undefined) report("Unknown or invalid bundled assignments in " + settingsPath + ". Using local presets only.");
-  return { presets, bundles, footer: config.footer };
+  return { presets, bundles, legacy, footer: config.footer };
 }
 
 export function presetNames(presets: Preset[]) {
@@ -48,14 +64,18 @@ export function namedPreset(presets: Preset[], name: string) {
   return preset;
 }
 
-export type Catalog = { presets: Preset[]; bundles: Map<string, string> };
+export type Catalog = {
+  presets: Preset[];
+  bundles: Map<string, string>;
+  legacy?: { previous: StoredPreset[]; previousBundles: BundleModels };
+};
 
-export async function saveCatalog(settingsPath: string, { presets, bundles }: Catalog, next: Preset[]) {
+export async function saveCatalog(settingsPath: string, { presets, bundles, legacy }: Catalog, next: Preset[]) {
   const isBundled = (p: Preset) => bundles.has(p.name);
   const local = (list: Preset[]) => list.filter(p => !isBundled(p));
-  const assignments = (list: Preset[]) => Object.fromEntries(list.filter(p => isBundled(p) && p.models.length)
-    .map(p => [bundles.get(p.name)!, p.models]));
-  await savePreferences(settingsPath, [], undefined, { previous: local(presets).map(stored), next: local(next).map(stored),
-    previousBundles: assignments(presets), nextBundles: assignments(next) });
+  if (next.some(p => isBundled(p) && p.models.length)) throw new Error("Cannot assign a bundled preset directly. Create a local copy.");
+  await savePreferences(settingsPath, [], undefined, {
+    ...(legacy ?? { previous: local(presets).map(stored) }), next: local(next).map(stored),
+  });
   return [...local(next), ...next.filter(isBundled)];
 }
