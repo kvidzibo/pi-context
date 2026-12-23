@@ -94,7 +94,10 @@ Each estimate projects startup for the **same current model and project**, inclu
 
 **Bundled · Worker** ships in [presets/worker.json](presets/worker.json) for [implementation workers](#agent-presets). It keeps project instructions, omits global AGENTS.md and adds rules for scoped changes, verification, concurrent work and security. Worker shortens the built-in Read, Bash, Edit and Write descriptions without changing their schemas. It skips the standard five-tool summary and Pi documentation block only on exact matches. Custom tool lists and changed docs remain visible. The [Worker rules](instructions/worker.md) ask the child to report results and leave delegation, worktrees, commits, review, pushes, PRs and merges to the parent. These are prompt instructions, not permission controls.
 
-**Bundled · Reviewer** ships in [presets/reviewer.json](presets/reviewer.json) for [pi-review](#dedicated-pi-review-preset). It omits global AGENTS.md, protects secrets and adds two [static review checks](instructions/reviewer.md) to pi-review’s prompt: compare behavior against the pinned base and trace suspected failures through callers and guards. Both checks are on by default. For a shorter version, **Customize** the preset and turn off **Instructions → Reviewer → Trace failure paths**. Neither version includes implementation, delegation or Git automation rules.
+**Bundled · Reviewer** ships in [presets/reviewer.json](presets/reviewer.json) for [pi-review](#dedicated-pi-review-preset). It omits global AGENTS.md and includes no implementation, delegation or Git automation rules. **Customize** it to toggle individual [checks](instructions/reviewer.md) under **Instructions → Reviewer**.
+
+- **Expanded (default):** Protect secrets and enable all ten checks, including caller and test inspection, correctness and security, reassessing findings, fix-only reviews, generated artifacts and non-text changes.
+- **Minimal:** Keep **Security → Protect secrets** and just the first four Reviewer checks: **Check for regressions**, **Trace failure paths**, **Require concrete evidence** and **Exclude unrelated issues**.
 
 Press Enter to inspect a read-only bundle. Assign it directly to follow all package updates, or press **a** and choose:
 
@@ -216,6 +219,10 @@ The `pi-review` role overrides the review model’s preset without changing the 
 
 - With no listener or no matching preset, the worker runs standalone with extension discovery disabled.
 - With a preset, the worker checks its fingerprint via `pi-context:active-v1` before the first model request. If planning fails or the preset is missing or has changed, the review stops rather than retrying unfiltered.
+
+Starting with pi-context 0.29.0, explicitly assigning **Bundled · Reviewer** or a customized copy to `pi-review` replaces the default review checks in compatible pi-review versions. Pi-review still owns safety, tool use, severity, reporting and completion. Older workers ignore the new launch field and keep their defaults.
+
+The launch plan advertises `"reviewMethodology": "replace"` only for an explicit `pi-review` assignment with that preset field and at least one enabled `reviewer/` rule. A model assignment alone, a preset without the field or turning off every Reviewer rule keeps the built-in checks and adds the preset's instructions.
 
 **Bundled · Reviewer** is provider-only (`"launchExtensions": "providers"`). Alongside its review tools, the worker loads only pi-context and the extensions needed for that attempt’s provider. Built-in providers need no mapping. For extension-backed providers, open **/pi-review → Edit raw JSON** and add `providerExtensions` to the existing `review.json`:
 

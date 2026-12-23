@@ -3,11 +3,12 @@ import { isAbsolute } from "node:path";
 import { DefaultPackageManager, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { Preset } from "./preferences.ts";
 import { real, selfPaths } from "./reload.ts";
-import { selectPreset } from "./roles.ts";
+import { roleKey, selectPreset } from "./roles.ts";
 
 interface LaunchPlan {
   fingerprint: string;
   extensions?: string[];
+  reviewMethodology?: "replace";
 }
 
 interface LaunchRequest {
@@ -44,7 +45,12 @@ export async function launchPlan({ role, model, cwd, providerExtensions = [] }: 
     throw new Error("--provider-extension requires a provider-only preset and a provider/id model.");
   }
   if (!preset) return;
-  const result = { fingerprint: fingerprint(preset) };
+  const result: LaunchPlan = { fingerprint: fingerprint(preset) };
+  // An inherited model preset or an empty Reviewer group must not remove the default checks.
+  if (role === "pi-review" && preset.models.includes(roleKey(role)) && preset.reviewMethodology === "replace" &&
+      preset.bundledRules?.some(id => id.startsWith("reviewer/"))) {
+    result.reviewMethodology = "replace";
+  }
   if (!isolated && !preset.disabledExtensions.length) return result;
   const provider = model.split("/")[0];
   const required = providerPaths(provider, providerExtensions);

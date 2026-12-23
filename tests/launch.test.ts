@@ -55,8 +55,23 @@ test("pi-review launch sends reviewer rules to its provider without parent tools
   assert.match(prompt, /pinned base/);
   assert.match(prompt, /trace a realistic input/);
   assert.match(prompt, /Never expose credentials/);
+  assert.match(prompt, /decisive evidence/);
+  assert.match(prompt, /generated artifacts for consistency/);
+  assert.match(prompt, /submodule changes/);
   assert.deepEqual(tools, []);
   await assert.rejects(readFile(join(dir, "unexpected")), { code: "ENOENT" });
+});
+
+test("only an explicitly assigned, opted-in pi-review preset with Reviewer rules replaces defaults", async () => {
+  const request = { role: "pi-review", model: "fixture/review", cwd: "/agent" };
+  const preset = { ...defaultPreset(), name: "Custom", models: ["/agent/pi-review"], bundledRules: ["reviewer/inspect-callers"] };
+  const optedIn = { ...preset, reviewMethodology: "replace" as const };
+  const plan = (p: typeof preset, role = request.role) => launchPlan({ ...request, role }, "/agent", [p], () => false);
+  assert.equal((await plan(optedIn))?.reviewMethodology, "replace");
+  assert.equal((await plan(preset))?.reviewMethodology, undefined);
+  assert.equal((await plan({ ...optedIn, bundledRules: ["security/protect-secrets"] }))?.reviewMethodology, undefined);
+  assert.equal((await plan({ ...optedIn, models: [request.model] }))?.reviewMethodology, undefined);
+  assert.equal((await plan({ ...optedIn, models: ["/agent/pi-child"] }, "pi-child"))?.reviewMethodology, undefined);
 });
 
 test("Reviewer defaults to pi-context only and never elevates provider paths", async t => {
@@ -75,6 +90,7 @@ test("Reviewer defaults to pi-context only and never elevates provider paths", a
   const request = { role: "pi-review", model: "fixture/review", cwd: dir };
   const plan = (...providerExtensions: string[]) => launchPlan({ ...request, providerExtensions }, dir, [reviewer], path => path === context);
   assert.deepEqual((await plan())!.extensions, [self]);
+  assert.equal((await plan("fixture=" + provider))!.reviewMethodology, "replace");
   request.model = "llama.cpp/local";
   assert.deepEqual((await plan())!.extensions!.sort(), [self, "builtin:llama.cpp"].sort());
   request.model = "fixture/review";
