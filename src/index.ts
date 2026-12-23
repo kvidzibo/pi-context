@@ -182,7 +182,7 @@ export default function contextInspector(pi: ExtensionAPI) {
       if (args.trim()) return ctx.ui.notify("Usage: /pi-context", "warning");
       if (ctx.mode !== "tui") return ctx.ui.notify("The context menu requires TUI mode.", "warning");
       try { await controls.refresh(ctx); } catch (error) { ctx.ui.notify(terminalSafe(String(error)), "error"); }
-      const nav: Navigation = { tab: "Presets", selected: {}, split: false };
+      const nav: Navigation = { tab: "Presets", selected: {} };
       const expanded = new Set<string>();
       const instructionFolds = new Set<string>();
       let finished = false;

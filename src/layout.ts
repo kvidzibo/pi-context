@@ -63,7 +63,8 @@ export function menuHeader(theme: Theme, tabs: readonly Tab[], tab: Tab, width: 
   return (width >= 96 ? theme.bold("pi-context") + theme.fg("dim", "   │   ") : "") + strip;
 }
 
-export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max, width, available }: List) {
+export function renderList(list: List): { lines: string[]; height: number; split: boolean } {
+  const { theme, nav, tabs, panel, rows, index, expanded, max, width, available } = list;
   const accent = (s: string) => theme.fg("accent", s);
   const muted = (s: string) => theme.fg("muted", s);
   const warn = (s: string) => theme.fg("warning", s);
@@ -72,7 +73,8 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   const { tab } = nav;
   const current = rows[index]?.item;
   const live = panel.live;
-  const split = current && (live ? nav.live?.split : nav.split) && width >= 80;
+  const isRule = tab === "Instructions" && current?.id.startsWith("rule:");
+  const hasExcerpt = tab === "Startup" || isRule;
   // Size settings and assignments by their content so long paths and model IDs
   // can use spare space. Four cells each for cursor/margin and the column gap.
   const assignment = (id: string) => id.startsWith("model:") || isRole(id) || id === "assign";
@@ -95,10 +97,12 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
 
   const room = Math.max(1, width - 4);
   const summaryWidth = Math.min(room, limit);
-  // Keep the list in place when there is room for a 60–80 column preview.
-  // On smaller screens share the available width, favoring the list.
   const gutter = 5;
-  const left = split ? Math.min(summaryWidth, Math.max(room - gutter - 60, Math.floor(room * 0.57))) : summaryWidth;
+  // Move existing excerpts only if the full list and a readable pane fit.
+  // Explicit previews can still share a narrower screen, favoring the list.
+  const autoSide = hasExcerpt && room - summaryWidth - gutter >= 40;
+  const split = !!current && width >= 80 && (live ? !!nav.live?.split : nav.split ?? autoSide);
+  const left = split && !autoSide ? Math.min(summaryWidth, Math.max(room - gutter - 60, Math.floor(room * 0.57))) : summaryWidth;
   const right = split ? Math.min(80, room - left - gutter) : 0;
   const inner = split ? left + gutter + right : left;
 
@@ -211,9 +215,9 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   const note = current?.inherited ? "Excluded by parent. Restore the parent first."
     : current?.state === "mixed" ? "Partial: some items in this group are excluded."
     : current?.state === "off" ? "Excluded from startup. The source text is unchanged."
-    : panel.note ?? current?.hint ?? panel.hint ?? (current ? shortPath(current.source) : "No entries.");
-  const showRule = !split && tab === "Instructions" && current?.id.startsWith("rule:");
-  const footer = showRule && !panel.note ? [] : wrapTextWithAnsi(muted(terminalSafe(note)), inner).slice(0, 2);
+    : panel.note ?? current?.hint ?? panel.hint ?? (!current ? "No entries." : split && hasExcerpt ? undefined : shortPath(current.source));
+  const showRule = !split && isRule;
+  const footer = !note || (showRule && !panel.note) ? [] : wrapTextWithAnsi(muted(terminalSafe(note)), inner).slice(0, 2);
   // Wrap between shortcuts, never between a key and its action.
   const keys: string[] = [];
   function shortcuts(...pairs: [string, string | undefined][]) {
@@ -236,7 +240,8 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   } else {
     shortcuts(["s", live && current && (live.flat ? "group by source" : "largest first")], ["e", current?.description && "edit description"], ["Enter", enter], ["Space", current?.space && current.spaceLabel],
       ["Ctrl+S", panel.save && (panel.saveLabel ?? "save preset")], ["a", panel.actions && (panel.actionsLabel ?? "actions")]);
-    const previewLabel = width < 80 ? "full view" : split ? "hide preview" : "preview";
+    const previewLabel = width < 80 ? "full view" : hasExcerpt ? (split ? "preview below" : "side preview")
+      : split ? "hide preview" : "preview";
     shortcuts(["↑↓", current && "move"], ["Tab", "section"], ["p", current && previewLabel],
       ["v", current && width >= 80 ? "full view" : undefined], ["Esc", panel.back ? panel.backLabel ?? "presets" : "close"]);
   }
@@ -304,19 +309,25 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   if (split && current) {
     info.push(accent(theme.bold(fit(terminalSafe(current.label), right))),
       ...wrapTextWithAnsi(muted(terminalSafe(current.source)), right), "");
-    // Reserve space for each choice. Shorten the path before hiding it;
-    // the full source is always available in the reader.
-    if (current.ruleOptions && maxCount - info.length <= current.ruleOptions.length) {
-      const room = maxCount - current.ruleOptions.length;
+    // Prioritize the wording over the pane header. If even the whole pane
+    // is too short, use the wider footer unless the user explicitly chose p.
+    const autoRule = isRule && nav.split === undefined
+      ? wrapTextWithAnsi(current.ruleOptions ? ruleText(theme, current.ruleOptions) : previewText(), right)
+      : undefined;
+    if (autoRule && autoRule.length > maxCount) return renderList({ ...list, nav: { ...nav, split: false } });
+    // Before hiding the source, try a single line with the filename.
+    const required = autoRule?.length ?? current.ruleOptions?.length;
+    if (required && maxCount - info.length <= required) {
+      const room = maxCount - required;
       info.length = room > 0 ? 1 : 0;
       if (room > 1) {
         const path = terminalSafe(shortPath(current.source));
         const source = visibleWidth(path) <= right ? path : ["…", ...path.split(sep).slice(-2)].join(sep);
         info.push(muted(fit(source, right)));
       }
-    }
-    const lines = current.ruleOptions ? optionLines(current.ruleOptions, right, maxCount - info.length, fullView)
-      : wrapTextWithAnsi(previewText(), right);
+    } else if (!required && hasExcerpt) info.splice(Math.max(0, maxCount - 2));
+    const lines = autoRule ?? (current.ruleOptions ? optionLines(current.ruleOptions, right, maxCount - info.length, fullView)
+      : wrapTextWithAnsi(previewText(), right));
     info.push(...lines);
   }
   const count = Math.min(maxCount, Math.max(1, body.length, info.length));
@@ -329,5 +340,5 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   }
   const position = body.length > height ? `  ${index + 1} of ${rows.length}` : "";
   lines.push(dim("─".repeat(Math.max(0, inner - position.length))) + muted(position), ...footer);
-  return { lines: lines.map(line => "  " + line), height };
+  return { lines: lines.map(line => "  " + line), height, split };
 }
