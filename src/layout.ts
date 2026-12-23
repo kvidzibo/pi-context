@@ -156,7 +156,8 @@ export function renderList(list: List): { lines: string[]; height: number; split
       return name + spaces(Math.min(room - action.length, 20) - size) + accent(action);
     }
     if (!preset) return name;
-    const branch = preset.branch ? muted("  " + preset.branch + "─ ") : "";
+    const tight = left < 64;
+    const branch = preset.branch ? muted((tight ? "" : "  ") + preset.branch + "─ ") : "";
     // Truncate long names before dropping the link count or active marker.
     const available = room - visibleWidth(branch);
     const active = item.badge === "active" ? good("  ✓ Active") : "";
@@ -165,7 +166,7 @@ export function renderList(list: List): { lines: string[]; height: number; split
     if (visibleWidth(note + active) + reserve > available) note = "";
     let suffix = note + active;
     const space = available - visibleWidth(suffix) - reserve;
-    if (preset.agents && space >= 6) suffix += accent(fit("  → " + terminalSafe(preset.agents), space));
+    if (preset.agents && space >= 6) suffix += accent(fit((tight ? " → " : "  → ") + terminalSafe(preset.agents), space));
     return branch + fit(name, available - visibleWidth(suffix)) + suffix;
   }
 
@@ -201,11 +202,11 @@ export function renderList(list: List): { lines: string[]; height: number; split
     } else if (item.chars !== undefined) {
       const size = tab === "Presets" ? 14 : 16;
       const n = item.chars ? Math.max(1, Math.round(size * item.chars / max)) : 0;
-      const bar = left >= (tab === "Presets" ? 80 : 68) ? (depth ? muted : accent)("━".repeat(n)) + dim("·".repeat(size - n)) : "";
+      const bar = left >= (tab === "Presets" ? 84 : 68) ? (depth ? muted : accent)("━".repeat(n)) + dim("·".repeat(size - n)) : "";
       const cost = bar + tokens(item.chars).padStart(bar ? 8 : 4);
       if (tab === "Presets") {
         const delta = value.startsWith("-") ? good(value) : value.startsWith("+") ? warn(value) : muted(value);
-        value = item.override && left < 42 ? cost + " " + delta : cost + align(delta, 9);
+        value = cost + (left < 68 ? " " + delta : align(delta, 9));
       } else {
         const state = item.inherited ? "Inherited" : item.state === "off" ? "Excluded" : item.state === "mixed" ? "Partial" : "";
         value = (state ? warn(state) + (bar ? "   " : " ") : "") + cost;
@@ -214,9 +215,11 @@ export function renderList(list: List): { lines: string[]; height: number; split
     const width = left - 4; // cursor and trailing space
     let reserve = live ? Math.max(1, width - visibleWidth(value) - 1) : item.chars === undefined ? undefined : 10;
     if (item.preset) {
-      // Prefer the preset relationship and agent assignment over the secondary tool badge.
-      const room = width - visibleWidth(value) - 1;
-      if (item.override && room >= 48) value = good(room >= 58 ? "Tool override  " : "Tool edit ") + value;
+      if (item.override) {
+        const badge = good(left >= 94 ? "Tool override  " : "Tool edit ");
+        if (item.chars !== undefined && visibleWidth(badge + value) > width - 11) value = tokens(item.chars);
+        value = badge + value;
+      }
       label = presetLabel(item, label, width - visibleWidth(value) - 1);
     } else if (item.override) {
       const gap = left >= 68 ? "   " : " ";
