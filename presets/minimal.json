@@ -60,6 +60,7 @@
     "communication/use-local-file-links",
     "communication/number-questions",
     "communication/brevity",
+    "communication/rule-drafting",
     "verification/work-around-blockers",
     "verification/verify-in-the-intended-runtime",
     "git/separate-feature-worktrees",
