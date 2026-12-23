@@ -37,6 +37,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   pi.on("turn_end", footer.refreshUsage);
   pi.on("agent_settled", footer.refreshUsage);
   pi.on("session_compact", footer.refreshUsage);
+  pi.on("session_shutdown", footer.stopWatching);
   let recountVersion = 0;
   let showSnapshot = false;
   let presets: Preset[] = [];

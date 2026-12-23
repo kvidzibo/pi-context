@@ -1175,6 +1175,34 @@ test("bottom bar ignores invalid fields and does not apply a failed save", async
   assert.equal(app.statuses.has("pi-context"), false);
 });
 
+test("idle bash output refreshes the footer once without a model turn", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-footer-bash-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], footer: { tokensUsed: true } }));
+  const app = setup(dir);
+  const session = SessionManager.inMemory();
+  app.ctx.sessionManager = session;
+  let reads = 0;
+  app.ctx.getContextUsage = () => {
+    reads++;
+    return { tokens: session.getLeafId() ? 4000 : 0, contextWindow: 128000, percent: 0 };
+  };
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  await app.emit("session_start");
+  assert.equal(app.statuses.get("pi-context"), "0 tok");
+  const bash = { role: "bashExecution" as const, command: "echo test", output: "test", exitCode: 0,
+    cancelled: false, truncated: false, timestamp: 1 };
+  session.appendMessage(bash);
+  t.mock.timers.tick(1000);
+  assert.equal(app.statuses.get("pi-context"), "4k tok");
+  t.mock.timers.tick(1000);
+  assert.equal(reads, 2);
+  await app.emit("session_shutdown");
+  session.appendMessage(bash);
+  t.mock.timers.tick(1000);
+  assert.equal(reads, 2);
+});
+
 test("Kitty renders the bundled Layers icon in two cells without moving the text", async t => {
   setCapabilities({ ...textTerminal, images: "kitty" });
   const dir = await mkdtemp(join(tmpdir(), "pi-kitty-"));
@@ -1190,6 +1218,11 @@ test("Kitty renders the bundled Layers icon in two cells without moving the text
   const line = app.statuses.get("pi-context")!;
   assert.match(line, /^\x1b_G[^;]*C=1,c=2,r=1,i=\d+;iVBOR/);
   assert.equal(visibleWidth(line), visibleWidth("   Lean −1 tok (−100%)"));
+  app.previewKeys("\x1b[Z", "\x1b[B", " ", "\x1b[B", " ", "\x1b[B", " ");
+  await app.command();
+  const iconOnly = app.statuses.get("pi-context")!.trim();
+  assert.match(iconOnly, /^\x1b_G/);
+  assert.equal(visibleWidth(iconOnly), 2);
 });
 
 test("presets open first and split preview and tab navigation share selection", async t => {

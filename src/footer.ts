@@ -39,17 +39,43 @@ export function createFooter(settingsPath: string) {
   let show = footerDefaults;
   let preset: PresetStatus | undefined;
   let layersImage: string | undefined;
-  const live = () => show.tokensUsed || show.windowSize || show.percentUsed || show.usageBar;
+  const tracksUsage = () => show.tokensUsed || show.percentUsed || show.usageBar;
+  const live = () => show.windowSize || tracksUsage();
+
+  // Idle !commands append directly to the session without a completion event.
+  // Check only the leaf ID; never rebuild the projection on an unchanged session.
+  let timer: NodeJS.Timeout | undefined;
+  let renderedLeaf: string | null;
+  function stopWatching() {
+    clearInterval(timer);
+    timer = undefined;
+  }
+  function watch(ctx: ExtensionContext) {
+    stopWatching();
+    if (ctx.mode !== "tui" || !tracksUsage()) return;
+    timer = setInterval(() => {
+      try {
+        if (ctx.sessionManager.getLeafId() !== renderedLeaf && ctx.isIdle()) render(ctx);
+      } catch {
+        // Unlike extension hooks, a timer has no Pi error boundary.
+        stopWatching();
+        ctx.ui.notify("Could not refresh idle context usage. Reopen /pi-context to retry.", "warning");
+      }
+    }, 500);
+    timer.unref();
+  }
 
   function render(ctx: ExtensionContext) {
     if (ctx.mode !== "tui") return;
+    if (tracksUsage()) renderedLeaf = ctx.sessionManager.getLeafId();
     const theme = ctx.ui.theme;
     const v = values(preset, live() ? ctx.getContextUsage() : undefined);
     for (const key of footerKeys) if (!show[key]) v[key] = "";
     if (v.icon && getCapabilities().images === "kitty") {
       // Reserve two cells without moving the cursor twice. Pi folds ordinary spaces in statuses.
       layersImage ??= encodeKitty(layersPng, { columns: 2, rows: 1, imageId: allocateImageId(), moveCursor: false });
-      v.icon = layersImage + "\u00a0\u00a0";
+      // A zero-width word joiner protects both cells from trim() in icon-only mode.
+      v.icon = layersImage + "\u00a0\u00a0\u2060";
     } else if (v.icon) v.icon = theme.fg("warning", v.icon);
     const delta = pair(v.tokenDelta, v.percentDelta);
     const color = !preset?.difference ? "muted" : preset.difference < 0 ? "success" : "warning";
@@ -62,10 +88,15 @@ export function createFooter(settingsPath: string) {
   }
 
   return {
-    configure(settings?: Partial<FooterSettings>) { show = { ...footerDefaults, ...settings }; },
+    stopWatching,
+    configure(settings?: Partial<FooterSettings>) {
+      stopWatching();
+      show = { ...footerDefaults, ...settings };
+    },
     update(ctx: ExtensionContext, status?: PresetStatus) {
       preset = status;
       render(ctx);
+      watch(ctx);
     },
     refreshUsage(_event: unknown, ctx: ExtensionContext) {
       if (live()) render(ctx);
@@ -75,6 +106,7 @@ export function createFooter(settingsPath: string) {
       async function save(patch: Partial<FooterSettings> | null) {
         show = await saveFooter(settingsPath, patch);
         render(ctx);
+        watch(ctx);
       }
       return {
         title: "Bottom bar", summary: "All sessions", reset: () => save(null),
