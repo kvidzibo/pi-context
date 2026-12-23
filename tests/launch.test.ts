@@ -12,6 +12,45 @@ import { customize } from "../src/links.ts";
 import { launchPlan, registerLauncher } from "../src/launch.ts";
 import { defaultPreset } from "../src/preferences.ts";
 
+const promptProvider = `
+  import { createFauxCore, fauxAssistantMessage, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
+  export default pi => {
+    const provider = createFauxCore({ provider: "fixture", models: [{ id: "review" }] });
+    provider.setResponses([({ messages }) => fauxAssistantMessage(JSON.stringify({
+      prompt: getCurrentSystemPrompt(messages), tools: getCurrentTools(messages).map(tool => tool.name)
+    }))]);
+    pi.registerProvider("fixture", { ...provider, baseUrl: "http://localhost", apiKey: "fixture" });
+  }`;
+
+test("Worker trims stock Pi instructions before the provider sees them", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-worker-launch-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const provider = join(dir, "provider.ts");
+  await writeFile(provider, promptProvider);
+  await writeFile(join(dir, "settings.json"), JSON.stringify({ defaultTools: ["+codemode"] }));
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({
+    version: 1, disabled: [], bundledModels: { worker: ["/agent/pi-child"] },
+  }));
+  const result = spawnSync(process.execPath, [join(getPackageDir(), "dist", "bundle", "cli.js"),
+    "--offline", "--print", "--no-session", "--no-context-files",
+    "-e", fileURLToPath(new URL("../index.ts", import.meta.url)), "-e", provider,
+    "--provider", "fixture", "--model", "review", "--append-system-prompt", "Child addendum.", "probe"], {
+    cwd: dir, timeout: 15000, encoding: "utf8", env: { HOME: dir, PATH: process.env.PATH,
+      PI_CODING_AGENT_DIR: dir, PI_PACKAGE_DIR: getPackageDir(), PI_CONTEXT_ROLE: "pi-child" },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const { prompt, tools } = JSON.parse(result.stdout);
+  assert.deepEqual(tools, ["read", "bash", "edit", "write", "codemode"]);
+  assert.doesNotMatch(prompt, /<docs>|<tools>|Each edits\[\]|Show file paths clearly/);
+  assert.doesNotMatch(prompt, /Use bash for file operations|inspect PI_\*|Use codemode to batch|Be concise in your responses/);
+  assert.match(prompt, /Use read to examine files/);
+  assert.match(prompt, /Use edit for targeted changes/);
+  assert.match(prompt, /Use write only for new files/);
+  assert.match(prompt, /Do not delegate, create worktrees/);
+  assert.match(prompt, /Report changed files, checks run, results and blockers concisely/);
+  assert.match(prompt, /Child addendum\./);
+});
+
 test("pi-review launch sends reviewer rules to its provider without parent tools", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-review-launch-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -26,15 +65,7 @@ test("pi-review launch sends reviewer rules to its provider without parent tools
         parameters: { type: "object", properties: {} }, execute: async () => {} });
     }`);
   const provider = join(extensions, "provider.ts");
-  await writeFile(provider, `
-    import { createFauxCore, fauxAssistantMessage, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
-    export default pi => {
-      const provider = createFauxCore({ provider: "fixture", models: [{ id: "review" }] });
-      provider.setResponses([({ messages }) => fauxAssistantMessage(JSON.stringify({
-        prompt: getCurrentSystemPrompt(messages), tools: getCurrentTools(messages).map(tool => tool.name)
-      }))]);
-      pi.registerProvider("fixture", { ...provider, baseUrl: "http://localhost", apiKey: "fixture" });
-    }`);
+  await writeFile(provider, promptProvider);
   const bundledModels = { reviewer: ["/agent/pi-review"], worker: ["fixture/review"] };
   await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], bundledModels }));
   const env = { HOME: dir, PATH: process.env.PATH, PI_CODING_AGENT_DIR: dir, PI_PACKAGE_DIR: getPackageDir() };

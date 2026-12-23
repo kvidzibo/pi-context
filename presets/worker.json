@@ -24,6 +24,30 @@
     },
     {
       "source": "section:rules",
+      "text": "- Use bash for file operations like ls, rg, find\n",
+      "occurrence": 0,
+      "count": 1
+    },
+    {
+      "source": "section:rules",
+      "text": "- You can inspect PI_* environment variables for current model and session details.\n",
+      "occurrence": 0,
+      "count": 1
+    },
+    {
+      "source": "section:rules",
+      "text": "- Use codemode to batch independent tool calls (Promise.allSettled), chain them, or filter large output, instead of many separate calls.\n",
+      "occurrence": 0,
+      "count": 1
+    },
+    {
+      "source": "section:rules",
+      "text": "- Be concise in your responses\n",
+      "occurrence": 0,
+      "count": 1
+    },
+    {
+      "source": "section:rules",
       "text": "- Show file paths clearly when working with files\n",
       "occurrence": 0,
       "count": 1
