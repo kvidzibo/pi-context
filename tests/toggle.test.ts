@@ -170,7 +170,10 @@ test("a global preview refuses settings and discovery races without a partial wr
   writeFileSync(join(dir, "new.ts"), "export default () => {};");
   await assert.rejects(second!.save(), /other resources/);
   assert.equal(readFileSync(path, "utf8"), change);
-  await (await plan())!.save();
-  await (await globalExtensionPlan(cwd, agent, new Set()))!.save();
-  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { theme: "light" });
+  for (const original of [change, ""]) {
+    writeFileSync(path, original);
+    await (await plan())!.save();
+    await (await globalExtensionPlan(cwd, agent, new Set()))!.save();
+    assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), original ? { theme: "light" } : {});
+  }
 });

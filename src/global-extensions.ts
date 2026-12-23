@@ -43,7 +43,7 @@ export async function globalExtensionPlan(cwd: string, agentDir: string, self: S
   if (typeof storage?.withLock !== "function") throw new Error("This Pi version cannot update extension filters together.");
   let original: string | undefined;
   storage.withLock("global", current => { original = current; return undefined; });
-  const settings: GlobalSettings = JSON.parse((original ?? "{}").replace(/^\uFEFF/, ""));
+  const settings: GlobalSettings = JSON.parse((original || "{}").replace(/^\uFEFF/, ""));
   const resolve = () => resolveUserResources(cwd, agentDir, SettingsManager.inMemory(settings, { projectTrusted: false }));
   const { resources, states } = await resolve();
   const expected = new Map(states);
