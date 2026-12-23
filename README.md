@@ -22,7 +22,7 @@ Requires Node.js 22.19+ and Pi 1.5.0+. Restart Pi after installing. After editin
 
 ## Usage
 
-Run **`/pi-context`** to open Presets. **Tab** and **Shift+Tab** switch sections. **↑/↓** move, **p** toggles the side preview (at least 80 columns; opens the reader on narrower terminals), **v** reads the full selection, and **Esc** goes back or closes. Startup and bundled rules preview on the right when at least 40 columns remain beside the full list, otherwise below it. A manual **p** choice carries across tabs until you close the menu. Live has a separate preview, on by default.
+Run **`/pi-context`** to open Presets. **Tab** and **Shift+Tab** switch sections. **↑/↓** move, **p** toggles the side preview (at least 80 columns; opens the reader on narrower terminals), **v** reads the full selection, and **Esc** goes back or closes. Startup and bundled rules preview on the right when at least 40 columns remain beside the full list, otherwise below it. If the pane is too short for the full rule, the preview stays below. A manual **p** choice carries across tabs until you close the menu. Live has a separate preview, on by default.
 
 ### Startup breakdown
 

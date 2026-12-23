@@ -245,7 +245,18 @@ test("rule previews bold only the selected option in the footer, side pane and r
   const nav: Navigation = { tab: "Instructions", selected: { Instructions: "rule:git/automatic-push-and-pr" }, split: true };
   const git = panel.items.find(item => item.id === "group:git")!;
   const source = join("/long/path".repeat(6), "instructions", "git.md");
-  git.children!.find(item => item.id === nav.selected.Instructions)!.source = source;
+  const push = git.children!.find(item => item.id === nav.selected.Instructions)!;
+  push.source = source;
+  for (const rows of [24, 21]) {
+    const menu = await layoutMenu({ ...nav, split: undefined }, panel, style, rows);
+    const view = menu.render(130).map(stripVTControlCharacters);
+    const beside = rows === 24;
+    const text = beside ? view.map(line => line.split("│")[1]?.trim()).join(" ") : view.join(" ").replace(/\s+/g, " ");
+    for (const option of push.ruleOptions!) assert.ok(text.includes(option.text), text);
+    assert.ok(view.some(line => line.includes(beside ? "p preview below" : "p side preview")));
+    menu.handleInput!("p");
+    assert.ok(menu.render(130).map(stripVTControlCharacters).some(line => line.includes(beside ? "p side preview" : "p preview below")));
+  }
   for (const [rows, columns, split] of [[24, 90, true], [21, 90, true], [14, 100, false]] as const) {
     const menu = await layoutMenu({ ...nav, split }, panel, style, rows);
     const compact = menu.render(columns).join("\n");

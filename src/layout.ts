@@ -63,7 +63,8 @@ export function menuHeader(theme: Theme, tabs: readonly Tab[], tab: Tab, width: 
   return (width >= 96 ? theme.bold("pi-context") + theme.fg("dim", "   │   ") : "") + strip;
 }
 
-export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max, width, available }: List) {
+export function renderList(list: List): { lines: string[]; height: number; split: boolean } {
+  const { theme, nav, tabs, panel, rows, index, expanded, max, width, available } = list;
   const accent = (s: string) => theme.fg("accent", s);
   const muted = (s: string) => theme.fg("muted", s);
   const warn = (s: string) => theme.fg("warning", s);
@@ -308,21 +309,25 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   if (split && current) {
     info.push(accent(theme.bold(fit(terminalSafe(current.label), right))),
       ...wrapTextWithAnsi(muted(terminalSafe(current.source)), right), "");
-    // On short screens don't let the source path crowd out the excerpt.
-    if (hasExcerpt && !current.ruleOptions) info.splice(Math.max(0, maxCount - 2));
-    // Reserve space for each choice. Shorten the path before hiding it;
-    // the full source is always available in the reader.
-    if (current.ruleOptions && maxCount - info.length <= current.ruleOptions.length) {
-      const room = maxCount - current.ruleOptions.length;
+    // Prioritize the wording over the pane header. If even the whole pane
+    // is too short, use the wider footer unless the user explicitly chose p.
+    const autoRule = isRule && nav.split === undefined
+      ? wrapTextWithAnsi(current.ruleOptions ? ruleText(theme, current.ruleOptions) : previewText(), right)
+      : undefined;
+    if (autoRule && autoRule.length > maxCount) return renderList({ ...list, nav: { ...nav, split: false } });
+    // Before hiding the source, try a single line with the filename.
+    const required = autoRule?.length ?? current.ruleOptions?.length;
+    if (required && maxCount - info.length <= required) {
+      const room = maxCount - required;
       info.length = room > 0 ? 1 : 0;
       if (room > 1) {
         const path = terminalSafe(shortPath(current.source));
         const source = visibleWidth(path) <= right ? path : ["…", ...path.split(sep).slice(-2)].join(sep);
         info.push(muted(fit(source, right)));
       }
-    }
-    const lines = current.ruleOptions ? optionLines(current.ruleOptions, right, maxCount - info.length, fullView)
-      : wrapTextWithAnsi(previewText(), right);
+    } else if (!required && hasExcerpt) info.splice(Math.max(0, maxCount - 2));
+    const lines = autoRule ?? (current.ruleOptions ? optionLines(current.ruleOptions, right, maxCount - info.length, fullView)
+      : wrapTextWithAnsi(previewText(), right));
     info.push(...lines);
   }
   const count = Math.min(maxCount, Math.max(1, body.length, info.length));
