@@ -55,8 +55,9 @@ export async function launchPlan({ role, model, cwd, providerExtensions = [] }: 
   }
   if (!preset) return;
   const result: LaunchPlan = { fingerprint: fingerprint(preset) };
-  // An inherited model preset or an empty Reviewer group must not remove the default checks.
-  if (role === "pi-review" && preset.models.includes(roleKey(role)) && preset.reviewMethodology === "replace" && hasReviewChecks(preset)) {
+  // Discovery can load standalone pi-model-rules, which takes over instruction injection.
+  if (isolated && role === "pi-review" && preset.models.includes(roleKey(role)) &&
+      preset.reviewMethodology === "replace" && hasReviewChecks(preset)) {
     result.reviewMethodology = "replace";
   }
   if (!isolated && !preset.disabledExtensions.length) return result;

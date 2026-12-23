@@ -63,16 +63,20 @@ test("pi-review launch sends reviewer rules to its provider without parent tools
   await assert.rejects(readFile(join(dir, "unexpected")), { code: "ENOENT" });
 });
 
-test("only an explicitly assigned, opted-in pi-review preset with Reviewer rules replaces defaults", async () => {
-  const request = { role: "pi-review", model: "fixture/review", cwd: "/agent" };
-  const preset = { ...defaultPreset(), name: "Custom", models: ["/agent/pi-review"], bundledRules: ["reviewer/inspect-callers"] };
-  const optedIn = { ...preset, reviewMethodology: "replace" as const };
-  const plan = (p: typeof preset, role = request.role) => launchPlan({ ...request, role }, "/agent", [p], () => false);
-  assert.equal((await plan(optedIn))?.reviewMethodology, "replace");
-  assert.equal((await plan(preset))?.reviewMethodology, undefined);
-  assert.equal((await plan({ ...optedIn, bundledRules: ["security/protect-secrets"] }))?.reviewMethodology, undefined);
-  assert.equal((await plan({ ...optedIn, models: [request.model] }))?.reviewMethodology, undefined);
-  assert.equal((await plan({ ...optedIn, models: ["/agent/pi-child"] }, "pi-child"))?.reviewMethodology, undefined);
+test("only an isolated, explicitly assigned pi-review preset with opted-in checks replaces defaults", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-review-checks-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, "extensions"));
+  await writeFile(join(dir, "extensions", "context.ts"), "export default () => {};");
+  const request = { role: "pi-review", model: "fixture/review", cwd: dir };
+  const preset = loadBundles(dir, [], { reviewer: ["/agent/pi-review"] }).find(b => b.id === "reviewer")!.preset;
+  const plan = (p: typeof preset, role = request.role) => launchPlan({ ...request, role }, dir, [p], () => true);
+  assert.equal((await plan(preset))?.reviewMethodology, "replace");
+  assert.equal((await plan({ ...preset, launchExtensions: undefined }))?.reviewMethodology, undefined);
+  assert.equal((await plan({ ...preset, reviewMethodology: undefined }))?.reviewMethodology, undefined);
+  assert.equal((await plan({ ...preset, bundledRules: ["security/protect-secrets"] }))?.reviewMethodology, undefined);
+  assert.equal((await plan({ ...preset, models: [request.model] }))?.reviewMethodology, undefined);
+  assert.equal((await plan({ ...preset, models: ["/agent/pi-child"] }, "pi-child"))?.reviewMethodology, undefined);
 });
 
 test("Reviewer defaults to pi-context only and never elevates provider paths", async t => {
