@@ -177,6 +177,32 @@ test("the bundled rule footer follows selection and wraps without duplicating sp
   assert.doesNotMatch(footer(), /When the/);
 });
 
+test("Startup previews follow selection, preserve notes and switch to the side without duplication", async () => {
+  const menu = await layoutMenu({ tab: "Startup", selected: {}, split: false }, {
+    title: "Editing preset", summary: "", items: [
+      { id: "first", label: "First", source: "prompt", raw: "Excluded text\x1b[2J\n" + "界".repeat(5000), state: "off" },
+      { id: "next", label: "Next", source: "tool", raw: "Original", preview: "Replacement", override: {} },
+    ],
+  });
+  const render = (width: number) => {
+    const lines = menu.render(width);
+    assert.ok(lines.length <= 32 && lines.every(line => visibleWidth(line) <= width));
+    return lines.map(stripVTControlCharacters).join("\n");
+  };
+  const narrow = render(48);
+  assert.match(narrow, /Pres \[Start\] Rules Ext Rec Live/);
+  assert.match(narrow, /Excluded from startup[\s\S]*Excluded text\\u001b\[2J[\s\S]*界…[\s\S]*Tab section +p full view/);
+  menu.handleInput!("\x1b[B");
+  assert.match(render(100), /\n  Replacement\n/);
+  assert.doesNotMatch(render(100), /Original|Excluded text/);
+  menu.handleInput!("p");
+  assert.match(render(100), /│ +Replacement/);
+  assert.equal(render(100).match(/Replacement/g)?.length, 1);
+  assert.match(render(48), /\n  Replacement\n/);
+  menu.handleInput!("v");
+  assert.match(render(100), /Original text[\s\S]*\n +Original *\n/);
+});
+
 test("long Startup labels leave room for states and token counts at 76 columns", async () => {
   const nav: Navigation = { tab: "Startup", selected: {}, split: false };
   let menu!: Component;
@@ -277,7 +303,8 @@ test("preview exposes mixed/inherited states and reads full branches without cha
   assert.equal(disabled.length, 1);
   assert.match(render(), /Partial/);
   key("\x1b[D"); // Collapse while retaining mixed state.
-  assert.doesNotMatch(render(), /AGENTS\.md/);
+  assert.doesNotMatch(render().split(/^  ──/m)[0], /AGENTS\.md/);
+  assert.match(render(), /<project_instructions path="\/example\/AGENTS\.md">/);
   const before = structuredClone(disabled);
   const saved = saves;
   key("\x1b[118u"); // Encoded v opens a reader, not selectable YAML lines.

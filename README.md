@@ -36,10 +36,10 @@ This is a projection before the first request (about four characters per token),
 | --- | --- |
 | Presets | Compare startup costs. Enter a preset to inspect it, or a model or agent to assign a preset. **a** opens preset actions. |
 | Startup | Expand sources with Enter. On local presets, **e** edits a tool description, Space excludes or restores a branch and **a** opens exclusion actions. Default and bundled presets are read-only. |
-| Live | Inspect the current session. Enter expands a source or reads an entry. **s** switches between groups and the largest individual entries. |
 | Instructions | Toggle bundled rules, select rule files and choose how to handle the global AGENTS.md. Default shows the original global file and shared folder settings. |
 | Extensions | Enter expands tool definitions. Space toggles user extensions for a preset, or asks to change Pi settings on Default. |
 | Capture | Enter toggles recording, cycles the format, edits the output directory or editor command, or opens the directory. |
+| Live | Inspect the current session. Enter expands a source or reads an entry. **s** switches between groups and the largest individual entries. |
 
 **Migrating from pi-model-rules and pi-extension-manager:** The standalone packages aren't required. Existing rule folders, `pi-model-rules.json`, Pi extension filters and `context-settings.json` are reused without importing or rewriting them. If the standalone `/pi-model-rules` command is present, that extension still applies the rules to avoid duplicate hooks. Disable the old packages and run `/reload` to use only the unified UI; otherwise their commands, footer or startup table can still appear. Installing pi-context does not disable them automatically.
 
@@ -53,7 +53,7 @@ The limit applies to returned text, not images, individual nested calls or direc
 
 ### Live context
 
-Run **`/pi-context`** and press **Tab** twice. Live reads the current branch when you enter the tab, accounting for compaction and context edits. It applies the active preset’s startup exclusions and description overrides, not unsaved edits. Expand a source to inspect individual messages or tool results. **s** ranks entries across sources. **p** toggles the side preview and **v** opens the reader. This tab is read-only and does not require recording.
+Run **`/pi-context`** and press **Shift+Tab** to jump from Presets to Live. Live reads the current branch when you enter the tab, accounting for compaction and context edits. It applies the active preset’s startup exclusions and description overrides, not unsaved edits. Expand a source to inspect individual messages or tool results. **s** ranks entries across sources. **p** toggles the side preview and **v** opens the reader. This tab is read-only and does not require recording.
 
 The window meter uses Pi’s context usage, which can be unknown after compaction. The table independently estimates the projected messages, including the current system prompt and tool declarations. Shares use the sum of those estimates; bars scale to the largest row. Images count toward their message and appear as placeholders, as do thinking blocks. Turn numbers count assistant messages in the retained context. Text and tool arguments may contain secrets. Live does not save them or run other extensions’ request hooks. Use Capture to inspect a future provider request.
 
@@ -97,6 +97,7 @@ The total estimates remaining text and serialized declarations at roughly four c
 
 The source/section tree shows initial system instructions, tool declarations, and extension-message text before the first user message—not conversation history. An unmarked branch is included. **Partial** means some descendants are excluded. **Excluded** marks an explicit exclusion; **Inherited** means a parent is excluded. Parent exclusions cover descendants; enable the parent before changing an inherited exclusion. Tool declarations are selectable only as whole tools; their schemas are read-only. Fenced code blocks and indented examples do not create heading or source boundaries. If an unterminated fence contains source tags, or a fence crosses file-closing/opening tags, the range is labeled **Unsplit context (ambiguous source delimiters)**: it can be read or excluded as a whole, but granular exclusions are not applied to guessed file boundaries.
 
+- Highlight a branch to preview its text below the list, including excluded content. For tools with description overrides, the preview shows the replacement. **p** moves the preview to the side on wide terminals.
 - **Enter** expands/collapses a branch, or reads a leaf. **→** opens a branch or moves into it; **←** collapses it or moves to its parent. Configured Pi tree-fold keys also work.
 - **Space** on a named preset disables/restores the selected branch. Restoring a parent preserves its individually disabled descendants.
 - **v** reads the full original branch, with its source and breadcrumb. **Tab** switches between original text and normalized YAML. Both are read-only views of the selected source, **including disabled text**, not the filtered request.

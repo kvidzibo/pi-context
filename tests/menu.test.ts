@@ -106,7 +106,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     confirm: (value: boolean) => { confirm = value; },
     action: (choice: number) => { action = choice; previewKeys.push("\t", "a"); },
     choose: (...choices: Array<number | undefined>) => {
-      previewKeys.push("\x1b[Z"); // Shift+Tab: Presets → Capture
+      previewKeys.push("\x1b[Z", "\x1b[Z"); // Shift+Tab: Presets → Live → Capture
       for (const choice of choices) {
         if (choice === undefined) break;
         previewKeys.push("\x1b[H", ...Array(choice).fill("\x1b[B"), "\r");
@@ -188,7 +188,7 @@ test("Enter and Space cycle PR policy, update the footer and save only the chose
   app.ctx.ui.input = async () => "Policy";
   await app.emit("session_start");
   const down = "\x1b[B";
-  app.previewKeys(...newPresetKeys, "\t", "\t", ...Array(4).fill(down), "\r", ...Array(6).fill(down),
+  app.previewKeys(...newPresetKeys, "\t", ...Array(4).fill(down), "\r", ...Array(6).fill(down),
     "\r", "\r", " ", "\r", " ", "\r", "\x13");
   await app.command();
   const views = app.menus.filter(menu => /› +Merge PRs/.test(menu));
@@ -219,7 +219,7 @@ test("group toggles skip New rules and save only individually acknowledged choic
   await app.emit("session_start");
   const down = "\x1b[B", up = "\x1b[A";
   // Try the untouched group and read the second rule. Only activate the first rule.
-  app.previewKeys(...newPresetKeys, "\t", "\t", " ", "\r", down, down, "v", "\x1b", up,
+  app.previewKeys(...newPresetKeys, "\t", " ", "\r", down, down, "v", "\x1b", up,
     " ", up, " ", " ", down, "\r", "p", "\x13");
   await app.command();
   const screens = app.menus.join("\n");
@@ -252,7 +252,7 @@ test("group toggles skip New rules and save only individually acknowledged choic
   await resumed.emit("before_agent_start", { systemPrompt: base, systemPromptOptions: run });
   assert.deepEqual(run.promptGuidelines, ["Make the smallest correct change. Preserve unrelated work."]);
   assert.deepEqual(run.contextFiles, []);
-  resumed.previewKeys("\t", "\t", "\t", "\r", down, " ", "\x1b", "\x1b");
+  resumed.previewKeys("\t", "\t", "\r", down, " ", "\x1b", "\x1b");
   await resumed.command();
   assert.ok(resumed.menus.some(screen => /Smallest correct change +16 +● On/.test(screen) &&
     /Inspect the implementation +\d+ +○ New/.test(screen) && /Reasoning +· +4 new/.test(screen)));
@@ -290,9 +290,9 @@ test("Default ignores matching instructions and legacy exclusions after unassign
   app.previewKeys(...currentModelKeys);
   await app.command();
   assert.equal(app.statuses.get("pi-context"), undefined);
-  app.previewKeys("p", "\t", "\t", "\t", "\x1b[B");
+  app.previewKeys("p", "\t", "\t", "\x1b[B");
   await app.command();
-  const [preview, startup, , rules, global] = app.menus.slice(-6, -1);
+  const [preview, startup, rules, global] = app.menus.slice(-5, -1);
   assert.match(preview, /0 exclusions/);
   assert.match(preview, /Rule files: none/);
   assert.match(preview, /Global AGENTS.md: original/);
@@ -696,7 +696,7 @@ test("Extensions saves a Codemode default for the assigned preset and restores P
       return choice;
     };
     app.ctx.ui.input = async () => custom;
-    app.previewKeys("\t", "\t", "\t", "\t", "\r", "\x1b[B", "\x1b[B", "\r", ...(save ? ["\x13"] : []));
+    app.previewKeys("\t", "\t", "\t", "\r", "\x1b[B", "\x1b[B", "\r", ...(save ? ["\x13"] : []));
     await app.command();
     const [saved] = (await loadPreferences(path)).presets!;
     assert.ok("agents" in saved);
@@ -725,7 +725,7 @@ test("bundled tabs are read-only; duplicate and export a local copy without over
   const app = setup(dir);
   await app.emit("session_start");
   const down = "\x1b[B", path = join(dir, "context-settings.json"), output = join(dir, "copy.json");
-  app.previewKeys(down, "\r", " ", "\x13", "\t", "\t", "\r", down, " ", "\x13", "\t", "\x13");
+  app.previewKeys(down, "\r", " ", "\x13", "\t", "\r", down, " ", "\x13", "\t", "\x13");
   await app.command();
   const views = app.menus.filter(m => m.includes("Minimal  ·  Read-only"));
   assert.ok(["Startup", "Instructions", "Extensions"].every(tab => views.some(m => m.includes(`[${tab}]`))));
@@ -789,7 +789,7 @@ test("Customize saves only overrides, assigns by name and resets a single inheri
   await app.command();
   assert.deepEqual(await readdir(dir), []);
   consent = true;
-  app.previewKeys(down, "a", "\t", "\t", "\r", down, " ", save, ...currentModelKeys);
+  app.previewKeys(down, "a", "\t", "\r", down, " ", save, ...currentModelKeys);
   await app.command();
   const [local] = (await loadPreferences(path)).presets!;
   assert.deepEqual(local.models, ["test/model"]);
@@ -913,9 +913,9 @@ test("Override marks the preset, startup table, included tools and their groups,
   await app.emit("session_start", { reason: "startup" });
   await app.emit("resources_discover");
   assert.match(app.savedText(), /demo \(3\) +Override −1 +\d+/);
-  app.previewKeys("\r", "\x1b[F", "p", "\r", "v", "\x1b", "p", "\t", "\t", "\t", "\r");
+  app.previewKeys("\r", "\x1b[F", "p", "\r", "v", "\x1b", "p", "\t", "\t", "\r");
   await app.command();
-  const [presets, startup, , split, expanded, reader, , , , , extensions, tools] = app.menus;
+  const [presets, startup, , split, expanded, reader, , , , extensions, tools] = app.menus;
   assert.match(presets, /Lean +✓ Active +Override/);
   assert.doesNotMatch(presets, /Default.*Override/);
   assert.match(startup, /▸ demo +Override −1 +Partial/);
@@ -1135,9 +1135,10 @@ test("presets open first and split preview and tab navigation share selection", 
   const app = setup(dir);
   app.previewKeys("\t", "p", "\t", "\t", "\t", "\t", "\t", "\t", "p");
   await app.command();
-  const [presets, startup, split, live, model, extensions, capture, , back, full] = app.menus;
+  const [presets, startup, split, model, extensions, capture, live, , back, full] = app.menus;
   assert.match(live, /\[Live\][\s\S]*No messages in context/);
-  assert.match(presets, /\[Presets\].*Startup.*Instructions/);
+  assert.doesNotMatch(live, /hide preview|↑↓ move/);
+  assert.match(presets, /\[Presets\] +Startup +Instructions +Extensions +Capture +Live/);
   assert.match(presets, /PRESETS.*vs base/);
   assert.match(presets, /Default.*✓ Active.*4 +base/);
   assert.match(presets, /MODEL ASSIGNMENTS[\s\S]*test\/model +Current +Default/);
@@ -1145,7 +1146,9 @@ test("presets open first and split preview and tab navigation share selection", 
   assert.match(startup, /\[Startup\].*Instructions.*Extensions.*Capture/);
   assert.match(startup, /≈ 4 tokens/);
   assert.match(startup, /━━/);
+  assert.match(startup, /\n  Startup rules\n/);
   assert.match(split, /│.*Startup rules/);
+  assert.doesNotMatch(split, /\n  Startup rules\n/);
   assert.match(model, /\[Instructions\]/);
   assert.match(model, /SHARED FOLDERS/);
   assert.match(extensions, /\[Extensions\]/);
@@ -1178,9 +1181,9 @@ test("Live uses the active preset and projected messages without editing the ses
   app.ctx.getContextUsage = () => ({ tokens: 38889, contextWindow: 272000, percent: 14.297 });
   await app.emit("session_start");
   const before = structuredClone(session.getEntries());
-  app.previewKeys("\r", "\t", "s", "v", "\x1b", "s", "p", " ", "\x13");
+  app.previewKeys("\x1b[Z", "s", "v", "\x1b", "s", "p", " ", "\x13");
   await app.command();
-  const [, , live, flat, full, , grouped, hidden] = app.menus;
+  const [, live, flat, full, , grouped, hidden] = app.menus;
   assert.match(live, /\[Live\][\s\S]*38,889 \/ 272,000 tokens.*14.3% used/);
   assert.match(live, /▾ Bash \(2\).*200 +56.5%/);
   assert.match(live, /› +AAAA.*100 +28.2%/);
