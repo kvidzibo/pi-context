@@ -94,11 +94,24 @@ function loadGroup(label: string) {
   return { id, label, path, rules: parseBundledRules(readFileSync(path, "utf8"), id, path) };
 }
 
+export const bundleIds = ["minimal", "worker", "reviewer"];
+
+// A package update can add a rule and enable it in a preset. Snapshot both
+// together, even if a local preset needs the rule library before the catalog.
+function loadPresetSources() {
+  try {
+    return { files: bundleIds.map(id => ({ id, json: readFileSync(new URL(`../presets/${id}.json`, import.meta.url), "utf8") })) };
+  } catch (error) {
+    // Missing bundles must not prevent local presets from using the rules.
+    return { error };
+  }
+}
+
 function loadLibrary() {
   const sections = groups.map(loadGroup);
   const rules = sections.flatMap(group => group.rules);
   if (new Set(rules.map(rule => rule.id)).size !== rules.length) throw new Error("Duplicate bundled rule ID");
-  return { groups: sections, rules };
+  return { groups: sections, rules, presets: loadPresetSources() };
 }
 
 let library: ReturnType<typeof loadLibrary> | undefined;

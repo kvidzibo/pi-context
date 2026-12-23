@@ -130,6 +130,8 @@ Each estimate projects startup for the **same current model and project**, inclu
 - **Expanded (default):** Protect secrets and enable all Reviewer checks, including caller and test inspection, correctness and security, reassessing findings, fix-only reviews, generated artifacts and non-text changes. **Check for dead code** flags code the changes leave unused or unreachable, even in unchanged files. Cleanup alone is a low-severity finding.
 - **Minimal:** Keep **Security → Protect secrets** and just the first four Reviewer checks: **Check for regressions**, **Trace failure paths**, **Require concrete evidence** and **Exclude unrelated issues**.
 
+After updating Pi Context, run `/reload` to pick up bundled presets and their rules together. Saved assignments still take effect on the next agent launch without a reload.
+
 Press Enter to inspect a read-only bundle. Assign it directly to follow all package updates, or press **a** and choose:
 
 - **Customize** creates a linked local preset. Name it, edit it, press **Ctrl+S** and assign it to a model. For example, changing the Codemode limit and disabling one rule leaves all other settings, including new rules, linked to Minimal.
@@ -141,7 +143,7 @@ After a package update, new or changed automation rules and bundled global AGENT
 
 To share changes, save a local preset and choose **a → Export preset**. Enter a new `.json` path relative to the working directory or an absolute path. Existing files are never overwritten. **Review the JSON before committing:** exclusions and overrides include unredacted text. The export omits model and agent assignments, rule history, personal instruction selections and unsupported local sources. It reports omitted settings before writing.
 
-Built-in overrides keep their source IDs. User extensions under the agent directory’s `extensions/`, `npm/node_modules/` and `git/` use `agent:` paths. Pi documentation exclusions use `${PI_PACKAGE}` for the running installation. Only tool declarations and `tools`, `docs` and `rules` section exclusions are exported. To update Minimal, review the diff, replace `presets/minimal.json` and run `npm test`. To ship another preset, also register its filename stem in `bundleIds` in `src/preferences.ts`. Project JSON is never auto-loaded.
+Built-in overrides keep their source IDs. User extensions under the agent directory’s `extensions/`, `npm/node_modules/` and `git/` use `agent:` paths. Pi documentation exclusions use `${PI_PACKAGE}` for the running installation. Only tool declarations and `tools`, `docs` and `rules` section exclusions are exported. To update Minimal, review the diff, replace `presets/minimal.json` and run `npm test`. To ship another preset, also register its filename stem in `bundleIds` in `src/instructions.ts`. Project JSON is never auto-loaded.
 
 ### Startup preview and exclusions
 
