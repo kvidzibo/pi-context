@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { dirname, isAbsolute } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { globalProfile, validBundledRules } from "./instructions.ts";
+import { bundleIds, globalProfile, validBundledRules } from "./instructions.ts";
 import { storedOverrideKey } from "./links.ts";
 
 export interface Exclusion {
@@ -66,7 +66,6 @@ export function validName(name: unknown): name is string {
   return isEditor(name) && name.trim() === name && name.toLowerCase() !== "default";
 }
 
-export const bundleIds = ["minimal", "worker", "reviewer"];
 export type BundleModels = Record<string, string[]>;
 
 function unique(set: Set<string>, key: string) {

@@ -1,12 +1,11 @@
-import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { expandDocs, piDir, portableDocs } from "./package-path.ts";
 import { terminalSafe } from "./capture.ts";
-import { globalProfile } from "./instructions.ts";
-import { bundleIds, validPresets, type BundleModels, type Preset } from "./preferences.ts";
+import { globalProfile, instructionLibrary } from "./instructions.ts";
+import { validPresets, type BundleModels, type Preset } from "./preferences.ts";
 import { confirmAction } from "./preview.ts";
 
 // Only stable, agent-relative extension identities. Never guess by tool name or basename.
@@ -73,9 +72,10 @@ export function expandPreset(data: Portable, agentDir: string): Preset {
 
 export function loadBundles(agentDir: string, local: Pick<Preset, "name">[], assignments: BundleModels = {}) {
   const names = new Set(local.map(p => p.name.toLowerCase()));
-  return bundleIds.map(id => {
-    const data = JSON.parse(readFileSync(new URL(`../presets/${id}.json`, import.meta.url), "utf8"));
-    const preset = expandPreset(data, agentDir);
+  const { presets } = instructionLibrary();
+  if ("error" in presets) throw presets.error;
+  return presets.files.map(({ id, json }) => {
+    const preset = expandPreset(JSON.parse(json), agentDir);
     const label = "Bundled · " + preset.name;
     preset.name = label;
     for (let n = 2; names.has(preset.name.toLowerCase()); n++) preset.name = `${label} (${n})`;

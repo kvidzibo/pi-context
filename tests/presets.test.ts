@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { bundledTexts, parseBundledRules } from "../src/instructions.ts";
 import { expandPreset, loadBundles, portablePreset } from "../src/bundles.ts";
 import { DefaultResourceLoader, getDocsPath, SettingsManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
@@ -43,6 +44,38 @@ test("portable presets retain exact extension and Pi identities without local as
     { bundledRules: ["unknown"] }, { rules: ["personal.md"] }, { agents: "auto" }]) {
     assert.throws(() => expandPreset({ ...data, ...invalid }, "/other"), /Invalid bundled preset/);
   }
+});
+
+test("a Reviewer update cannot break Worker lookups in an already loaded extension", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-bundle-update-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await symlink(fileURLToPath(new URL("../node_modules", import.meta.url)), join(dir, "node_modules"), "junction");
+  for (const file of ["package.json", "src", "presets", "instructions"]) {
+    await cp(new URL("../" + file, import.meta.url), join(dir, file), { recursive: true });
+  }
+  const load = async (src: string): Promise<typeof import("../src/catalog.ts")> =>
+    import(pathToFileURL(join(dir, src, "catalog.ts")).href);
+  const { readCatalog } = await load("src");
+  const settings = join(dir, "context-settings.json");
+  const first = await readCatalog(settings, dir);
+  const worker = first.presets.find(p => p.name === "Bundled · Worker")!;
+  const original = structuredClone(worker);
+  worker.bundledRules!.pop();
+
+  const path = join(dir, "presets/reviewer.json");
+  const reviewer = JSON.parse(await readFile(path, "utf8"));
+  reviewer.bundledRules.push("reviewer/new-check");
+  await appendFile(join(dir, "instructions/reviewer.md"), "\n- **New check**: Test fixture. <!-- id:new-check -->\n");
+  await writeFile(path, JSON.stringify(reviewer));
+  await writeFile(settings, JSON.stringify({ version: 1, disabled: [], bundledModels: { worker: ["/agent/pi-child"] } }));
+
+  const current = await readCatalog(settings, dir);
+  assert.deepEqual(current.presets.find(p => p.models.includes("/agent/pi-child")), { ...original, models: ["/agent/pi-child"] });
+  const checks = (catalog: typeof first) => catalog.presets.find(p => p.name === "Bundled · Reviewer")!.bundledRules;
+  assert.deepEqual(checks(current), checks(first));
+  await cp(join(dir, "src"), join(dir, "reloaded"), { recursive: true });
+  const reloaded = await load("reloaded");
+  assert.deepEqual(checks(await reloaded.readCatalog(settings, dir)), reviewer.bundledRules);
 });
 
 test("Reviewer opts into replacement with independently selectable static checks", () => {
