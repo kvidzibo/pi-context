@@ -33,23 +33,30 @@ export function registerLauncher(pi: ExtensionAPI, agentDir: string, catalog: (t
     if (failure) throw failure.error;
     const manager = new DefaultPackageManager({ cwd, agentDir, settingsManager,
       builtinExtensions: ["llama.cpp", "codemode", "tool-search", "mcp"] });
-    // The child might install a missing package during discovery, but its
-    // extensions would still be absent from an already-built explicit list.
-    return (await manager.resolve(async () => "error")).extensions;
+    let missing: string | undefined;
+    const { extensions } = await manager.resolve(async source => {
+      missing ??= source;
+      return "skip";
+    });
+    return { extensions, missing };
   }
 
   async function plan({ role, model, cwd }: LaunchRequest) {
     // Resolve at most once: Worker defaults and the explicit list must see the same resources.
-    let resolved: Promise<ResolvedResource[]> | undefined;
-    const resources = () => resolved ??= resolve(cwd);
+    let resolved: ReturnType<typeof resolve> | undefined;
+    const snapshot = () => resolved ??= resolve(cwd);
+    const resources = async () => (await snapshot()).extensions;
     const preset = selectPreset(await catalog({ role, model, resources }), model, role);
     if (!preset) return;
     const result = { fingerprint: fingerprint(preset) };
     if (!preset.disabledExtensions.length) return result;
 
+    // Only explicit lists would silently omit extensions installed by the child.
+    const { extensions: available, missing } = await snapshot();
+    if (missing) throw new Error("Missing source: " + missing);
     const self = selfPaths(pi);
     const disabled = new Set(preset.disabledExtensions.map(real));
-    const extensions = (await resources())
+    const extensions = available
       .filter(r => r.enabled && r.metadata.scope === "user")
       .map(r => r.path)
       .filter(path => path.startsWith("builtin:") || self.has(real(path)) || !disabled.has(real(path)));

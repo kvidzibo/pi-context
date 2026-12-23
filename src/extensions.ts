@@ -6,8 +6,9 @@ import { confirmAction, tokens, type Item, type Panel } from "./preview.ts";
 import { outputLimitItem } from "./codemode.ts";
 import { coreTool, extensionName } from "./tree.ts";
 import { loadToggles } from "./toggle.ts";
+import { workerRule } from "./worker.ts";
 
-export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandContext, agentDir: string, expanded: Set<string>, preset?: Preset): Promise<Panel> {
+export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandContext, agentDir: string, expanded: Set<string>, preset?: Preset, bundle?: string): Promise<Panel> {
   const tools = pi.getAllTools();
   const active = new Set(pi.getActiveTools());
   const commands = pi.getCommands().filter(c => c.source === "extension");
@@ -44,8 +45,20 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
     const off = preset?.disabledExtensions.includes(key);
     const codemode = path === "builtin:codemode" && tools.some(t => t.name === "codemode");
     if (codemode) children.push(outputLimitItem(ctx, preset));
-    const state = codemode ? "built-in" : !resource ? "read-only" : preset && !resource.enabled ? "off in Pi" : resource.enabled && !off ? "on" : "off";
+    const rule = resource?.enabled && (bundle ?? preset?.link?.bundle) === "worker" && workerRule(resource);
+    const provider = rule && rule !== "parent" ? rule : undefined;
+    const pinned = preset?.link?.overrides.some(o => o.kind === "extension" && o.path === key);
+    const state = provider && !pinned ? "Auto" : codemode ? "built-in" : !resource ? "read-only"
+      : preset && !resource.enabled ? "off in Pi" : resource.enabled && !off ? "on" : "off";
     const toggle = preset ? resource?.enabled ? () => {
+      // Auto → off → on → Auto. A forced on must survive a launch where
+      // this provider would be excluded, even though the editor keeps it.
+      if (provider && preset.link) {
+        const overrides = preset.link.overrides.filter(o => o.kind !== "extension" || o.path !== key);
+        preset.link.overrides = overrides;
+        if (state === "on") return;
+        overrides.push({ kind: "extension", path: key, value: !off });
+      }
       preset.disabledExtensions = off ? preset.disabledExtensions.filter(p => p !== key) : [...preset.disabledExtensions, key];
     } : undefined : resource && toggles ? async () => {
       const verb = resource.enabled ? "Disable" : "Enable";
@@ -54,9 +67,10 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
       await toggles.set(resource, !resource.enabled);
       ctx.ui.notify("Extension settings saved. Run /reload to apply.", "info");
     } : undefined;
-    return { id: path, label: extensionName(path), source: path, value: state, chars: toolChars, children,
+    return { id: path, label: provider === "claude-bridge" ? "pi-claude-bridge" : extensionName(path), source: path, value: state, chars: toolChars, children,
+      hint: provider ? "Auto: only load for " + provider + " models at launch." : undefined,
       raw: children.map(child => child.label + "   " + (child.chars !== undefined ? "≈ " + tokens(child.chars) : child.value)).join("\n") || "No registered tools.",
-      space: toggle, spaceLabel: state === "on" ? "disable" : "enable" };
+      space: toggle, spaceLabel: provider && state === "on" ? "auto" : state === "off" ? "enable" : "disable" };
   });
   // A removed package or changed symlink is no longer a toggle, but its
   // saved exclusion must remain removable without editing JSON.

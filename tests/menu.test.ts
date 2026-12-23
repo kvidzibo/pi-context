@@ -498,6 +498,29 @@ test("Bundled Worker applies only to the assigned child, keeping project context
   assert.deepEqual(JSON.parse(input.code.split("\n")[0].slice("// @options: ".length)), { max_output_tokens: 2000, timeout_ms: 60000 });
 });
 
+test("linked Worker provider can follow the model, be disabled or stay enabled", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-worker-provider-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "extensions", "pi-local.ts");
+  await mkdir(join(dir, "extensions"));
+  await writeFile(path, "export default () => {}");
+  for (const [count, value] of [[1, true], [2, false], [3, undefined]] as const) {
+    const app = setup(dir);
+    await app.emit("session_start");
+    app.ctx.ui.input = async () => "Custom";
+    app.ctx.ui.select = async (_, choices) => choices.includes("Customize") ? "Customize" : choices.at(-1);
+    app.previewKeys("\x1b[B", "\x1b[B", "a", "\t", "\t", "\t", ...Array(count).fill(" "), "\x13");
+    await app.command();
+    const views = app.menus.filter(m => m.includes("[Extensions]"));
+    assert.match(views[0], /pi-local.*Auto/);
+    assert.match(views.at(-1)!, value === undefined ? /pi-local.*Auto/ : value ? /pi-local.*Off/ : /pi-local.*On/);
+    const settings = join(dir, "context-settings.json");
+    const [copy] = (await loadPreferences(settings)).presets!;
+    assert.deepEqual(copy.link?.overrides, value === undefined ? [] : [{ kind: "extension", path, value }]);
+    await rm(settings);
+  }
+});
+
 test("agent assignments override a model only for launches and can revert to model selection", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-roles-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

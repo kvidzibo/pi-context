@@ -11,23 +11,30 @@ const parentFiles = new Set([
   "completion-bell.ts", "session-id-footer.ts", "codex-speed.ts",
 ]);
 
-function omit({ path, metadata }: ResolvedResource, provider?: string) {
+export function workerRule({ path, metadata }: ResolvedResource) {
   if (metadata.origin === "package") {
     // Local checkouts, git and pinned npm packages can all have different paths.
-    if (!metadata.packageRoot) return false;
+    if (!metadata.packageRoot) return;
     try {
       const { name } = JSON.parse(readFileSync(join(metadata.packageRoot, "package.json"), "utf8"));
-      return parentPackages.has(name) || (name === "pi-claude-bridge" && provider && provider !== "claude-bridge");
-    } catch { return false; } // Never drop an unidentified extension.
+      if (name === "pi-claude-bridge") return "claude-bridge";
+      if (parentPackages.has(name)) return "parent";
+    } catch { /* Never drop an unidentified extension. */ }
   }
-  if (metadata.origin !== "top-level" || basename(dirname(path)) !== "extensions") return false;
+  if (metadata.origin !== "top-level" || basename(dirname(path)) !== "extensions") return;
   const file = basename(path);
-  return parentFiles.has(file) || (file === "pi-local.ts" && provider && provider !== "local-auto");
+  if (file === "pi-local.ts") return "local-auto";
+  if (parentFiles.has(file)) return "parent";
 }
 
 export function workerExclusions(resources: ResolvedResource[], model?: string) {
   const provider = model?.split("/")[0];
   // Use the same real paths as the Extensions editor, in stable fingerprint order.
-  return [...new Set(resources.filter(r => r.enabled && r.metadata.scope === "user" && omit(r, provider))
-    .map(r => real(r.path)))].sort();
+  const disabled = new Set<string>();
+  for (const resource of resources) {
+    if (!resource.enabled || resource.metadata.scope !== "user") continue;
+    const rule = workerRule(resource);
+    if (rule === "parent" || (rule && provider && rule !== provider)) disabled.add(real(resource.path));
+  }
+  return [...disabled].sort();
 }

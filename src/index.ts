@@ -194,7 +194,8 @@ export default function contextInspector(pi: ExtensionAPI) {
             : nav.tab === "Startup" ? await controls.panel(ctx, finish, editor.draft, editor.draft ? editor.folds : undefined)
             : nav.tab === "Live" ? livePanel(controls.applyPreset(ctx.sessionManager.buildSessionProjection().messages), ctx.getContextUsage(), nav)
             : nav.tab === "Instructions" ? await modelPanel(ctx, agentDir, editor.draft, instructionFolds)
-            : nav.tab === "Extensions" ? await extensionsPanel(pi, ctx, agentDir, expanded, editor.draft)
+            : nav.tab === "Extensions" ? await extensionsPanel(pi, ctx, agentDir, expanded, editor.draft,
+              editor.draft && controls.bundleId(editor.draft))
             : capturePanel(ctx);
           await editor.decorate(panel);
           const action = await preview(ctx, nav, panel);

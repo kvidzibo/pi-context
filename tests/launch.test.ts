@@ -68,6 +68,7 @@ test("Worker resolves parent-only extensions and providers per launch, before li
   const link = { bundle: "worker", approved: [], overrides: [
     { kind: "extension", path: await realpath(bell), value: false },
     { kind: "extension", path: await realpath(unknown), value: true },
+    { kind: "extension", path: await realpath(local), value: false },
   ] };
   await writeFile(settings, JSON.stringify({ version: 1, disabled: [], presets: [
     { name: "Custom", models: ["/agent/pi-child"], link },
@@ -75,7 +76,7 @@ test("Worker resolves parent-only extensions and providers per launch, before li
   ] }));
   const custom = await launch("openai-codex/gpt-6.3-astra");
   assert.ok(custom);
-  assert.deepEqual(files(custom.extensions), [...common.filter(p => p !== unknown), join(extensions, "completion-bell.ts")].sort());
+  assert.deepEqual(files(custom.extensions), [...common.filter(p => p !== unknown), local, join(extensions, "completion-bell.ts")].sort());
   assert.equal((await launch("local-auto/test", "other"))!.extensions, undefined);
 });
 
@@ -134,6 +135,15 @@ test("filtered Pi startup runs only enabled user factories, before the first inp
     events.emit("pi-context:launch-v1", { role: "pi-child", cwd: dir, model: "test/model",
       reply: (result: typeof plan) => { plan = result; } });
     await assert.rejects(plan, /Missing source: npm:pi-missing-fixture/);
+
+    // With no matching Worker exclusions, normal discovery can install it.
+    const settings = join(agent, "context-settings.json");
+    await writeFile(settings, JSON.stringify({ version: 1, disabled: [], bundledModels: { worker: ["/agent/pi-child"] } }));
+    const worker = createEventBus();
+    startupControls({ events: worker, on() {}, registerEntryRenderer() {}, getCommands: () => [] } as unknown as ExtensionAPI, settings, agent);
+    worker.emit("pi-context:launch-v1", { role: "pi-child", cwd: dir, model: "test/model",
+      reply: (result: typeof plan) => { plan = result; } });
+    assert.equal((await plan).extensions, undefined);
   } finally {
     if (offline === undefined) delete process.env.PI_OFFLINE;
     else process.env.PI_OFFLINE = offline;
