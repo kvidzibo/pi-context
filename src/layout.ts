@@ -62,22 +62,27 @@ export function renderList({ theme, nav, tabs, panel, rows, index, expanded, max
   const current = rows[index]?.item;
   const live = panel.live;
   const split = (live ? nav.live?.split : nav.split) && width >= 80;
-  // Measure both assignment sections together, including the Current badge.
+  // Size settings and assignments by their content so long paths and model IDs
+  // can use spare space. Four cells each for cursor/margin and the column gap.
   const assignment = (id: string) => id.startsWith("model:") || isRole(id) || id === "assign";
+  let limit = listWidths[tab];
   let labelWidth = 18, valueWidth = 0;
-  if (tab === "Presets" || tab === "Capture") {
+  if (tab === "Presets" || tab === "Capture" || tab === "Instructions") {
     for (const { item } of rows) {
       if (tab === "Presets" && !assignment(item.id)) continue;
+      if (tab === "Instructions" && item.chars !== undefined) continue;
       const badge = item.badge === "current" ? currentBadge : "";
-      labelWidth = Math.max(labelWidth, visibleWidth(terminalSafe(item.label) + badge));
-      valueWidth = Math.max(valueWidth, visibleWidth(terminalSafe(item.value ?? "")), visibleWidth(item.section?.[1] ?? ""));
+      const label = visibleWidth(terminalSafe(item.label) + badge);
+      const value = terminalSafe(item.value ?? "");
+      const size = visibleWidth(tab === "Instructions" ? shortPath(value) : value);
+      limit = Math.max(limit, label + 8 + size);
+      labelWidth = Math.max(labelWidth, label);
+      valueWidth = Math.max(valueWidth, size, visibleWidth(item.section?.[1] ?? ""));
     }
+    if (tab === "Capture") limit = Math.max(limit, labelWidth + 8 + valueWidth);
   }
 
-  // A long destination can use extra space without pushing short values away.
-  // Reserve four cells for the cursor and margin, and up to four between fields.
   const room = Math.max(1, width - 4);
-  const limit = tab === "Capture" ? Math.max(listWidths.Capture, labelWidth + 8 + valueWidth) : listWidths[tab];
   const summaryWidth = Math.min(room, limit);
   // Keep the list in place when there is room for a 60–80 column preview.
   // On smaller screens share the available width, favoring the list.

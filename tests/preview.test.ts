@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { initTheme, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, visibleWidth, type Component } from "@earendil-works/pi-tui";
-import { preview, tabs, type Navigation } from "../src/preview.ts";
+import { preview, tabs, type Navigation, type Panel } from "../src/preview.ts";
 import { roleKey } from "../src/roles.ts";
 import { modelPanel } from "../src/models.ts";
 import { defaultPreset } from "../src/preferences.ts";
@@ -16,16 +16,21 @@ import { branches, flatten } from "../src/startup.ts";
 initTheme("dark");
 const theme = { fg: (_: string, s: string) => s, bg: (_: string, s: string) => s, bold: (s: string) => s };
 
-test("wide menus keep the selection and summary compact when preview opens", async () => {
+async function layoutMenu(nav: Navigation, panel: Panel) {
   let menu!: Component;
   const terminal = { columns: 252, rows: 34 };
   const ctx = { ui: { custom: async (factory: any) => {
     menu = factory({ terminal, requestRender() {} }, theme, getKeybindings(), () => {});
   } } } as unknown as ExtensionCommandContext;
+  await preview(ctx, nav, panel);
+  return menu;
+}
+
+test("wide menus keep the selection and summary compact when preview opens", async () => {
   for (const tab of tabs) {
     const nav: Navigation = { tab, selected: {}, split: false };
     if (tab === "Live") nav.live = { split: false, expanded: new Set(), flat: false };
-    await preview(ctx, nav, {
+    const menu = await layoutMenu(nav, {
       title: "Summary", summary: "42 tokens",
       live: nav.live && { total: 42, percent: 25, flat: false, sort() {} },
       items: [{ id: "sample", label: "Sample 界", value: "on", source: "fixture", raw: "Details",
@@ -51,12 +56,8 @@ test("wide menus keep the selection and summary compact when preview opens", asy
 });
 
 test("assignment headings and values share a display column across model and agent rows", async () => {
-  let menu!: Component;
-  const ctx = { ui: { custom: async (factory: any) => {
-    menu = factory({ terminal: { columns: 252, rows: 30 }, requestRender() {} }, theme, getKeybindings(), () => {});
-  } } } as unknown as ExtensionCommandContext;
   const model = "provider/model-界-long-4-5";
-  await preview(ctx, { tab: "Presets", selected: {}, split: false }, {
+  const menu = await layoutMenu({ tab: "Presets", selected: {}, split: false }, {
     title: "Active preset", summary: model, items: [
       { section: ["Model assignments", "Preset"], id: "model:" + model, label: model, badge: "current", value: "Minimal", source: "", raw: "" },
       { section: ["Agent assignments", "Preset"], id: roleKey("pi-child"), label: "pi-child", value: "Use model assignment", source: "", raw: "" },
@@ -76,13 +77,9 @@ test("assignment headings and values share a display column across model and age
 });
 
 test("Capture keeps the full destination when it fits, including long temporary roots", async () => {
-  let menu!: Component;
-  const ctx = { ui: { custom: async (factory: any) => {
-    menu = factory({ terminal: { columns: 252, rows: 30 }, requestRender() {} }, theme, getKeybindings(), () => {});
-  } } } as unknown as ExtensionCommandContext;
   const folder = "/tmp/pi-context-" + "a".repeat(36);
   const destination = { id: "directory", label: "Save to", value: folder, source: "", raw: "" };
-  await preview(ctx, { tab: "Capture", selected: {}, split: false }, {
+  const menu = await layoutMenu({ tab: "Capture", selected: {}, split: false }, {
     title: "Request capture", summary: "○ Off", items: [
       destination, { id: "output", label: "File format", value: "Normalized YAML", source: "", raw: "" },
     ],
@@ -93,6 +90,23 @@ test("Capture keeps the full destination when it fits, including long temporary 
     const start = lines.find(line => line.includes("Save to"))!.indexOf(destination.value);
     assert.ok(start > 0 && start < 32);
     assert.equal(lines.find(line => line.includes("File format"))!.indexOf("Normalized YAML"), start);
+  }
+});
+
+test("Instructions uses available space for long shared-folder paths", async () => {
+  const root = "/tmp/" + "long-root-".repeat(6);
+  const items = [
+    { id: "rulesDir", label: "Rule files", value: root + "/model-rules", source: "", raw: "" },
+    { id: "agentsDir", label: "AGENTS.md replacements", value: root + "/model-agents", source: "", raw: "" },
+  ];
+  const menu = await layoutMenu({ tab: "Instructions", selected: {}, split: false }, {
+    title: "Instructions", summary: "", items,
+  });
+  for (const width of [120, 252]) {
+    const lines = menu.render(width);
+    for (const item of items) {
+      assert.ok(lines.some(line => line.includes(item.label) && line.includes(item.value)), item.id);
+    }
   }
 });
 
