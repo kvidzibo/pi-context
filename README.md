@@ -2,7 +2,7 @@
 
 [npm](https://www.npmjs.com/package/@kvidzibo/pi-context) · [GitHub](https://github.com/kvidzibo/pi-context)
 
-Inspect live context, compare startup tokens, save named context presets, assign them to models, and capture provider requests with one command.
+Inspect live context, compare startup tokens, save named context presets, assign them to models or agents, and capture provider requests with one command.
 
 ## Install
 
@@ -34,7 +34,7 @@ This is a projection before the first request (about four characters per token),
 
 | Tab | Controls |
 | --- | --- |
-| Presets | Compare startup costs. Enter a preset to inspect it, or a model to assign a preset. **a** opens preset actions. |
+| Presets | Compare startup costs. Enter a preset to inspect it, or a model or agent to assign a preset. **a** opens preset actions. |
 | Startup | Expand sources with Enter. On local presets, **e** edits a tool description, Space excludes or restores a branch and **a** opens exclusion actions. Default and bundled presets are read-only. |
 | Live | Inspect the current session. Enter expands a source or reads an entry. **s** switches between groups and the largest individual entries. |
 | Instructions | Toggle bundled rules, select rule files and choose how to handle the global AGENTS.md. Default shows the original global file and shared folder settings. |
@@ -59,7 +59,7 @@ The window meter uses Pi’s context usage, which can be unknown after compactio
 
 ### Presets
 
-1. Choose **+ New preset**, name it and edit **Startup**, **Instructions** and **Extensions**. The draft starts from Default: no exclusions, no additional rules, the original global AGENTS.md and Pi's configured extensions. Alternatively, press **a** on a bundle to customize it or on any named preset to duplicate it. Neither action copies model assignments.
+1. Choose **+ New preset**, name it and edit **Startup**, **Instructions** and **Extensions**. The draft starts from Default: no exclusions, no additional rules, the original global AGENTS.md and Pi's configured extensions. Alternatively, press **a** on a bundle to customize it or on any named preset to duplicate it. Neither action copies assignments.
 2. **Ctrl+S** saves the draft. **Esc** returns to Presets; closing asks before discarding changes. Editing a named preset does not change the running context until saved. On Default’s Startup tab, **Ctrl+S** saves a named copy.
 3. Under **Model assignments**, press Enter on the row marked **Current** or choose **+ Assign model**. The picker works like `/model`: type to search or, if a scope is configured, press Tab to switch between scoped and all available models. Enter opens the preset list without switching models or changing Pi’s default. Selecting a local preset or Default saves immediately. Bundled presets ask for confirmation first. Assignments use exact `provider/id` keys. Several models can share one preset. Editing it updates all its assignments; renaming keeps them. Choosing **Default** removes an assignment. Deleting a preset returns its models to Default.
 4. If the extension list changes, choose **Apply extension changes** at the top of Presets and confirm the session reload. See [Extensions](#extensions).
@@ -83,7 +83,7 @@ Linked presets show their base and override count. Press **p** to see overrides 
 
 After a package update, new or changed automation rules and bundled global AGENTS.md replacements requiring confirmation stay off in linked presets. Use **a → Review updates** to enable them or keep them off, then **Ctrl+S**. Cancelling leaves them pending. The settings file stores the bundle ID, overrides, consent fingerprints and local metadata, not a copy of the bundle. Direct bundle assignments still use `bundledModels`.
 
-To share changes, save a local preset and choose **a → Export preset**. Enter a new `.json` path relative to the working directory or an absolute path. Existing files are never overwritten. **Review the JSON before committing:** exclusions and overrides include unredacted text. The export omits model assignments, rule history, personal instruction selections and unsupported local sources. It reports omitted settings before writing.
+To share changes, save a local preset and choose **a → Export preset**. Enter a new `.json` path relative to the working directory or an absolute path. Existing files are never overwritten. **Review the JSON before committing:** exclusions and overrides include unredacted text. The export omits model and agent assignments, rule history, personal instruction selections and unsupported local sources. It reports omitted settings before writing.
 
 Built-in overrides keep their source IDs. User extensions under the agent directory’s `extensions/`, `npm/node_modules/` and `git/` use `agent:` paths. Pi documentation exclusions use `${PI_PACKAGE}` for the running installation. Only tool declarations and `tools`, `docs` and `rules` section exclusions are exported. To update Minimal, review the diff, replace `presets/minimal.json` and run `npm test`. To ship another preset, also register its filename stem in `bundleIds` in `src/preferences.ts`. Project JSON is never auto-loaded.
 
@@ -166,6 +166,14 @@ With **Match model** for global instructions, the most specific matching Markdow
 Pi loads extensions **before** the model is available to pi-context. A fresh start or ordinary `/reload` uses Pi's configured extensions first. Until you apply a pending reload, those hooks can run and their tools remain available. A reload cannot undo earlier side effects. The footer indicates pending changes. This is an interactive workflow, not a security boundary. Pi has no public per-reload filter: the adapter temporarily wraps the default resource loader in the reload's async context and filters its package resolver. Custom loaders, changes to Pi internals or explicit `-e` paths can prevent filtering. Check the loaded extensions and the pending indicator.
 
 **Default** retains the global extension manager. The **Live tokens** column estimates currently active declaration sizes, not the projected cost after reload. Expand a source to distinguish declared tools from tools that are not declared. A dash means no known active definition, not zero cost. Tool schemas are read-only. The tab also lists discovered user extensions, including disabled ones. Space on a writable extension asks for confirmation before updating the user-level Pi filters; run `/reload` to apply. Project, temporary and built-in entries are read-only. The manager excludes itself. Pi resolves the proposed settings in memory before saving. If a change would affect other resources it is rejected without writing; use `pi config` for more complex filters.
+
+### Agent presets
+
+To give workers different context even on the same model, save a preset such as **Worker**, then choose **Presets → Agent assignments → pi-child → Worker**. With pi-child 0.3.0 or later, the next child uses Worker without changing the parent. Select **Default** on the agent row to remove its override. Resolution order is **agent role → exact model → Default**. **+ Assign agent** accepts another launcher's case-sensitive role, not a command or executable path.
+
+Install pi-context as an enabled user extension in both processes. When the selected preset disables extensions, the launcher uses `--no-extensions` and explicit `-e` paths **before any worker extension runs**. The list includes pi-context, enabled user extensions minus exclusions, and enabled Pi built-ins. Project extensions and project extension overrides are not included, even in trusted folders: passing a project path as `-e` would bypass Pi's trust check. Keep any required provider enabled at user scope. If Pi needs to install a user package, resolve it with a normal Pi startup before retrying the filtered launch. The launcher retains its own guard. Without exclusions, normal Pi discovery applies. Neither path writes Pi settings.
+
+**Launcher integration:** emit `pi-context:launch-v1` on `pi.events` with `{ role, model, cwd, reply }` (exact `provider/id`, absolute child directory). The listener calls `reply` synchronously with a promise for `{ fingerprint: string, extensions?: string[] }` or `undefined` for Default. No listener means no integration. Propagate errors instead of retrying unfiltered. For a plan, set `PI_CONTEXT_ROLE` and `PI_CONTEXT_FINGERPRINT` on the child only. If `extensions` is present, use the explicit list above. Before accepting input, emit `pi-context:active-v1` with `{ reply }` in the child and require a synchronous reply matching the fingerprint. This detects a missing extension or a preset changed during startup. Setting the role alone selects instructions but cannot undo extension initialization.
 
 ### Request capture
 

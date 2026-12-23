@@ -177,7 +177,7 @@ export default function contextInspector(pi: ExtensionAPI) {
   }
 
   pi.registerCommand("pi-context", {
-    description: "Inspect live context and manage presets, model assignments, startup tokens and request capture",
+    description: "Inspect live context and manage presets, model and agent assignments, startup tokens and request capture",
     handler: async (args, ctx) => {
       if (args.trim()) return ctx.ui.notify("Usage: /pi-context", "warning");
       if (ctx.mode !== "tui") return ctx.ui.notify("The context menu requires TUI mode.", "warning");
