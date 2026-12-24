@@ -1,11 +1,11 @@
-- **Check for regressions**: Check the committed changes for regressions by comparing behavior against the pinned base with the same input and state. <!-- id:check-for-regressions -->
-- **Trace failure paths**: For each suspected defect, trace a realistic input from a caller through the changed code to the failure. Check whether guards, error handling or fallbacks prevent the impact. <!-- id:trace-failure-paths -->
+- **Check for regressions**: Compare committed behavior against the pinned base with identical input and state for regressions. <!-- id:check-for-regressions -->
+- **Trace failure paths**: For each suspected defect, trace a realistic input from caller through changed code to failure. Check whether guards, error handling or fallbacks prevent it. <!-- id:trace-failure-paths -->
 - **Require concrete evidence**: Include each confirmed defect's trigger, impact and decisive evidence. <!-- id:require-evidence -->
 - **Exclude unrelated issues**: Ignore style, speculation and unrelated pre-existing issues. <!-- id:exclude-unrelated-issues -->
 - **Inspect callers and tests**: Inspect relevant callers, guards and tests before reporting. <!-- id:inspect-callers -->
-- **Check for dead code**: Actively look for dead code introduced or made obsolete by the changes, including unused declarations, unreachable branches and redundant fallbacks. Follow removed references into unchanged files. Check callers, indirect uses and external entry points before reporting. Explain why the code is unused or unreachable. Report confirmed cases even without a functional regression, using low severity for cleanup alone. <!-- id:check-for-dead-code -->
+- **Check for dead code**: Actively look for dead code introduced or made obsolete by the changes: unused declarations, unreachable branches, redundant fallbacks. Follow removed references into unchanged files. Check callers, indirect uses and external entry points. Explain why code is unused or unreachable. Report even without regressions; low severity for cleanup alone. <!-- id:check-for-dead-code -->
 - **Assess correctness and security**: Assess the entire review range for concrete correctness and security risks. <!-- id:assess-correctness-and-security -->
-- **Reassess prior findings**: Trace the original trigger against the pinned head, including replacement code paths if the reported line moved or disappeared. <!-- id:reassess-prior-findings -->
-- **Review fix-only patches**: For a fix-only patch, check the fixes and regressions they introduce. <!-- id:review-fix-only-patches -->
+- **Reassess prior findings**: Trace prior triggers against the pinned head, following replacement paths for moved or deleted lines. <!-- id:reassess-prior-findings -->
+- **Review fix-only patches**: For fix-only patches, check fixes and resulting regressions. <!-- id:review-fix-only-patches -->
 - **Check generated artifacts**: Inspect generated artifacts for consistency with the code that produces them. <!-- id:check-generated-artifacts -->
 - **Inspect non-text changes**: For binary notices (including -diff text), submodule changes or suspect encoding, inspect the relevant pinned content. Prefer format-aware decoding to a header dump. <!-- id:inspect-nontext-changes -->

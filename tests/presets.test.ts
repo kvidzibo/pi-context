@@ -23,10 +23,17 @@ function preset(): Preset {
 test("portable presets retain exact extension and Pi identities without local assignments or personal files", () => {
   const [{ preset: minimal }] = loadBundles("/agent", [{ ...preset(), name: "Bundled · Minimal" }]);
   assert.equal(minimal.name, "Bundled · Minimal (2)");
-  assert.equal(minimal.disabled.length, 7);
+  const summaries = minimal.disabled.filter(d => d.source === "section:tools");
+  assert.deepEqual(summaries.map(d => d.text.match(/^- /gm)?.length), [4, 5, 8, 10]);
+  for (const { text } of summaries) {
+    const filter = (content: string) => filterStartup([{ role: "system", content }], minimal.disabled)[0].content;
+    const custom = text.replace("- read: Read file contents", "- read: Custom reader");
+    assert.equal(filter(text), "");
+    assert.equal(filter(custom), custom);
+  }
   assert.deepEqual(minimal.codemode, { maxOutputTokens: 3000 });
   assert.ok(!minimal.disabled.some(d => d.source === "section:rules" && d.text.includes("Use codemode")));
-  assert.ok(minimal.descriptions?.some(d => d.name === "codemode" && d.source === "builtin:codemode"));
+  assert.deepEqual(minimal.descriptions?.map(d => d.source), ["builtin:read", "builtin:bash", "builtin:edit", "builtin:write", "builtin:codemode"]);
   assert.ok(minimal.disabled.some(d => d.text === `- Additional docs: ${getDocsPath()}\n`));
   const { preset: data, omitted } = portablePreset({ ...preset(), agents: "private.md", rules: ["private.md"],
     knownBundledRules: ["private"], disabledExtensions: ["/agent/extensions/foo.ts", "/private/foo.ts"],
