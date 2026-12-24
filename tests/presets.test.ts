@@ -530,7 +530,7 @@ test("enabling Git uses conservative choices; only automatic variants require co
 test("bundled global profiles match the reviewed policy snapshots", async () => {
   for (const [file, blob] of [
     ["delegation.md", "fd7c82024dc00b3f994988314bbd573dc1dc72d4"],
-    ["gpt-6.3-astra.md", "ee657271b2b303670a48d7a8fb68c80902298724"],
+    ["gpt-6.3-astra.md", "dd85402fcf512828a4df3071b02832d6ab91e309"],
   ]) {
     const content = (await readFile(new URL("../instructions/global/" + file, import.meta.url), "utf8")).replaceAll("\r\n", "\n");
     const header = "blob " + Buffer.byteLength(content) + "\0";
@@ -574,6 +574,9 @@ test("bundled global profiles are explicit, previewable and independent of same-
     if (file === "gpt-6.3-astra.md") {
       const policy = "Never push directly to the default branch. Never merge PRs unless explicitly approved by the user.";
       assert.ok(profile.replacement?.content.includes(policy));
+      const [questions] = bundledTexts(["communication/number-questions"]);
+      assert.match(questions, /Whenever you offer a choice, recommend one option with `Suggested: <answer>`/);
+      assert.ok(profile.replacement?.content.includes(questions));
     }
     const projected = provisionalPrompt(ctx, dir, profile);
     assert.equal(projected, prompt.replace("Original", () => content));
