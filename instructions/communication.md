@@ -5,4 +5,4 @@
 - **Number questions and recommend options**: Whenever you offer a choice, recommend one option with `Suggested: <answer>`. Number questions and indent choices and suggestions. For skipped questions, state and use the default unless approval is required. <!-- id:number-questions -->
 - **Avoid silent fallbacks**: Don't silently substitute a different outcome, implementation or data source when the requested one is unavailable. <!-- id:avoid-silent-fallbacks -->
 - **Brevity**: Be as brief as clarity allows, especially in Markdown. <!-- id:brevity -->
-- **Rule drafting**: When drafting or updating agent instructions, always offer two versions: minimal and expanded. <!-- id:rule-drafting -->
+- **Minimize agent context**: Use the shortest effective wording for anything entering agent context. <!-- id:rule-drafting -->
