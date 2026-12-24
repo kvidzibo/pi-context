@@ -7,7 +7,7 @@ import { Text } from "@earendil-works/pi-tui";
 import { extensionsPanel } from "./extensions.ts";
 import { namedPreset, presetNames, readCatalog } from "./catalog.ts";
 import { livePanel } from "./live.ts";
-import { presetEditor, registerAssignment } from "./presets.ts";
+import { presetEditor } from "./presets.ts";
 import { modelPanel } from "./models.ts";
 import { preview, type Navigation, type Panel } from "./preview.ts";
 import { captureBar } from "./bar.ts";
@@ -21,7 +21,6 @@ export default function contextInspector(pi: ExtensionAPI) {
   const agentDir = getAgentDir();
   const settingsPath = join(agentDir, "context-settings.json");
   const controls = startupControls(pi, settingsPath, agentDir);
-  registerAssignment(pi, settingsPath, agentDir);
   let menuOpen = false;
   let capturing = false;
   let editor = DEFAULT_EDITOR;

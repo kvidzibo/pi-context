@@ -5,7 +5,6 @@ import { launchPreset, presetNames } from "./catalog.ts";
 import { bundledChoices } from "./instructions.ts";
 import type { Preset } from "./preferences.ts";
 import { real, selfPaths } from "./reload.ts";
-import { legacyPreset } from "./roles.ts";
 
 interface LaunchPlan {
   fingerprint: string;
@@ -94,10 +93,9 @@ export async function launchPlan({ preset: name, model, cwd, providerExtensions 
 }
 
 export function registerLauncher(pi: ExtensionAPI, agentDir: string, catalog: () => Promise<Preset[]>, active: () => Preset | undefined) {
-  async function plan(request: Omit<LaunchRequest, "preset">, select: (locals: Preset[]) => string) {
+  async function plan(request: LaunchRequest) {
     const self = selfPaths(pi);
-    const locals = await catalog();
-    return launchPlan({ ...request, preset: select(locals) }, agentDir, locals, path => self.has(path));
+    return launchPlan(request, agentDir, await catalog(), path => self.has(path));
   }
 
   // Reply synchronously with a promise so callers can distinguish an absent
@@ -108,11 +106,7 @@ export function registerLauncher(pi: ExtensionAPI, agentDir: string, catalog: ()
   });
   pi.events.on("pi-context:launch-v2", data => {
     const request = data as LaunchRequest;
-    request.reply(plan(request, () => request.preset));
-  });
-  pi.events.on("pi-context:launch-v1", data => {
-    const request = data as Omit<LaunchRequest, "preset"> & { role: string };
-    request.reply(plan(request, locals => legacyPreset(locals, request.role)));
+    request.reply(plan(request));
   });
   pi.events.on("pi-context:active-v1", data => {
     const preset = active();

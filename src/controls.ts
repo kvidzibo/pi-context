@@ -6,7 +6,6 @@ import { createFooter } from "./footer.ts";
 import { branches, filterStartup, flatten, exclusionKey, type StartupMessage } from "./startup.ts";
 import type { Preset } from "./preferences.ts";
 import { fingerprint, registerLauncher } from "./launch.ts";
-import { legacyPreset } from "./roles.ts";
 import { launchPreset, localPresets, readCatalog, saveCatalog, type Catalog } from "./catalog.ts";
 import { withOutputLimit } from "./codemode.ts";
 import { real, currentLoadout } from "./reload.ts";
@@ -75,10 +74,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     footer.configure(next.footer);
   }
   registerLauncher(pi, agentDir, async () => localPresets(await readCatalog(settingsPath, agentDir)), () => active);
-  const role = process.env.PI_CONTEXT_ROLE;
   const launched = process.env.PI_CONTEXT_FINGERPRINT;
-  // A nested v1 launcher clears/replaces the role and fingerprint but knows
-  // nothing about a parent's preset name. Only v2 plans set a name without a role.
   const name = launched && process.env.PI_CONTEXT_PRESET;
   async function restore(ctx: ExtensionContext, startup = false) {
     catalog = { presets: [], bundles: new Map() };
@@ -120,7 +116,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     const locals = localPresets(catalog);
     active = undefined;
     try {
-      active = launchPreset(locals, role ? legacyPreset(locals, role) : name || "Default", modelKey(ctx.model));
+      active = launchPreset(locals, name || "Default", modelKey(ctx.model));
     } catch (error) {
       // Never retain a stale fingerprint or fall back to the model for a deleted name.
       warn(ctx, error);

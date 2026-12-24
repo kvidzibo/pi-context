@@ -221,13 +221,7 @@ export async function loadPreferences(path: string): Promise<Preferences> {
     }
   }
   if (presets !== undefined) {
-    // Independent copies predate tags. Linked copies inherit them from their template.
-    const normalized = Array.isArray(presets) ? presets.map(p => {
-      if (p?.reviewMethodology !== "replace" || p.tags !== undefined) return p;
-      const { reviewMethodology, ...rest } = p;
-      return { ...rest, tags: ["replace-review-methodology"] };
-    }) : presets;
-    if (validStored(normalized)) result.presets = normalized;
+    if (validStored(presets)) result.presets = presets;
     else result.invalidPresets = presets;
   }
   // A newer install may know additional bundle IDs. Keep the whole assignment

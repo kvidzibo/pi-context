@@ -29,14 +29,14 @@ test("Worker trims stock Pi instructions before the provider sees them", async t
   await writeFile(provider, promptProvider);
   await writeFile(join(dir, "settings.json"), JSON.stringify({ defaultTools: ["+codemode"] }));
   await writeFile(join(dir, "context-settings.json"), JSON.stringify({
-    version: 1, disabled: [], bundledModels: { worker: ["/agent/pi-child"] },
+    version: 1, disabled: [], presets: [{ name: "Worker", models: [], link: { bundle: "worker", approved: [], overrides: [] } }],
   }));
   const result = spawnSync(process.execPath, [join(getPackageDir(), "dist", "bundle", "cli.js"),
     "--offline", "--print", "--no-session", "--no-context-files",
     "-e", fileURLToPath(new URL("../index.ts", import.meta.url)), "-e", provider,
     "--provider", "fixture", "--model", "review", "--append-system-prompt", "Child addendum.", "probe"], {
     cwd: dir, timeout: 15000, encoding: "utf8", env: { HOME: dir, PATH: process.env.PATH,
-      PI_CODING_AGENT_DIR: dir, PI_PACKAGE_DIR: getPackageDir(), PI_CONTEXT_ROLE: "pi-child" },
+      PI_CODING_AGENT_DIR: dir, PI_PACKAGE_DIR: getPackageDir(), PI_CONTEXT_PRESET: "Worker", PI_CONTEXT_FINGERPRINT: "planned" },
   });
   assert.equal(result.status, 0, result.stderr);
   const { prompt, tools } = JSON.parse(result.stdout);
@@ -51,7 +51,7 @@ test("Worker trims stock Pi instructions before the provider sees them", async t
   assert.match(prompt, /Child addendum\./);
 });
 
-test("pi-review launch sends reviewer rules to its provider without parent tools", async t => {
+test("Named launch sends reviewer rules to its provider without parent tools", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-review-launch-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const extensions = join(dir, "extensions");
@@ -97,9 +97,9 @@ test("pi-review launch sends reviewer rules to its provider without parent tools
   await assert.rejects(readFile(join(dir, "unexpected")), { code: "ENOENT" });
 });
 
-test("named event launch is role-independent and never falls back for an invalid name", async () => {
+test("named event launch never falls back for an invalid name", async () => {
   const parent = { ...defaultPreset(), name: "Parent", models: ["fixture/model"] };
-  const other = { ...defaultPreset(), name: "Build helper", models: ["/agent/legacy"], tags: ["example"] };
+  const other = { ...defaultPreset(), name: "Build helper", tags: ["example"] };
   const events = createEventBus();
   registerLauncher({ events, getCommands: () => [] } as unknown as ExtensionAPI, "/agent", async () => [parent, other], () => parent);
   function request<T>(channel: string, data = {}) {
@@ -108,15 +108,14 @@ test("named event launch is role-independent and never falls back for an invalid
     assert.ok(result);
     return result;
   }
-  const launch = (preset?: string, model = "fixture/model", role?: string) =>
-    request<Awaited<ReturnType<typeof launchPlan>>>("launch-v2", { preset, model, cwd: "/tmp", role });
+  const launch = (preset?: string, model = "fixture/model") =>
+    request<Awaited<ReturnType<typeof launchPlan>>>("launch-v2", { preset, model, cwd: "/tmp" });
   assert.deepEqual(await request("presets-v1"), ["Default", "Parent", "Build helper"]);
   const selected = await launch(other.name);
   assert.equal(selected?.fingerprint, fingerprint(other));
   assert.deepEqual(selected?.tags, ["example"]);
   assert.equal((await launch("Default"))?.fingerprint, fingerprint(parent));
   assert.equal(await launch("Default", "fixture/other"), undefined);
-  assert.equal((await launch("Default", "fixture/model", "legacy"))?.fingerprint, fingerprint(parent));
   for (const invalid of [undefined, "", "build helper", "deleted"]) await assert.rejects(launch(invalid), /preset/);
   let active;
   events.emit("pi-context:active-v1", { reply: (id: string) => { active = id; } });
@@ -144,7 +143,6 @@ test("Reviewer defaults to pi-context only and never elevates provider paths", a
   assert.deepEqual(selected.tags, reviewer.tags);
   assert.deepEqual(selected.ruleIds, reviewer.bundledRules);
   assert.ok(selected.extensions!.includes(provider));
-  assert.ok(!("reviewMethodology" in selected));
   const bullets = bundledTexts(reviewer.bundledRules!).map(text => "- " + text).join("\n");
   reviewer.disabled = [{ source: "section:model_rules", text: "<model_rules>\n" + bullets + "\n</model_rules>", occurrence: 0, count: 1 }];
   assert.deepEqual((await plan())!.ruleIds, []);
@@ -187,12 +185,12 @@ test("filtered Pi startup runs only enabled user factories, before the first inp
   });`);
   const settings = JSON.stringify({ extensions: ["-extensions/off.ts", "-builtin:mcp"] });
   await writeFile(join(agent, "settings.json"), settings);
-  const preset = { ...defaultPreset(), name: "Worker", models: ["/agent/pi-child"], disabledExtensions: [await realpath(disabled)] };
+  const preset = { ...defaultPreset(), name: "Worker", disabledExtensions: [await realpath(disabled)] };
   await writeFile(join(agent, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
   const events = createEventBus();
   registerLauncher({ events, getCommands: () => [] } as unknown as ExtensionAPI, agent, async () => [preset], () => undefined);
   let plan!: Promise<{ fingerprint: string; extensions: string[] }>;
-  events.emit("pi-context:launch-v1", { role: "pi-child", cwd: dir, model: "test/model",
+  events.emit("pi-context:launch-v2", { preset: "Worker", cwd: dir, model: "test/model",
     reply: (result: typeof plan) => { plan = result; } });
   const result = await plan;
   assert.ok(result.extensions.includes("builtin:codemode"));
@@ -202,7 +200,7 @@ test("filtered Pi startup runs only enabled user factories, before the first inp
     cli, "--offline", "--print", "--no-session", "--no-extensions",
     ...result.extensions.flatMap(path => ["-e", path]), "probe",
   ], { cwd: dir, timeout: 15000, encoding: "utf8", env: { HOME: dir, PATH: process.env.PATH, PI_CODING_AGENT_DIR: agent,
-    PI_CONTEXT_ROLE: "pi-child", PI_CONTEXT_FINGERPRINT: result.fingerprint } });
+    PI_CONTEXT_PRESET: "Worker", PI_CONTEXT_FINGERPRINT: result.fingerprint } });
   assert.equal(status, 0, stdout + stderr);
   assert.ok((stdout + stderr).includes("preset=" + result.fingerprint), stdout + stderr + result.fingerprint);
   assert.match(stdout + stderr, /codemode=true/);
@@ -218,7 +216,7 @@ test("filtered Pi startup runs only enabled user factories, before the first inp
   });
   assert.equal(resolve.status, 0, resolve.stderr);
   const output = JSON.parse(resolve.stdout);
-  assert.deepEqual(output.env, { PI_CONTEXT_PRESET: "Worker", PI_CONTEXT_ROLE: "", PI_CONTEXT_FINGERPRINT: result.fingerprint });
+  assert.deepEqual(output.env, { PI_CONTEXT_PRESET: "Worker", PI_CONTEXT_FINGERPRINT: result.fingerprint });
   assert.deepEqual(output.args.slice(2), ["--no-extensions", ...result.extensions.flatMap(path => ["-e", path])]);
   const run = () => spawnSync(process.execPath, [cli, "--offline", "--print", "--no-session", ...output.args, "probe"],
     { cwd: dir, timeout: 15000, encoding: "utf8", env: { HOME: dir, PATH: process.env.PATH, PI_CODING_AGENT_DIR: agent, ...output.env } });
@@ -237,7 +235,7 @@ test("filtered Pi startup runs only enabled user factories, before the first inp
   const offline = process.env.PI_OFFLINE;
   try {
     delete process.env.PI_OFFLINE;
-    events.emit("pi-context:launch-v1", { role: "pi-child", cwd: dir, model: "test/model",
+    events.emit("pi-context:launch-v2", { preset: "Worker", cwd: dir, model: "test/model",
       reply: (result: typeof plan) => { plan = result; } });
     await assert.rejects(plan, /Missing source: npm:pi-missing-fixture/);
   } finally {

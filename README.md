@@ -140,13 +140,13 @@ Bundles are read-only templates, not assignable presets. **Enter** on **+ Create
 - **Customize** starts the same linked draft as **Enter**. Name it, edit it, press **Ctrl+S** and assign it to a model. For example, changing the Codemode limit and disabling one rule leaves all other settings, including new rules, linked to Minimal.
 - **Duplicate** makes an independent copy of the current settings. Existing local presets stay independent. Duplicating or exporting a linked preset uses its effective settings, not the link.
 
-Each linked preset appears under its template with its override count. **Independent** presets do not follow a template, even if their names match. **✓ Active** marks the preset in use; **→ pi-review**, for example, shows a legacy agent assignment, not an external launcher’s saved choice. Press **p** to see overrides or **a → Reset to inherited** to remove one, then **Ctrl+S**. Rules (including variant choices), tool descriptions, extension switches and exact startup exclusions are tracked individually. Choosing **Pi default** for Codemode overrides the bundle limit; resetting it follows the bundle again.
+Each linked preset appears under its template with its override count. **Independent** presets do not follow a template, even if their names match. **✓ Active** marks the preset in use. Press **p** to see overrides or **a → Reset to inherited** to remove one, then **Ctrl+S**. Rules (including variant choices), tool descriptions, extension switches and exact startup exclusions are tracked individually. Choosing **Pi default** for Codemode overrides the bundle limit; resetting it follows the bundle again.
 
 After a package update, new or changed automation rules and bundled global AGENTS.md replacements requiring confirmation stay off in linked presets. Use **a → Review updates** to enable them or keep them off, then **Ctrl+S**. Cancelling leaves them pending. The settings file stores the bundle ID, overrides, consent fingerprints and local metadata, not a copy of the bundle.
 
 Older direct assignments (`bundledModels`) appear as linked copies with zero overrides, named after the bundle ID (for example, `reviewer`, or `reviewer (2)` if that name is taken). Reading the catalog does not rewrite settings. The next preset or assignment save stores these copies with their existing assignments and current automation; subsequent changes follow the same review rules as other linked presets.
 
-To share changes, save a local preset and choose **a → Export preset**. Enter a new `.json` path relative to the working directory or an absolute path. Existing files are never overwritten. **Review the JSON before committing:** exclusions and overrides include unredacted text. The export omits model and agent assignments, rule history, personal instruction selections and unsupported local sources. It reports omitted settings before writing.
+To share changes, save a local preset and choose **a → Export preset**. Enter a new `.json` path relative to the working directory or an absolute path. Existing files are never overwritten. **Review the JSON before committing:** exclusions and overrides include unredacted text. The export omits model assignments, rule history, personal instruction selections and unsupported local sources. It reports omitted settings before writing.
 
 Built-in overrides keep their source IDs. User extensions under the agent directory’s `extensions/`, `npm/node_modules/` and `git/` use `agent:` paths. Pi documentation exclusions use `${PI_PACKAGE}` for the running installation. Only tool declarations and `tools`, `docs` and `rules` section exclusions are exported. To update Minimal, review the diff, replace `presets/minimal.json` and run `npm test`. To ship another preset, also register its filename stem in `bundleIds` in `src/instructions.ts`. Project JSON is never auto-loaded.
 
@@ -241,7 +241,9 @@ This is a one-time change for **all models and projects**, not a link to the pre
 
 Launchers select a saved local preset **by name**. With pi-context 0.36.0+ and a compatible launcher, choose a preset under **/pi-child → Pi Context** or **/pi-review → Pi Context**. The launcher saves `contextPreset` in its own settings. **Default** follows the exact model assignment, if any. Named selections override the model for that worker only. Customize or duplicate a bundled template before selecting it.
 
-On upgrade, launchers can read their old agent assignment until you save a local choice (including **Default**). Renaming or deleting a preset does not rewrite external settings: reselect it in the launcher before retrying. A missing name is an error, not permission to fall back.
+**Breaking change in 0.36.0:** Update Pi Context and your launchers together, then reload them before starting workers. Older launchers cannot request a plan and may run without filtering. Reselect each saved preset in its launcher. Old agent assignments no longer apply; without a selection, the launcher uses **Default**. The next explicit preset save drops obsolete `/agent/…` keys, keeping local copies and model assignments. Reading settings does not rewrite them.
+
+Renaming or deleting a preset does not rewrite external settings: reselect it in the launcher before retrying. A missing name is an error, not permission to fall back.
 
 Worker does not disable extensions by default: provider requirements and installation paths vary. For a leaner worker, highlight **Bundled · Worker**, press **a → Customize**, name the copy and open **Extensions**. Keep the child's provider (e.g. pi-claude-bridge) and branch guard. Disable parent-only tools such as review, task tracking, delegation and interactive browser or UI extensions. Press **Ctrl+S**, then assign the copy to **pi-child**. This leaves the parent's extensions unchanged.
 
@@ -251,7 +253,7 @@ Enable pi-context as a user extension in the child. When the selected preset dis
 
 With pi-context enabled, open **/pi-context → Presets**, press **Enter** on **Bundled · Reviewer**, confirm and name the copy `reviewer`. Press **Ctrl+S**, then select `reviewer` in **/pi-review → Pi Context**. If you already have a Reviewer copy, select it directly.
 
-Pi-review resolves a fresh launch plan for each attempt, including fallback models. It decides whether to replace its default checks based on the explicit selection, isolation, preset tags and enabled instructions. **Bundled · Reviewer** opts in via the `replace-review-methodology` tag. Use **Instructions** to customize the checks. Safety, tool use and reporting stay with pi-review; older consumers keep their default checks.
+Pi-review resolves a fresh launch plan for each attempt, including fallback models. It decides whether to replace its default checks based on the explicit selection, isolation, preset tags and enabled instructions. **Bundled · Reviewer** opts in via the `replace-review-methodology` tag. Use **Instructions** to customize the checks. Safety, tool use and reporting stay with pi-review. Older independent copies without the tag keep the default checks. To opt in, make a new copy of the template and select it.
 
 **Bundled · Reviewer** is provider-only (`"launchExtensions": "providers"`). Alongside its review tools, the worker loads only pi-context and the extensions needed for that attempt’s provider. Built-in providers need no mapping. For extension-backed providers, open **/pi-review → Edit raw JSON** and add `providerExtensions` to the existing `review.json`:
 
@@ -279,12 +281,10 @@ Enable pi-context in the parent. On `pi.events`, the listener calls `reply` sync
 
 - **List**: emit `pi-context:presets-v1` with `{ reply }`. The promise resolves to `["Default", ...savedLocalNames]`. Store the selected name in your extension, not in the shared catalog.
 - **Plan**: emit `pi-context:launch-v2` with `{ preset, model, cwd, reply }` (exact name, `provider/id`, absolute worker directory). Optionally include `providerExtensions` as an array of the same `PROVIDER=PATH` strings as the CLI. The promise resolves to a plan or, only for **Default** without a matching model assignment, `undefined`.
-- **Launch**: clear inherited `PI_CONTEXT_ROLE`, `PI_CONTEXT_PRESET` and `PI_CONTEXT_FINGERPRINT`. For a plan, set the latter two to the requested name and `plan.fingerprint` on the worker only. If `plan.extensions` is present, pass `--no-extensions` and one `-e` per listed path before startup. A legacy role takes precedence over inherited names. A name without a launch fingerprint is ignored.
+- **Launch**: clear inherited `PI_CONTEXT_PRESET` and `PI_CONTEXT_FINGERPRINT`. For a plan, set these to the requested name and `plan.fingerprint` on the worker only. If `plan.extensions` is present, pass `--no-extensions` and one `-e` per listed path before startup. A name without a launch fingerprint is ignored.
 - **Verify**: before accepting input, emit `pi-context:active-v1` with `{ reply }` in the worker and require a synchronous string matching the fingerprint. Stop on missing or changed presets.
 
 Plans also expose optional `launchExtensions: "providers"`, opaque `tags` and `ruleIds` (bundled choices excluding potentially hidden rules). These describe the preset, not proof of final prompt delivery.
-
-**Compatibility:** `--role`, `pi-context:launch-v1` and `pi-context:assignment-v1` remain for older consumers during migration. Read an existing override with `{ role, edit: false, reply }` on the assignment event. It returns a promise for the assigned name or `Default`. New integrations need no role.
 
 ### Request capture
 

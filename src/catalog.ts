@@ -50,6 +50,12 @@ export async function readCatalog(settingsPath: string, agentDir: string,
   }
   if (config.invalidPresets !== undefined) report("Invalid presets in " + settingsPath + ". Using Default until repaired.");
   if (config.invalidBundledModels !== undefined) report("Unknown or invalid bundled assignments in " + settingsPath + ". Using local presets only.");
+  // Retire obsolete non-model assignments only on a deliberate catalog save.
+  // Keep the unmodified snapshot for concurrent-edit checks, including linked copies.
+  if (presets.some(p => p.models.some(key => key.startsWith("/agent/")))) {
+    legacy ??= structuredClone({ previous: presets.filter(p => !bundles.has(p.name)).map(stored), previousBundles: {} });
+    for (const p of presets) p.models = p.models.filter(key => !key.startsWith("/agent/"));
+  }
   return { presets, bundles, legacy, footer: config.footer };
 }
 
