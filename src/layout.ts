@@ -164,9 +164,7 @@ export function renderList(list: List): { lines: string[]; height: number; split
     let note = muted(" · " + preset.note);
     const reserve = Math.min(6, visibleWidth(name));
     if (visibleWidth(note + active) + reserve > available) note = "";
-    let suffix = note + active;
-    const space = available - visibleWidth(suffix) - reserve;
-    if (preset.agents && space >= 6) suffix += accent(fit((tight ? " → " : "  → ") + terminalSafe(preset.agents), space));
+    const suffix = note + active;
     return branch + fit(name, available - visibleWidth(suffix)) + suffix;
   }
 

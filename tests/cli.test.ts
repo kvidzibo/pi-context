@@ -13,33 +13,31 @@ import { fingerprint } from "../src/launch.ts";
 
 const bin = fileURLToPath(new URL("../bin/pi-context.js", import.meta.url));
 
-test("CLI uses role before model, defaults to discovery and fails on invalid settings", async t => {
+test("CLI selects saved names or model defaults and fails on invalid requests", async t => {
   const dir = await mkdtemp(join(tmpdir(), "context-cli-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "context-settings.json");
-  const run = (role: string, ...args: string[]) => spawnSync(process.execPath, [bin, "launch", "--role", role, ...args],
+  const run = (...args: string[]) => spawnSync(process.execPath, [bin, "launch", ...args],
     { cwd: dir, timeout: 15000, encoding: "utf8", env: { HOME: dir, PATH: process.env.PATH, PI_CODING_AGENT_DIR: dir,
-      PI_PACKAGE_DIR: getPackageDir(), PI_CHILD_MODEL: "test/model" } });
+      PI_PACKAGE_DIR: getPackageDir() } });
   await writeFile(path, JSON.stringify({ version: 1, disabled: [], bundledModels: {
-    worker: ["/agent/reviewer"], minimal: ["test/model"],
+    worker: ["test/worker"], minimal: ["test/model"],
   } }));
   const { presets } = await readCatalog(path, dir);
-  const plan = (role: string, ...args: string[]) => {
-    const result = run(role, ...args);
+  for (const [name, expected] of [["worker", "worker"], ["Default", "minimal"]]) {
+    const result = run("--preset", name, "--model", "test/model");
     assert.equal(result.status, 0, result.stderr);
-    return JSON.parse(result.stdout);
-  };
-  for (const [role, key] of [["reviewer", "/agent/reviewer"], ["other", "test/model"]]) {
-    const { args, env } = plan(role);
-    assert.equal(env.PI_CONTEXT_ROLE, role);
-    assert.equal(env.PI_CONTEXT_FINGERPRINT, fingerprint(presets.find(p => p.models.includes(key))!));
+    const { args, env } = JSON.parse(result.stdout);
+    assert.deepEqual(env, { PI_CONTEXT_PRESET: name, PI_CONTEXT_FINGERPRINT: fingerprint(presets.find(p => p.name === expected)!) });
     assert.equal(args[0], "-e");
     assert.ok(!args.includes("--no-extensions"));
   }
-  assert.deepEqual(plan("other", "--model", "test/unassigned").args, []);
-  assert.notEqual(run("../wrong").status, 0);
+  assert.deepEqual(JSON.parse(run("--preset", "Default", "--model", "test/unassigned").stdout).args, []);
+  for (const args of [[], ["--role", "worker"], ["--preset", "Missing"], ["--preset", "Bundled · Worker"]]) {
+    assert.notEqual(run(...args).status, 0);
+  }
   await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: "broken" }));
-  const failed = run("reviewer");
+  const failed = run("--preset", "worker");
   assert.equal(failed.status, 1);
   assert.equal(failed.stdout, "");
   assert.match(failed.stderr, /Invalid presets/);

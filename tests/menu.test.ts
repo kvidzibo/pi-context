@@ -112,9 +112,9 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     click: (x: number) => bar.handleMouse({ type: "click", button: "left", x, y: 0 }),
     sessionEntries: entries,
     get entries() { return entries.filter((entry) => entry.type !== "context-controls"); },
-    assignment(role: string, edit = false) {
-      let result: Promise<string> | undefined;
-      events.emit("pi-context:assignment-v1", { role, ctx, edit, reply(value: Promise<string>) { result = value; } });
+    launch(preset: string, model = "test/model") {
+      let result: Promise<{ fingerprint: string } | undefined> | undefined;
+      events.emit("pi-context:launch-v2", { preset, model, cwd: agentDir, reply(value: typeof result) { result = value; } });
       assert.ok(result instanceof Promise);
       return result;
     },
@@ -462,7 +462,7 @@ test("startup branches filter only exact source matches and persist across reque
   assert.equal(await readFile(settings, "utf8"), "broken");
 });
 
-test("a saved Worker copy applies only to the assigned child, keeping project context without parent automation", async t => {
+test("a saved Worker copy applies only to the named launch, keeping project context without parent automation", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-worker-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "context-settings.json");
@@ -472,15 +472,15 @@ test("a saved Worker copy applies only to the assigned child, keeping project co
   const down = "\x1b[B";
   app.previewKeys(down, down, "\r", "\x13");
   await app.command();
-  app.ctx.ui.select = async (_, choices) => {
-    assert.deepEqual(choices, ["Default", "Child"]);
-    return "Child";
-  };
-  assert.equal(await app.assignment("pi-child", true), "Child");
+  let listed!: Promise<string[]>;
+  app.events.emit("pi-context:presets-v1", { reply: (result: Promise<string[]>) => { listed = result; } });
+  assert.deepEqual(await listed, ["Default", "Child"]);
+  const plan = await app.launch("Child");
+  assert.ok(plan);
   const [copy] = (await loadPreferences(path)).presets!;
   assert.equal(copy.link!.bundle, "worker");
   assert.deepEqual(copy.link!.overrides, []);
-  assert.deepEqual(copy.models, ["/agent/pi-child"]);
+  assert.deepEqual(copy.models, []);
   const global = { path: join(dir, "AGENTS.md"), content: "Global" };
   const project = { path: join(dir, "project", "AGENTS.md"), content: "Project" };
   const options = () => ({ promptGuidelines: [] as string[], contextFiles: [global, project] });
@@ -488,14 +488,13 @@ test("a saved Worker copy applies only to the assigned child, keeping project co
   await app.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: parent });
   assert.deepEqual(parent, options());
 
-  const previous = process.env.PI_CONTEXT_ROLE;
+  const previous = process.env;
   let child;
   try {
-    process.env.PI_CONTEXT_ROLE = "pi-child";
+    process.env = { ...previous, PI_CONTEXT_PRESET: "Child", PI_CONTEXT_FINGERPRINT: plan.fingerprint };
     child = setup(dir);
   } finally {
-    if (previous === undefined) delete process.env.PI_CONTEXT_ROLE;
-    else process.env.PI_CONTEXT_ROLE = previous;
+    process.env = previous;
   }
   const names = ["codemode", "read", "bash", "edit", "write"];
   child.tools.push(...names.map(name => ({ name, description: "full", sourceInfo: { path: "builtin:" + name } })));
@@ -529,45 +528,40 @@ test("a saved Worker copy applies only to the assigned child, keeping project co
   assert.deepEqual(JSON.parse(input.code.split("\n")[0].slice("// @options: ".length)), { max_output_tokens: 3000, timeout_ms: 60000 });
 });
 
-test("agent assignments override a model only for launches and can revert to model selection", async t => {
-  const dir = await mkdtemp(join(tmpdir(), "pi-roles-"));
+test("named launches override only the worker, leaving model selection and catalog writes independent", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-launch-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "context-settings.json");
   const preset = { name: "Parent", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
   const presets = [preset, { ...preset, name: "Worker", models: [] }];
-  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets }));
-  const app = setup(dir);
-  await app.emit("session_start");
-  function launch(role: string, model = "test/model") {
-    let result: Promise<{ fingerprint: string } | undefined> | undefined;
-    app.events.emit("pi-context:launch-v1", { role, model, cwd: dir, reply: (value: typeof result) => { result = value; } });
-    assert.ok(result);
-    return result;
+  const original = JSON.stringify({ version: 1, disabled: [], presets });
+  await writeFile(path, original);
+  const previous = process.env;
+  let app;
+  try {
+    process.env = { ...previous, PI_CONTEXT_PRESET: "Worker" };
+    delete process.env.PI_CONTEXT_FINGERPRINT;
+    app = setup(dir);
+  } finally {
+    process.env = previous;
   }
-  const parent = await launch("pi-child");
+  await app.emit("session_start");
+  const parent = await app.launch("Default");
   assert.ok(parent);
-  assert.equal(await launch("other", "other/model"), undefined);
-  app.ctx.ui.select = async () => "Worker";
-  assert.equal(await app.assignment("pi-child", true), "Worker");
-  assert.deepEqual((await loadPreferences(path)).presets![1].models, ["/agent/pi-child"]);
-  const worker = await launch("pi-child");
+  assert.equal(await app.launch("Default", "other/model"), undefined);
+  const worker = await app.launch("Worker");
   assert.ok(worker);
   assert.notDeepEqual(worker, parent);
-  assert.deepEqual(await launch("pi-child", "other/model"), worker);
-  assert.deepEqual(await launch("PI-CHILD"), parent);
-  assert.deepEqual(await launch("other"), parent);
+  assert.deepEqual(await app.launch("Worker", "other/model"), worker);
   let current: string | undefined;
   app.events.emit("pi-context:active-v1", { reply: (value: string) => { current = value; } });
   assert.equal(current, parent.fingerprint);
-
-  app.ctx.ui.select = async () => "Default";
-  assert.equal(await app.assignment("pi-child", true), "Default");
-  assert.deepEqual((await loadPreferences(path)).presets, presets);
-  assert.deepEqual(await launch("pi-child"), parent);
+  assert.equal(await readFile(path, "utf8"), original);
 
   // A refresh while the picker is open must not let a stale selection overwrite another session.
-  const updated = JSON.stringify({ version: 1, disabled: [], presets, bundledModels: { minimal: ["/agent/pi-child"] } });
-  app.ctx.ui.select = async () => {
+  const updated = JSON.stringify({ version: 1, disabled: [], presets: [preset] });
+  app.ctx.ui.select = async (_, choices) => {
+    assert.deepEqual(choices, ["Parent", "Default", "Worker"]);
     await writeFile(path, updated);
     await app.emit("model_select");
     return "Worker";
@@ -576,64 +570,9 @@ test("agent assignments override a model only for launches and can revert to mod
   await app.command();
   assert.match(app.notices.at(-1)!, /changed in another session/);
   assert.equal(await readFile(path, "utf8"), updated);
-  assert.notDeepEqual(await launch("pi-child"), parent);
+  await assert.rejects(app.launch("Worker"), /Unknown preset/);
   await writeFile(path, "invalid");
-  await assert.rejects(launch("pi-child"), SyntaxError);
-});
-
-test("assignment event reads saved roles and offers only Default and saved local presets", async t => {
-  const dir = await mkdtemp(join(tmpdir(), "pi-assignment-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const path = join(dir, "context-settings.json");
-  const preset = { name: "Parent", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
-  const review = { name: "Audit", models: [], link: { bundle: "reviewer", approved: [], overrides: [] } };
-  const original = JSON.stringify({ version: 1, disabled: [], presets: [review, preset] });
-  await writeFile(path, original);
-  const app = setup(dir);
-  await app.emit("session_start");
-  const choices: Array<string | undefined> = [];
-  const prompts: string[] = [];
-  app.ctx.ui.select = async (title, options) => {
-    prompts.push(title);
-    assert.deepEqual([...options].sort(), ["Audit", "Default", "Parent"]);
-    return choices.shift();
-  };
-  const assignment = (edit = false, role = "pi-child") => app.assignment(role, edit);
-  assert.equal(await assignment(), "Default");
-  assert.deepEqual(prompts, []);
-  assert.equal(await assignment(true), "Default"); // Escape
-  assert.match(prompts[0], /Assign preset to pi-child/);
-  assert.equal(await readFile(path, "utf8"), original);
-  choices.push("Parent", "Audit");
-  assert.equal(await assignment(true), "Parent");
-  assert.equal(await assignment(true, "pi-review"), "Audit");
-  assert.equal(prompts.length, 3);
-  assert.deepEqual((await loadPreferences(path)).presets![1].models, ["test/model", "/agent/pi-child"]);
-  await app.command();
-  const menu = app.menus.at(-1)!;
-  assert.match(menu, /MODEL ASSIGNMENTS[\s\S]*\+ Assign model/);
-  assert.doesNotMatch(menu, /AGENT ASSIGNMENTS|\+ Assign agent|\/agent\//);
-  assert.match(menu, /Parent +· Independent.*→ pi-child/);
-  assert.match(menu, /Audit.*0 overrides.*→ pi-review/);
-  choices.push("Default", "Default");
-  assert.equal(await assignment(true), "Default");
-  assert.equal(await assignment(true, "pi-review"), "Default");
-  assert.deepEqual((await loadPreferences(path)).presets, [review, preset]);
-  choices.push("Bundled · Reviewer");
-  await assert.rejects(assignment(true, "pi-review"), /Unknown preset selection/);
-  assert.equal(await assignment(false, "pi-review"), "Default");
-
-  const changed = JSON.stringify({ version: 1, disabled: [], presets: [preset], bundledModels: { minimal: ["/agent/pi-child"] } });
-  await writeFile(path, changed);
-  assert.equal(await assignment(), "minimal");
-  assert.equal(await readFile(path, "utf8"), changed);
-  app.ctx.ui.select = async () => { await writeFile(path, original); return "Default"; };
-  await assert.rejects(assignment(true), /changed in another session/);
-  assert.equal(await readFile(path, "utf8"), original);
-  await assert.rejects(assignment(true, "../bad"), /agent name/);
-  await writeFile(path, "invalid");
-  await assert.rejects(assignment(true), SyntaxError);
-  assert.equal(await readFile(path, "utf8"), "invalid");
+  await assert.rejects(app.launch("Default"), SyntaxError);
 });
 
 test("Assign model uses /model scope and search without switching models", async t => {
@@ -728,9 +667,7 @@ test("legacy Minimal assignments use a distinct linked copy and migrate only on 
   await writeFile(path, original);
   const app = setup(dir);
   await app.emit("session_start");
-  const name = await app.assignment("pi-helper");
-  assert.equal(name, "minimal (2)");
-  assert.equal(await app.assignment("pi-review"), "reviewer");
+  const name = "minimal (2)";
   app.ctx.ui.select = async (_, choices) => {
     assert.equal(choices[0], name);
     assert.deepEqual([...choices].sort(), ["Default", "alt", "minimal", name, "reviewer"].sort());
@@ -744,10 +681,11 @@ test("legacy Minimal assignments use a distinct linked copy and migrate only on 
   assert.match(rows[start - 1], /minimal +· Independent/);
   assert.match(rows[start], /Bundled · Minimal +\+ Create copy/);
   assert.match(rows[start + 1], /├─ alt · 0 overrides/);
-  assert.match(rows[start + 2], /└─ minimal \(2\) · 0 overrides +✓ Active +→ pi-helper/);
+  assert.match(rows[start + 2], /└─ minimal \(2\) · 0 overrides +✓ Active/);
   assert.match(rows[start + 3], /Bundled · Worker +\+ Create copy/);
   assert.match(rows[start + 4], /Bundled · Reviewer +\+ Create copy/);
-  assert.match(rows[start + 5], /└─ reviewer · 0 overrides +→ pi-review/);
+  assert.match(rows[start + 5], /└─ reviewer · 0 overrides/);
+  assert.doesNotMatch(app.menus[0], /pi-helper|pi-review|\/agent\//);
   assert.equal(await readFile(path, "utf8"), original);
   const resumed = setup(dir);
   resumed.tools.push({ name: "codemode", description: "full", sourceInfo: { path: "builtin:codemode" } });
@@ -778,11 +716,11 @@ test("legacy Minimal assignments use a distinct linked copy and migrate only on 
   const settings = await loadPreferences(path);
   assert.equal(settings.bundledModels, undefined);
   assert.deepEqual(settings.presets!.find(p => p.name === "minimal"), local);
-  for (const [bundle, role] of [["minimal", "pi-helper"], ["reviewer", "pi-review"]]) {
-    const copy = settings.presets!.find(p => p.link?.bundle === bundle && p.models.length);
+  for (const bundle of ["minimal", "reviewer"]) {
+    const copy = settings.presets!.find(p => p.link?.bundle === bundle && p.name !== sibling.name);
     assert.ok(copy);
     assert.equal(copy.name, bundle === "minimal" ? name : bundle);
-    assert.deepEqual(copy.models, ["/agent/" + role]);
+    assert.deepEqual(copy.models, []);
     assert.deepEqual(copy.link!.overrides, []);
     assert.ok(!("agents" in copy));
   }

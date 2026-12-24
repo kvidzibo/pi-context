@@ -1,19 +1,21 @@
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { DefaultPackageManager, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { bundledTexts } from "./instructions.ts";
+import { launchPreset, presetNames } from "./catalog.ts";
+import { bundledChoices } from "./instructions.ts";
 import type { Preset } from "./preferences.ts";
 import { real, selfPaths } from "./reload.ts";
-import { roleKey, selectPreset } from "./roles.ts";
 
 interface LaunchPlan {
   fingerprint: string;
   extensions?: string[];
-  reviewMethodology?: "replace";
+  launchExtensions?: "providers";
+  tags?: string[];
+  ruleIds: string[];
 }
 
 interface LaunchRequest {
-  role: string;
+  preset: string;
   model: string;
   cwd: string;
   providerExtensions?: string[];
@@ -38,28 +40,25 @@ function providerPaths(provider: string, mappings: string[]) {
   return paths;
 }
 
-function hasReviewChecks(preset: Preset) {
-  const checks = bundledTexts(preset.bundledRules?.filter(id => id.startsWith("reviewer/")) ?? []);
-  // Startup exclusions can hide individual bullets or a whole model_rules section.
-  // The final worker prompt isn't available here, so err on the side of keeping defaults.
-  return checks.some(check => !preset.disabled.some(({ source, text }) =>
-    (source === "prompt" || source === "section:model_rules") && text.includes("- " + check)));
+// A startup exclusion can hide a bullet or a whole section. The final prompt
+// isn't available before spawn, so don't advertise rules that may be hidden.
+function ruleIds(preset: Preset) {
+  return bundledChoices(preset.bundledRules ?? []).filter(choice => !preset.disabled.some(({ source, text }) =>
+    ["prompt", "section:rules", "section:model_rules"].includes(source) && text.includes("- " + choice.text)))
+    .map(choice => choice.id);
 }
 
-export async function launchPlan({ role, model, cwd, providerExtensions = [] }: Omit<LaunchRequest, "reply">, agentDir: string,
+export async function launchPlan({ preset: name, model, cwd, providerExtensions = [] }: Omit<LaunchRequest, "reply">, agentDir: string,
   presets: Preset[], isSelf: (path: string) => boolean): Promise<LaunchPlan | undefined> {
-  const preset = selectPreset(presets, model, role);
+  const preset = launchPreset(presets, name, model);
   const isolated = preset?.launchExtensions === "providers";
   if (providerExtensions.length && (!isolated || !model)) {
     throw new Error("--provider-extension requires a provider-only preset and a provider/id model.");
   }
   if (!preset) return;
-  const result: LaunchPlan = { fingerprint: fingerprint(preset) };
-  // Discovery can load standalone pi-model-rules, which takes over instruction injection.
-  if (isolated && role === "pi-review" && preset.models.includes(roleKey(role)) &&
-      preset.reviewMethodology === "replace" && hasReviewChecks(preset)) {
-    result.reviewMethodology = "replace";
-  }
+  const result: LaunchPlan = {
+    fingerprint: fingerprint(preset), launchExtensions: preset.launchExtensions, tags: preset.tags, ruleIds: ruleIds(preset),
+  };
   if (!isolated && !preset.disabledExtensions.length) return result;
   const provider = model.split("/")[0];
   const required = providerPaths(provider, providerExtensions);
@@ -99,9 +98,13 @@ export function registerLauncher(pi: ExtensionAPI, agentDir: string, catalog: ()
     return launchPlan(request, agentDir, await catalog(), path => self.has(path));
   }
 
-  // Pi's event bus is synchronous; return the promise before yielding so
-  // callers can distinguish an absent extension from a failed resolution.
-  pi.events.on("pi-context:launch-v1", data => {
+  // Reply synchronously with a promise so callers can distinguish an absent
+  // extension from a failed lookup.
+  pi.events.on("pi-context:presets-v1", data => {
+    const { reply } = data as { reply: (names: Promise<string[]>) => void };
+    reply(catalog().then(presetNames));
+  });
+  pi.events.on("pi-context:launch-v2", data => {
     const request = data as LaunchRequest;
     request.reply(plan(request));
   });

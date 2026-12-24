@@ -31,7 +31,7 @@ export function portablePreset(p: Preset, agentDir: string) {
     omitted.push("personal AGENTS.md choice (use original)");
   }
   if (p.launchExtensions) preset.launchExtensions = p.launchExtensions;
-  if (p.reviewMethodology) preset.reviewMethodology = p.reviewMethodology;
+  if (p.tags) preset.tags = p.tags;
   if (p.bundledRules?.length) preset.bundledRules = p.bundledRules;
   if (p.codemode) preset.codemode = { maxOutputTokens: p.codemode.maxOutputTokens };
   for (const path of p.disabledExtensions) {
@@ -97,7 +97,7 @@ export async function exportPreset(ctx: ExtensionCommandContext, p: Preset, agen
   const path = resolve(ctx.cwd, input.trim() || filename);
   if (!path.endsWith(".json")) throw new Error("Choose a new .json file.");
   const warning = omitted.length ? `\nOmitting ${omitted.length} local settings: ${[...new Set(omitted)].join(", ")}.` : "";
-  if (!await confirmAction(ctx, `Export saved ${p.name} to ${terminalSafe(path)}?\nNo model or agent assignments. Exclusions and overrides can contain private text. Review before sharing.${warning}`, "Export preset")) return;
+  if (!await confirmAction(ctx, `Export saved ${p.name} to ${terminalSafe(path)}?\nNo model assignments. Exclusions and overrides can contain private text. Review before sharing.${warning}`, "Export preset")) return;
   await writeFile(path, JSON.stringify(preset, null, 2) + "\n", { flag: "wx", mode: 0o600 });
   ctx.ui.notify("Exported " + terminalSafe(path), "info");
 }

@@ -69,11 +69,11 @@ test("a Reviewer update cannot break Worker lookups in an already loaded extensi
   reviewer.bundledRules.push("reviewer/new-check");
   await appendFile(join(dir, "instructions/reviewer.md"), "\n- **New check**: Test fixture. <!-- id:new-check -->\n");
   await writeFile(path, JSON.stringify(reviewer));
-  await writeFile(settings, JSON.stringify({ version: 1, disabled: [], bundledModels: { worker: ["/agent/pi-child"] } }));
+  await writeFile(settings, JSON.stringify({ version: 1, disabled: [], bundledModels: { worker: ["test/worker"] } }));
 
   const current = await readCatalog(settings, dir);
-  assert.deepEqual(current.presets.find(p => p.models.includes("/agent/pi-child")), {
-    ...customize(original, "worker", "worker"), models: ["/agent/pi-child"],
+  assert.deepEqual(current.presets.find(p => p.models.includes("test/worker")), {
+    ...customize(original, "worker", "worker"), models: ["test/worker"],
   });
   const checks = (catalog: typeof first) => catalog.presets.find(p => p.name === "Bundled · Reviewer")!.bundledRules;
   assert.deepEqual(checks(current), checks(first));
@@ -86,15 +86,39 @@ test("Reviewer opts into replacement with independently selectable static checks
   const reviewer = loadBundles("/agent", []).find(bundle => bundle.preset.name === "Bundled · Reviewer")!.preset;
   const compare = "reviewer/check-for-regressions";
   const trace = "reviewer/trace-failure-paths";
-  assert.equal(reviewer.reviewMethodology, "replace");
+  assert.deepEqual(reviewer.tags, ["replace-review-methodology"]);
   assert.deepEqual(reviewer.bundledRules, ["security/protect-secrets", compare, trace,
     "reviewer/require-evidence", "reviewer/exclude-unrelated-issues", "reviewer/inspect-callers",
     "reviewer/check-for-dead-code", "reviewer/assess-correctness-and-security", "reviewer/reassess-prior-findings",
     "reviewer/review-fix-only-patches", "reviewer/check-generated-artifacts", "reviewer/inspect-nontext-changes"]);
-  assert.equal(validPresets([{ ...reviewer, reviewMethodology: "unknown" }]), false);
+  assert.equal(validPresets([{ ...reviewer, tags: ["\n"] }]), false);
   assert.match(bundledTexts([compare])[0], /pinned base/);
   assert.match(bundledTexts([trace])[0], /guards/);
   assert.deepEqual(bundledTexts([compare, trace]), [...bundledTexts([compare]), ...bundledTexts([trace])]);
+});
+
+test("old non-model keys disappear on catalog save without losing local or linked presets", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-model-keys-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const local = preset();
+  const linked = { name: "Custom", link: { bundle: "worker", approved: [], overrides: [] }, models: [] };
+  const write = async (key: string) => {
+    const source = JSON.stringify({ version: 1, disabled: [], presets: [
+      { ...local, models: [...local.models, "/agent/old"] }, { ...linked, models: [key] },
+    ] });
+    await writeFile(path, source);
+    return source;
+  };
+  const source = await write("/agent/other");
+  const catalog = await readCatalog(path, dir);
+  assert.deepEqual(catalog.presets.slice(0, 2).map(stored), [local, linked]);
+  assert.equal(await readFile(path, "utf8"), source);
+  await write("/agent/changed");
+  await assert.rejects(saveCatalog(path, catalog, catalog.presets), /another session/);
+  const fresh = await readCatalog(path, dir);
+  await saveCatalog(path, fresh, fresh.presets);
+  assert.deepEqual((await loadPreferences(path)).presets, [local, linked]);
 });
 
 test("preset limits must be positive safe integers", () => {
@@ -107,7 +131,7 @@ test("legacy assignments become linked locals only on an explicit catalog save",
   const dir = await mkdtemp(join(tmpdir(), "pi-assignments-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "context-settings.json");
-  const bundledModels = { minimal: ["test/model", "/agent/other"], reviewer: ["/agent/pi-review"], worker: ["/agent/pi-child"] };
+  const bundledModels = { minimal: ["test/model", "/agent/other"], reviewer: ["/agent/old"], worker: ["fixture/worker"] };
   const locals = [{ ...preset(), name: "MiNiMaL" }, { ...preset(), name: "MINIMAL (2)", models: [] }];
   const contents = JSON.stringify({ version: 1, disabled: [], presets: locals, bundledModels });
   await writeFile(path, contents);
@@ -120,7 +144,7 @@ test("legacy assignments become linked locals only on an explicit catalog save",
     const name = id === "minimal" ? "minimal (3)" : id;
     assert.deepEqual(templates.find(p => p.name === base.name), base);
     assert.deepEqual(copies.find(p => p.name === name), {
-      ...customize(base, id, name), models: bundledModels[id as keyof typeof bundledModels],
+      ...customize(base, id, name), models: bundledModels[id as keyof typeof bundledModels].filter(key => !key.startsWith("/")),
     });
   }
   const direct = catalog.presets.map(p => p === templates[0] ? { ...p, models: ["new/model"] } : p);

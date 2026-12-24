@@ -27,7 +27,7 @@ export interface Item {
   sample?: string;
   section?: [title: string, columns?: string];
   badge?: "active" | "current" | "action" | "warning";
-  preset?: "template" | { branch?: "├" | "└"; note: string; agents: string };
+  preset?: "template" | { branch?: "├" | "└"; note: string };
   enterLabel?: string;
   hint?: string;
   preview?: string;

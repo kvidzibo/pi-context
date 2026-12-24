@@ -149,13 +149,17 @@ function combinedText(selected: Map<string, Choice>) {
   return selected.get(direct)!.text + " " + selected.get("git/merge-prs")!.text;
 }
 
-export function bundledTexts(ids: string[]) {
+export function bundledChoices(ids: string[]) {
   const selected = selectedRules(ids);
   if (ids.includes(combined)) {
     selected.set(direct, { id: combined, text: combinedText(selected), confirm: false });
     selected.delete("git/merge-prs");
   }
-  return [...selected.values()].map(choice => choice.text);
+  return [...selected.values()];
+}
+
+export function bundledTexts(ids: string[]) {
+  return bundledChoices(ids).map(choice => choice.text);
 }
 
 export function knownRules(ids = legacyBundledRules) {

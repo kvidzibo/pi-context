@@ -3,9 +3,8 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { readCatalog } from "./catalog.ts";
+import { localPresets, readCatalog } from "./catalog.ts";
 import { launchPlan } from "./launch.ts";
-import { roleKey } from "./roles.ts";
 
 // A CLI installed on PATH and the extension enabled in Pi can be different
 // copies. Only consider entry points already discovered at user scope.
@@ -17,19 +16,18 @@ function isContext(path: string) {
 }
 
 export async function launch(args: string[]) {
-  const { values: { role, model = process.env.PI_CHILD_MODEL, "provider-extension": providerExtensions } } = parseArgs({
-    args: args.slice(1), options: { role: { type: "string" }, model: { type: "string" },
+  const { values: { preset, model, "provider-extension": providerExtensions } } = parseArgs({
+    args: args.slice(1), options: { preset: { type: "string" }, model: { type: "string" },
       "provider-extension": { type: "string", multiple: true } },
   });
-  if (args[0] !== "launch" || !role) {
-    throw new Error("Usage: pi-context launch --role NAME [--model PROVIDER/ID] [--provider-extension PROVIDER=PATH]");
+  if (args[0] !== "launch" || !preset) {
+    throw new Error("Usage: pi-context launch --preset NAME [--model PROVIDER/ID] [--provider-extension PROVIDER=PATH]");
   }
-  roleKey(role);
   if (model !== undefined && !/^[^/\s]+\/\S+$/.test(model)) throw new Error("Expected a provider/id model.");
   const agentDir = getAgentDir();
-  const { presets } = await readCatalog(join(agentDir, "context-settings.json"), agentDir);
-  const plan = await launchPlan({ cwd: process.cwd(), role, model: model ?? "", providerExtensions }, agentDir, presets, isContext);
-  const env = { PI_CONTEXT_ROLE: role, PI_CONTEXT_FINGERPRINT: plan?.fingerprint ?? "" };
+  const presets = localPresets(await readCatalog(join(agentDir, "context-settings.json"), agentDir));
+  const plan = await launchPlan({ cwd: process.cwd(), preset, model: model ?? "", providerExtensions }, agentDir, presets, isContext);
+  const env = { PI_CONTEXT_PRESET: preset, PI_CONTEXT_FINGERPRINT: plan?.fingerprint ?? "" };
   if (!plan) return { args: [], env };
 
   // Keep verification independent of discovery: a missing pi-context must
