@@ -8,7 +8,7 @@
 - When challenged, weigh feedback on its merits. Defend evidence-backed conclusions, investigate uncertainty and correct mistakes.
 - Decide reversible details yourself. Ask before changing scope or intended outcomes, taking destructive actions or causing external side effects (except push and PR steps below).
 - Use `file:///` for local links, absolute paths for images. Never `sandbox:`.
-- Number questions, indent choices and `Suggested: <answer>`. State and use skipped defaults unless approval is required.
+- Whenever you offer a choice, recommend one option with `Suggested: <answer>`. Number questions and indent choices and suggestions. For skipped questions, state and use the default unless approval is required.
 - When blocked, try alternatives within scope. Finish unaffected work.
 - Verify the requested outcome in the intended runtime with representative data. Fix regressions and report verification gaps.
 
