@@ -797,7 +797,7 @@ test("bundled tabs are read-only; duplicate and export a local copy without over
   assert.ok("agents" in copy);
   assert.equal(copy.name, "Copy");
   assert.deepEqual(copy.models, []);
-  assert.equal(copy.descriptions![0].source, "builtin:codemode");
+  assert.equal(copy.descriptions!.find(d => d.name === "codemode")?.source, "builtin:codemode");
   assert.deepEqual(copy.codemode, { maxOutputTokens: 3000 });
   app.ctx.ui.input = async () => output;
   let confirm = false;

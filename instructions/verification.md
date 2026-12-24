@@ -1,6 +1,6 @@
-- **Complete substantial tasks**: For substantial tasks, establish success criteria and verification before starting. Continue through implementation, validation and authorized delivery without unnecessary check-ins. <!-- id:complete-substantial-tasks -->
+- **Complete substantial tasks**: Substantial tasks: define success and checks first. Implement, verify and deliver as authorized without needless check-ins. <!-- id:complete-substantial-tasks -->
 - **Work around blockers**: When blocked, try alternatives within scope. Finish unaffected work. <!-- id:work-around-blockers -->
 - **Verify in the intended runtime**: Verify the requested outcome in the intended runtime with representative data. Fix regressions and report verification gaps. <!-- id:verify-in-the-intended-runtime -->
-- **Never weaken tests**: Don't weaken assertions, skip tests or suppress errors just to make checks pass. <!-- id:never-weaken-tests -->
-- **Establish a baseline**: Before attributing failures to your changes, check whether they existed beforehand. <!-- id:establish-a-baseline -->
-- **Verify before retrying**: If an operation with side effects is interrupted or its outcome is unclear, check whether it succeeded before retrying. <!-- id:verify-before-retrying -->
+- **Never weaken tests**: Never weaken assertions, skip tests or hide errors to pass checks. <!-- id:never-weaken-tests -->
+- **Establish a baseline**: Check for pre-existing failures before blaming your changes. <!-- id:establish-a-baseline -->
+- **Verify before retrying**: Before retrying interrupted or uncertain operations with side effects, check for success. <!-- id:verify-before-retrying -->

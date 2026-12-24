@@ -6,6 +6,12 @@
   "disabled": [
     {
       "source": "section:tools",
+      "text": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n\nAdditional tools may be available.\n</tools>",
+      "occurrence": 0,
+      "count": 1
+    },
+    {
+      "source": "section:tools",
       "text": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n- codemode: Run JavaScript that calls other tools\n\nAdditional tools may be available.\n</tools>",
       "occurrence": 0,
       "count": 1
@@ -92,7 +98,7 @@
     {
       "name": "codemode",
       "source": "builtin:codemode",
-      "text": "Run raw async JavaScript in a sandbox (no JSON or code fences).\nCall await tools.<name>(args). Check returned error fields.\nOnly return or text() output reaches the model.\n\nBatch independent calls with Promise.allSettled; filter results locally.\nDiscover APIs with return await api(\"name\", ...) or api({query: \"...\"}).\n\nHelpers: console.log, image, exit, store/load.\nOptional first line (add max_output_tokens only to override the output limit):\n// @options: {\"timeout_ms\": 60000}"
+      "text": "Run raw async JavaScript in a sandbox (no JSON or fences).\nawait tools.<name>(args); check error fields.\nBatch independent calls with Promise.allSettled; filter locally.\nOutput: return, text(), image(), console.log(). Helpers: exit, store/load.\nDiscover: return await api(\"name\", {query:\"...\"}).\nOptional first line (add max_output_tokens to override):\n// @options: {\"timeout_ms\": 60000}"
     }
   ]
 }

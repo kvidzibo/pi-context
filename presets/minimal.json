@@ -6,7 +6,25 @@
   "disabled": [
     {
       "source": "section:tools",
+      "text": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n\nAdditional tools may be available.\n</tools>",
+      "occurrence": 0,
+      "count": 1
+    },
+    {
+      "source": "section:tools",
+      "text": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n- codemode: Run JavaScript that calls other tools\n\nAdditional tools may be available.\n</tools>",
+      "occurrence": 0,
+      "count": 1
+    },
+    {
+      "source": "section:tools",
       "text": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n- codemode: Run JavaScript that calls other tools\n- review: Review a committed Git diff in a fresh context.\n- pinote_add_prs: Add an entry to the active task's PRs field\n- pinote_add_worktrees: Add an entry to the active task's Worktrees field\n\nAdditional tools may be available.\n</tools>",
+      "occurrence": 0,
+      "count": 1
+    },
+    {
+      "source": "section:tools",
+      "text": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n- codemode: Run JavaScript that calls other tools\n- review: Independent static Git review.\n- pinote_add_prs: Add an entry to the active task's PRs field\n- pinote_add_worktrees: Add an entry to the active task's Worktrees field\n- pi_child: Launch a background agent\n- pi_child_wait: Wait for children or stop one by ID\n\nAdditional tools may be available.\n</tools>",
       "occurrence": 0,
       "count": 1
     },
@@ -78,9 +96,29 @@
   "codemode": { "maxOutputTokens": 3000 },
   "descriptions": [
     {
+      "name": "read",
+      "source": "builtin:read",
+      "text": "Read text or images (jpg, png, gif, webp, bmp). Text: 2000 lines or 50KB; continue with offset."
+    },
+    {
+      "name": "bash",
+      "source": "builtin:bash",
+      "text": "Run Bash in cwd. Returns stdout/stderr tail (2000 lines or 50KB); truncated runs save full output to a temp file."
+    },
+    {
+      "name": "edit",
+      "source": "builtin:edit",
+      "text": "Replace exact text in one file. Each oldText must match once in the original. Merge nearby or overlapping edits."
+    },
+    {
+      "name": "write",
+      "source": "builtin:write",
+      "text": "Create or overwrite a file, creating parent directories."
+    },
+    {
       "name": "codemode",
       "source": "builtin:codemode",
-      "text": "Run raw async JavaScript in a sandbox (no JSON or code fences).\nCall await tools.<name>(args). Check returned error fields.\nOnly return or text() output reaches the model.\n\nBatch independent calls with Promise.allSettled; filter results locally.\nDiscover APIs with return await api(\"name\", ...) or api({query: \"...\"}).\n\nHelpers: console.log, image, exit, store/load.\nOptional first line:\n// @options: {\"max_output_tokens\": 10000, \"timeout_ms\": 60000}"
+      "text": "Run raw async JavaScript in a sandbox (no JSON or fences).\nawait tools.<name>(args); check error fields.\nOutput: return, text(), image(), console.log(). Helpers: exit, store/load.\nDiscover: return await api(\"name\", {query:\"...\"}).\nOptional first line (add max_output_tokens to override):\n// @options: {\"timeout_ms\": 60000}"
     }
   ]
 }

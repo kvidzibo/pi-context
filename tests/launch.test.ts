@@ -17,38 +17,49 @@ const promptProvider = `
   export default pi => {
     const provider = createFauxCore({ provider: "fixture", models: [{ id: "review" }] });
     provider.setResponses([({ messages }) => fauxAssistantMessage(JSON.stringify({
-      prompt: getCurrentSystemPrompt(messages), tools: getCurrentTools(messages).map(tool => tool.name)
+      prompt: getCurrentSystemPrompt(messages), tools: getCurrentTools(messages).map(tool => tool.name),
+      descriptions: Object.fromEntries(getCurrentTools(messages).map(tool => [tool.name, tool.description]))
     }))]);
     pi.registerProvider("fixture", { ...provider, baseUrl: "http://localhost", apiKey: "fixture" });
   }`;
 
-test("Worker trims stock Pi instructions before the provider sees them", async t => {
-  const dir = await mkdtemp(join(tmpdir(), "pi-worker-launch-"));
+for (const bundle of ["minimal", "worker"]) test(`${bundle} trims stock Pi context before the provider sees it`, async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-stock-launch-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const provider = join(dir, "provider.ts");
   await writeFile(provider, promptProvider);
   await writeFile(join(dir, "settings.json"), JSON.stringify({ defaultTools: ["+codemode"] }));
   await writeFile(join(dir, "context-settings.json"), JSON.stringify({
-    version: 1, disabled: [], presets: [{ name: "Worker", models: [], link: { bundle: "worker", approved: [], overrides: [] } }],
+    version: 1, disabled: [], presets: [{ name: bundle, models: [], link: { bundle, approved: [], overrides: [] } }],
   }));
   const result = spawnSync(process.execPath, [join(getPackageDir(), "dist", "bundle", "cli.js"),
     "--offline", "--print", "--no-session", "--no-context-files",
     "-e", fileURLToPath(new URL("../index.ts", import.meta.url)), "-e", provider,
     "--provider", "fixture", "--model", "review", "--append-system-prompt", "Child addendum.", "probe"], {
     cwd: dir, timeout: 15000, encoding: "utf8", env: { HOME: dir, PATH: process.env.PATH,
-      PI_CODING_AGENT_DIR: dir, PI_PACKAGE_DIR: getPackageDir(), PI_CONTEXT_PRESET: "Worker", PI_CONTEXT_FINGERPRINT: "planned" },
+      PI_CODING_AGENT_DIR: dir, PI_PACKAGE_DIR: getPackageDir(), PI_CONTEXT_PRESET: bundle, PI_CONTEXT_FINGERPRINT: "planned" },
   });
   assert.equal(result.status, 0, result.stderr);
-  const { prompt, tools } = JSON.parse(result.stdout);
+  const { prompt, tools, descriptions } = JSON.parse(result.stdout);
   assert.deepEqual(tools, ["read", "bash", "edit", "write", "codemode"]);
-  assert.doesNotMatch(prompt, /<docs>|<tools>|Each edits\[\]|Show file paths clearly/);
-  assert.doesNotMatch(prompt, /Use bash for file operations|inspect PI_\*|Use codemode to batch|Be concise in your responses/);
+  const preset = loadBundles(dir, []).find(b => b.id === bundle)!.preset;
+  for (const { name, text } of preset.descriptions!) assert.ok(descriptions[name].startsWith(text), name);
+  assert.doesNotMatch(prompt, /<tools>|Each edits\[\]|Show file paths clearly/);
   assert.match(prompt, /Use read to examine files/);
   assert.match(prompt, /Use edit for targeted changes/);
   assert.match(prompt, /Use write only for new files/);
-  assert.match(prompt, /Do not delegate, create worktrees/);
-  assert.match(prompt, /Report changed files, checks run, results and blockers concisely/);
   assert.match(prompt, /Child addendum\./);
+  if (bundle === "minimal") {
+    assert.match(prompt, /Before implementing harness changes/);
+    assert.match(prompt, /Use codemode to batch/);
+    assert.match(descriptions.edit, /oldText must match once/);
+    assert.doesNotMatch(descriptions.codemode, /"max_output_tokens":/);
+  } else {
+    assert.doesNotMatch(prompt, /<docs>|Use bash for file operations|inspect PI_\*|Use codemode to batch|Be concise in your responses/);
+    assert.match(descriptions.codemode, /Promise.allSettled/);
+    assert.match(prompt, /Do not delegate, create worktrees/);
+    assert.match(prompt, /Report changed files, checks run, results and blockers concisely/);
+  }
 });
 
 test("Named launch sends reviewer rules to its provider without parent tools", async t => {

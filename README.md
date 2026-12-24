@@ -121,9 +121,11 @@ Each estimate projects startup for the **same current model and project**, inclu
 
 #### Bundled presets and export
 
-**Bundled · Minimal** ships in [presets/minimal.json](presets/minimal.json). It leaves project instructions in place but omits global AGENTS.md, shortens Codemode’s description while keeping Pi’s rule for batching calls and filtering output, and enables development rules including **automatic local merges, version bumps, pushes and PR creation**. Its seven startup exclusions require exact matches. Your tool list and Pi version affect the savings; it can be larger than Default.
+**Minimal and Worker** keep project instructions, omit global AGENTS.md and shorten the built-in Read, Bash, Edit, Write and Codemode descriptions. They skip the duplicate summary of Pi’s four core tools, with or without Codemode. Only exact matches are hidden; changed summaries stay visible. Tool schemas and execution are unchanged. These filters affect outgoing requests, not the session transcript.
 
-**Bundled · Worker** ships in [presets/worker.json](presets/worker.json) for [implementation workers](#agent-presets). It keeps project instructions, omits global AGENTS.md and adds rules for scoped changes, verification, concurrent work and security. Worker shortens the built-in Read, Bash, Edit and Write descriptions without changing their schemas. It skips the standard five-tool summary and Pi documentation block only on exact matches. Custom tool lists and changed docs remain visible. Worker also skips the stock Bash examples, `PI_*` hint, path formatting reminder and repeated guidance on edit matching, Codemode batching and brevity. These filters apply to outgoing requests, so the session transcript can still show the original text.
+**[Bundled · Minimal](presets/minimal.json)** keeps Pi’s Codemode batching rule and enables development rules including **automatic local merges, version bumps, pushes and PR creation**. It also skips two known summaries with Review and Pinote, one including Pi Child. Your tool list and Pi version affect savings; Minimal can be larger than Default.
+
+**[Bundled · Worker](presets/worker.json)** adds rules for [implementation workers](#agent-presets) covering scope, verification, concurrent work and security. It skips the stock Pi documentation block, Bash examples, `PI_*` hint, path formatting reminder and repeated guidance on edit matching, Codemode batching and brevity. Changed docs stay visible.
 
 The [Worker rules](instructions/worker.md) ask the child to report results and leave delegation, worktrees, commits, review, pushes, PRs and merges to the parent. These are prompt instructions, not permission controls.
 
@@ -132,7 +134,7 @@ The [Worker rules](instructions/worker.md) ask the child to report results and l
 - **Expanded (default):** Protect secrets and enable all Reviewer checks, including caller and test inspection, correctness and security, reassessing findings, fix-only reviews, generated artifacts and non-text changes. **Check for dead code** flags code the changes leave unused or unreachable, even in unchanged files. Cleanup alone is a low-severity finding.
 - **Minimal:** Keep **Security → Protect secrets** and just the first four Reviewer checks: **Check for regressions**, **Trace failure paths**, **Require concrete evidence** and **Exclude unrelated issues**.
 
-After updating Pi Context, run `/reload` to pick up bundled presets and their rules together. Saved assignments still take effect on the next agent launch without a reload.
+After updating Pi Context, run `/reload` to pick up bundled presets and their rules together. Saved assignments still take effect on the next agent launch without a reload. To keep a rule off across wording changes, disable it in **Instructions** rather than excluding its exact text in **Startup**.
 
 Bundles are read-only templates, not assignable presets. **Enter** on **+ Create copy** starts a linked draft. Review the instructions before confirming. Press **a** for these actions:
 

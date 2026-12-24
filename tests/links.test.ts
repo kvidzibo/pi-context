@@ -26,13 +26,14 @@ test("linked edits follow other bundle changes without freezing lists or losing 
   draft.bundledRules = draft.bundledRules!.filter(id => id !== "development/inspect-the-implementation" && id !== "git/merge-prs/approval");
   draft.bundledRules.push("git/merge-prs/never");
   const local = editedLink(draft, base);
-  assert.equal(local.link.overrides.length, 10);
+  assert.equal(local.link.overrides.length, 9 + base.descriptions!.length);
   assert.doesNotMatch(JSON.stringify(local), /old\/model|automatic-push-and-pr|complete-substantial-tasks/);
   const update = structuredClone(base);
   update.disabledExtensions.push("/agent/extensions/new.ts");
   update.disabled.push({ ...removed, count: 2 });
   update.descriptions![0].text = "Updated";
-  update.descriptions!.push({ ...update.descriptions![0], source: "builtin:other" });
+  const added = { ...update.descriptions![0], source: "builtin:other" };
+  update.descriptions!.push(added);
   update.codemode = { maxOutputTokens: 5000 };
   update.bundledRules = update.bundledRules!.filter(id => id !== "git/independent-review");
   update.bundledRules.push("security/protect-secrets");
@@ -42,7 +43,7 @@ test("linked edits follow other bundle changes without freezing lists or losing 
   assert.deepEqual(preset.rules, ["local.md"]);
   assert.equal(preset.codemode, undefined);
   assert.deepEqual(preset.disabled, [...update.disabled.slice(1), { ...removed, text: "local" }]);
-  assert.deepEqual(preset.descriptions, [update.descriptions![1]]);
+  assert.deepEqual(preset.descriptions, [added]);
   assert.deepEqual(preset.disabledExtensions.sort(), ["/agent/extensions/local.ts", "/agent/extensions/new.ts"]);
   for (const id of ["git/merge-prs/never", "security/protect-secrets", "verification/complete-substantial-tasks",
     "environment/isolated-ui-sessions"]) {
