@@ -4,15 +4,15 @@ import type { Preset } from "./preferences.ts";
 // assignment lists preserves validation, locking and linked/bundled storage.
 const prefix = "/agent/";
 export function roleKey(role: string) {
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(role)) throw new Error("Use an agent name like pi-child.");
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(role)) throw new Error("Use a valid agent name.");
   return prefix + role;
 }
 
 export const isRole = (key: string) => key.startsWith(prefix);
 export const assignmentLabel = (key: string) => isRole(key) ? key.slice(prefix.length) : key;
 
-export function selectPreset(presets: Preset[], model: string, role?: string) {
-  const key = role && roleKey(role);
-  return (key ? presets.find(p => p.models.includes(key)) : undefined)
-    ?? presets.find(p => p.models.includes(model));
+// Compatibility for launchers that still keep their assignment in pi-context.
+export function legacyPreset(presets: Preset[], role: string) {
+  const key = roleKey(role);
+  return presets.find(p => p.models.includes(key))?.name ?? "Default";
 }

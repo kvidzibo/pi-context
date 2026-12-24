@@ -53,6 +53,17 @@ export async function readCatalog(settingsPath: string, agentDir: string,
   return { presets, bundles, legacy, footer: config.footer };
 }
 
+// Only saved copies can launch. Template display names can change with local collisions.
+export function localPresets({ presets, bundles }: Catalog) {
+  return presets.filter(p => !bundles.has(p.name));
+}
+
+export function launchPreset(locals: Preset[], name: string, model: string) {
+  if (name === "Default") return locals.find(p => p.models.includes(model));
+  if (typeof name !== "string" || !name) throw new Error("Expected a saved preset name or Default.");
+  return namedPreset(locals, name);
+}
+
 export function presetNames(presets: Preset[]) {
   return ["Default", ...presets.map(p => p.name)];
 }
@@ -60,7 +71,7 @@ export function presetNames(presets: Preset[]) {
 export function namedPreset(presets: Preset[], name: string) {
   if (name === "Default") return undefined;
   const preset = presets.find(p => p.name === name);
-  if (!preset) throw new Error("Unknown preset: " + name + ". Use /pi-context export to choose one.");
+  if (!preset) throw new Error("Unknown preset: " + name + ". Choose a saved preset in /pi-context.");
   return preset;
 }
 

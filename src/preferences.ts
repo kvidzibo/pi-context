@@ -54,8 +54,8 @@ export interface Preset {
   disabledExtensions: string[];
   /** Restrict worker launches, not interactive Pi sessions. */
   launchExtensions?: "providers";
-  /** Opt in to replacing pi-review's default checks, never its protocol. */
-  reviewMethodology?: "replace";
+  /** Opaque labels interpreted only by the launcher. */
+  tags?: string[];
 }
 
 export function defaultPreset(): Preset {
@@ -99,7 +99,7 @@ export function validPresets(value: unknown): value is Preset[] {
     (p.bundledRules === undefined || validBundledRules(p.bundledRules)) &&
     (p.knownBundledRules === undefined || (Array.isArray(p.knownBundledRules) && p.knownBundledRules.every(isEditor))) &&
     (p.launchExtensions === undefined || p.launchExtensions === "providers") &&
-    (p.reviewMethodology === undefined || p.reviewMethodology === "replace") &&
+    (p.tags === undefined || (Array.isArray(p.tags) && p.tags.every(isEditor))) &&
     validAgents(p.agents) &&
     Array.isArray(p.disabledExtensions) && p.disabledExtensions.every((v: unknown) => isEditor(v) && isAbsolute(v)));
 }
@@ -221,7 +221,13 @@ export async function loadPreferences(path: string): Promise<Preferences> {
     }
   }
   if (presets !== undefined) {
-    if (validStored(presets)) result.presets = presets;
+    // Independent copies predate tags. Linked copies inherit them from their template.
+    const normalized = Array.isArray(presets) ? presets.map(p => {
+      if (p?.reviewMethodology !== "replace" || p.tags !== undefined) return p;
+      const { reviewMethodology, ...rest } = p;
+      return { ...rest, tags: ["replace-review-methodology"] };
+    }) : presets;
+    if (validStored(normalized)) result.presets = normalized;
     else result.invalidPresets = presets;
   }
   // A newer install may know additional bundle IDs. Keep the whole assignment

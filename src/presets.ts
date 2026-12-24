@@ -240,10 +240,10 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       const models = p.models.filter(key => !isRole(key)).join(", ");
       const agents = p.models.filter(isRole).map(assignmentLabel).join(", ");
       const impact = [models && models + " will use Default.", agents && agents + " will use model assignments."];
-      if (!await confirmAction(ctx, `Delete ${p.name}?\n${impact.filter(Boolean).join("\n") || "No assignments."}`, "Delete preset")) return;
+      if (!await confirmAction(ctx, `Delete ${p.name}?\n${impact.filter(Boolean).join("\n") || "No assignments."}\nExternal references by name will stop working.`, "Delete preset")) return;
       await controls.commit(ctx, controls.presets.filter(item => item !== p));
     } else {
-      const name = await askName(`Rename ${p.name} · existing assignments are kept`);
+      const name = await askName(`Rename ${p.name} · update external preset names separately`);
       if (!name) return;
       await controls.commit(ctx, controls.presets.map(item => item === p ? { ...item, name } : item));
       nav.selected.Presets = "preset:" + name;

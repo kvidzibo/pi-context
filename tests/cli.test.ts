@@ -30,13 +30,15 @@ test("CLI uses role before model, defaults to discovery and fails on invalid set
     return JSON.parse(result.stdout);
   };
   for (const [role, key] of [["reviewer", "/agent/reviewer"], ["other", "test/model"]]) {
-    const { args, env } = plan(role);
+    const { args, env } = plan(role, "--model", "test/model");
     assert.equal(env.PI_CONTEXT_ROLE, role);
     assert.equal(env.PI_CONTEXT_FINGERPRINT, fingerprint(presets.find(p => p.models.includes(key))!));
     assert.equal(args[0], "-e");
     assert.ok(!args.includes("--no-extensions"));
   }
+  assert.deepEqual(plan("other").args, []); // Never infer a model from another extension's environment.
   assert.deepEqual(plan("other", "--model", "test/unassigned").args, []);
+  assert.notEqual(run("other", "--preset", "minimal").status, 0);
   assert.notEqual(run("../wrong").status, 0);
   await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: "broken" }));
   const failed = run("reviewer");

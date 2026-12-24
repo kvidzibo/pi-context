@@ -86,15 +86,31 @@ test("Reviewer opts into replacement with independently selectable static checks
   const reviewer = loadBundles("/agent", []).find(bundle => bundle.preset.name === "Bundled · Reviewer")!.preset;
   const compare = "reviewer/check-for-regressions";
   const trace = "reviewer/trace-failure-paths";
-  assert.equal(reviewer.reviewMethodology, "replace");
+  assert.deepEqual(reviewer.tags, ["replace-review-methodology"]);
   assert.deepEqual(reviewer.bundledRules, ["security/protect-secrets", compare, trace,
     "reviewer/require-evidence", "reviewer/exclude-unrelated-issues", "reviewer/inspect-callers",
     "reviewer/check-for-dead-code", "reviewer/assess-correctness-and-security", "reviewer/reassess-prior-findings",
     "reviewer/review-fix-only-patches", "reviewer/check-generated-artifacts", "reviewer/inspect-nontext-changes"]);
-  assert.equal(validPresets([{ ...reviewer, reviewMethodology: "unknown" }]), false);
+  assert.equal(validPresets([{ ...reviewer, tags: ["\n"] }]), false);
   assert.match(bundledTexts([compare])[0], /pinned base/);
   assert.match(bundledTexts([trace])[0], /guards/);
   assert.deepEqual(bundledTexts([compare, trace]), [...bundledTexts([compare]), ...bundledTexts([trace])]);
+});
+
+test("independent copies retain legacy opt-in as a tag without rewriting on read", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-context-tags-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const source = JSON.stringify({ version: 1, disabled: [], presets: [{ ...preset(), reviewMethodology: "replace" }] });
+  await writeFile(path, source);
+  const catalog = await readCatalog(path, dir);
+  const copy = catalog.presets[0];
+  assert.deepEqual(copy.tags, ["replace-review-methodology"]);
+  assert.deepEqual(portablePreset(copy, dir).preset.tags, copy.tags);
+  assert.equal(await readFile(path, "utf8"), source);
+  await saveCatalog(path, catalog, catalog.presets);
+  assert.deepEqual((await loadPreferences(path)).presets, [copy]);
+  assert.doesNotMatch(await readFile(path, "utf8"), /reviewMethodology/);
 });
 
 test("preset limits must be positive safe integers", () => {
