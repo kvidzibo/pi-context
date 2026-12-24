@@ -529,6 +529,35 @@ test("a saved Worker copy applies only to the assigned child, keeping project co
   assert.deepEqual(JSON.parse(input.code.split("\n")[0].slice("// @options: ".length)), { max_output_tokens: 3000, timeout_ms: 60000 });
 });
 
+test("legacy workers ignore an inherited named preset with or without a role plan", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-nested-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const base = { agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  const presets = [{ ...base, name: "Outer", models: [] }, { ...base, name: "Inner", models: ["/agent/legacy"] }];
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets }));
+  const parent = setup(dir);
+  let plan!: Promise<{ fingerprint: string }>;
+  parent.events.emit("pi-context:launch-v1", { role: "legacy", model: "test/model", cwd: dir,
+    reply: (value: typeof plan) => { plan = value; } });
+  const { fingerprint } = await plan;
+  const previous = process.env;
+  try {
+    process.env = { ...previous, PI_CONTEXT_PRESET: "Outer", PI_CONTEXT_ROLE: "legacy", PI_CONTEXT_FINGERPRINT: fingerprint };
+    const inner = setup(dir);
+    delete process.env.PI_CONTEXT_ROLE;
+    delete process.env.PI_CONTEXT_FINGERPRINT;
+    const standalone = setup(dir);
+    for (const [worker, expected] of [[inner, fingerprint], [standalone, undefined]] as const) {
+      await worker.emit("session_start");
+      let active;
+      worker.events.emit("pi-context:active-v1", { reply: (id: string) => { active = id; } });
+      assert.equal(active, expected);
+    }
+  } finally {
+    process.env = previous;
+  }
+});
+
 test("agent assignments override a model only for launches and can revert to model selection", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-roles-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

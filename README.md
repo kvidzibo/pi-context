@@ -279,7 +279,7 @@ Enable pi-context in the parent. On `pi.events`, the listener calls `reply` sync
 
 - **List**: emit `pi-context:presets-v1` with `{ reply }`. The promise resolves to `["Default", ...savedLocalNames]`. Store the selected name in your extension, not in the shared catalog.
 - **Plan**: emit `pi-context:launch-v2` with `{ preset, model, cwd, reply }` (exact name, `provider/id`, absolute worker directory). Optionally include `providerExtensions` as an array of the same `PROVIDER=PATH` strings as the CLI. The promise resolves to a plan or, only for **Default** without a matching model assignment, `undefined`.
-- **Launch**: clear inherited `PI_CONTEXT_ROLE`, `PI_CONTEXT_PRESET` and `PI_CONTEXT_FINGERPRINT`. For a plan, set the latter two to the requested name and `plan.fingerprint` on the worker only. If `plan.extensions` is present, pass `--no-extensions` and one `-e` per listed path before startup. Setting a name alone cannot undo extension initialization.
+- **Launch**: clear inherited `PI_CONTEXT_ROLE`, `PI_CONTEXT_PRESET` and `PI_CONTEXT_FINGERPRINT`. For a plan, set the latter two to the requested name and `plan.fingerprint` on the worker only. If `plan.extensions` is present, pass `--no-extensions` and one `-e` per listed path before startup. A legacy role takes precedence over inherited names. A name without a launch fingerprint is ignored.
 - **Verify**: before accepting input, emit `pi-context:active-v1` with `{ reply }` in the worker and require a synchronous string matching the fingerprint. Stop on missing or changed presets.
 
 Plans also expose optional `launchExtensions: "providers"`, opaque `tags` and `ruleIds` (bundled choices excluding potentially hidden rules). These describe the preset, not proof of final prompt delivery.
