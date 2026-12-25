@@ -100,16 +100,22 @@ export function createFooter(settingsPath: string) {
     const [editor, , bottom] = tui.children.slice(-3);
     if (!(editor instanceof Container) || !(bottom instanceof Container)) return widget;
     const footer: Component | undefined = bottom.children.find(child => child instanceof FooterComponent);
-    if (!footer || footer.handleMouse) return widget;
+    if (!footer) return widget;
 
+    const previous = footer.handleMouse;
     const handleMouse: NonNullable<Component["handleMouse"]> = event => {
+      const result = previous?.call(footer, event);
+      if (result) return result;
       if (closed || event.type !== "click" || event.button !== "left") return;
       // Native dialogs (including login) temporarily replace the prompt. Opening a
       // custom component there would discard the dialog rather than resume it.
       const prompt = editor.children[0];
       if (!prompt || !("getText" in prompt) || !("onSubmit" in prompt) || typeof prompt.onSubmit !== "function") return;
       const { x, y, width } = event;
-      const line = footer.render(width)[y];
+      // A status extension may have wrapped the component since we attached.
+      // Measure the mounted row, which can move down when the session ID wraps.
+      const mounted = bottom.children.find(child => child instanceof FooterComponent);
+      const line = mounted?.render(width)[y];
       if (!line) return;
       if (y === 1) {
         const stats = stripVTControlCharacters(line).split(/ {2,}/)[0];
@@ -117,7 +123,7 @@ export function createFooter(settingsPath: string) {
         if (!meter) return;
         const start = visibleWidth(stats.slice(0, meter.index));
         if (x < start || x >= start + meter[0].length) return;
-      } else if (y === 2) {
+      } else if (y >= 2) {
         const [before, usage, after] = line.split(marker);
         if (!usage) return;
         const start = visibleWidth(before);
@@ -134,7 +140,9 @@ export function createFooter(settingsPath: string) {
       ...widget,
       dispose() {
         clickable = false;
-        if (footer.handleMouse === handleMouse) delete footer.handleMouse;
+        if (footer.handleMouse !== handleMouse) return;
+        if (previous) footer.handleMouse = previous;
+        else delete footer.handleMouse;
       },
     };
   }
