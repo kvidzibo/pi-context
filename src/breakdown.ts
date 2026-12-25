@@ -4,7 +4,7 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { terminalSafe } from "./capture.ts";
 import { overrideBadge } from "./layout.ts";
 import type { Exclusion } from "./preferences.ts";
-import { exclusionKey, overrideCost, type Branch } from "./startup.ts";
+import { emptyToolSummary, exclusionKey, overrideCost, type Branch } from "./startup.ts";
 import { coreTool, extensionName } from "./tree.ts";
 
 interface Row { label: string; tokens: number; tools?: number; override?: { delta: number } }
@@ -23,7 +23,7 @@ export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclu
   let instructions = 0, declarations = 0, messages = 0;
 
   function visit(node: Branch, label: string): number {
-    if (off.size && off.has(exclusionKey(node.exclusion))) return 0;
+    if (off.size && (off.has(exclusionKey(node.exclusion)) || emptyToolSummary(node, off))) return 0;
     if (label === BASE) {
       if (node.source.startsWith("file:")) {
         const path = node.source.slice(5);

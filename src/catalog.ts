@@ -1,6 +1,35 @@
 import { loadBundles, uniqueName } from "./bundles.ts";
-import { customize, resolveLink, stored } from "./links.ts";
-import { loadPreferences, savePreferences, type BundleModels, type Preset, type StoredPreset } from "./preferences.ts";
+import { customize, resolveLink, stored, storedOverrideKey } from "./links.ts";
+import { loadPreferences, savePreferences, type BundleModels, type LinkedPreset, type Override, type Preset, type StoredPreset } from "./preferences.ts";
+import { emptyToolSummary, exclusionKey, textBranch } from "./startup.ts";
+
+// Minimal used to exclude whole tool lists. Keep explicitly restored rows visible
+// when upgrading a linked copy. Existing per-row choices take precedence.
+function restoreToolRows(local: LinkedPreset, base: Preset) {
+  const { link } = local;
+  if (link.bundle !== "minimal") return local;
+  const off = new Set(base.disabled.map(exclusionKey));
+  const known = new Set(link.overrides.map(storedOverrideKey));
+  const overrides: Override[] = [];
+  let changed = false;
+  for (const o of link.overrides) {
+    const text = o.kind === "exclusion" && !o.value && o.entry.source === "section:tools" && o.entry.count === 1
+      ? o.entry.text : "";
+    const summary = text.startsWith("<tools>\n") && textBranch(text).children[0];
+    if (!summary || summary.raw !== text || !emptyToolSummary(summary, off)) {
+      overrides.push(o);
+      continue;
+    }
+    changed = true;
+    for (const { exclusion: entry } of summary.children) {
+      const restore: Override = { kind: "exclusion", value: false, entry };
+      const key = storedOverrideKey(restore);
+      if (!known.has(key)) overrides.push(restore);
+      known.add(key);
+    }
+  }
+  return changed ? { ...local, link: { ...link, overrides } } : local;
+}
 
 // Launchers read saved assignments afresh, without changing the interactive
 // session or its draft. Only the editor may recover from an invalid catalog.
@@ -23,7 +52,9 @@ export async function readCatalog(settingsPath: string, agentDir: string,
         report(`Missing bundle for ${p.name}. Check your pi-context version before saving presets.`);
         continue;
       }
-      const { preset, pending } = resolveLink(p, base.preset);
+      const linked = restoreToolRows(p, base.preset);
+      if (linked !== p) legacy ??= structuredClone({ previous: custom, previousBundles: config.bundledModels ?? {} });
+      const { preset, pending } = resolveLink(linked, base.preset);
       if (pending.length) notify?.(p.name, pending);
       resolved.push(preset);
     }
@@ -39,7 +70,7 @@ export async function readCatalog(settingsPath: string, agentDir: string,
         copy.models = [...models];
         copies.push(copy);
       }
-      legacy = structuredClone({ previous: resolved.map(stored), previousBundles: config.bundledModels });
+      legacy ??= structuredClone({ previous: resolved.map(stored), previousBundles: config.bundledModels });
       resolved.push(...copies);
     }
     presets = [...resolved, ...shipped.map(b => b.preset)];

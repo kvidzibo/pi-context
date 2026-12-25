@@ -4,30 +4,22 @@
   "agents": "off",
   "disabledExtensions": [],
   "disabled": [
-    {
-      "source": "section:tools",
-      "text": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n\nAdditional tools may be available.\n</tools>",
-      "occurrence": 0,
-      "count": 1
-    },
-    {
-      "source": "section:tools",
-      "text": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n- codemode: Run JavaScript that calls other tools\n\nAdditional tools may be available.\n</tools>",
-      "occurrence": 0,
-      "count": 1
-    },
-    {
-      "source": "section:tools",
-      "text": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n- codemode: Run JavaScript that calls other tools\n- review: Review a committed Git diff in a fresh context.\n- pinote_add_prs: Add an entry to the active task's PRs field\n- pinote_add_worktrees: Add an entry to the active task's Worktrees field\n\nAdditional tools may be available.\n</tools>",
-      "occurrence": 0,
-      "count": 1
-    },
-    {
-      "source": "section:tools",
-      "text": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n- codemode: Run JavaScript that calls other tools\n- review: Independent static Git review.\n- pinote_add_prs: Add an entry to the active task's PRs field\n- pinote_add_worktrees: Add an entry to the active task's Worktrees field\n- pi_child: Launch a background agent\n- pi_child_wait: Wait for children or stop one by ID\n\nAdditional tools may be available.\n</tools>",
-      "occurrence": 0,
-      "count": 1
-    },
+    { "source": "section:tools", "text": "- read: Read file contents\n", "occurrence": 0, "count": 1 },
+    { "source": "section:tools", "text": "- bash: Execute bash commands (ls, grep, find, etc.)\n", "occurrence": 0, "count": 1 },
+    { "source": "section:tools", "text": "- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n", "occurrence": 0, "count": 1 },
+    { "source": "section:tools", "text": "- write: Create or overwrite files\n", "occurrence": 0, "count": 1 },
+    { "source": "section:tools", "text": "- codemode: Run JavaScript that calls other tools\n", "occurrence": 0, "count": 1 },
+    { "source": "section:tools", "text": "- review: Review a committed Git diff in a fresh context.\n", "occurrence": 0, "count": 1 },
+    { "source": "section:tools", "text": "- review: Independent static Git review.\n", "occurrence": 0, "count": 1 },
+    { "source": "section:tools", "text": "- pinote_add_prs: Add an entry to the active task's PRs field\n", "occurrence": 0, "count": 1 },
+    { "source": "section:tools", "text": "- pinote_add_worktrees: Add an entry to the active task's Worktrees field\n", "occurrence": 0, "count": 1 },
+    { "source": "section:tools", "text": "- pi_child: Launch a background agent\n", "occurrence": 0, "count": 1 },
+    { "source": "section:tools", "text": "- pi_child_wait: Wait for children or stop one by ID\n", "occurrence": 0, "count": 1 },
+    { "source": "section:tools", "text": "- pinote_create_follow_up: Create a user-approved Pinote follow-up linked to the current task\n", "occurrence": 0, "count": 1 },
+    { "source": "section:tools", "text": "- pinote_propose: Propose a new Pinote task for the user to accept\n", "occurrence": 0, "count": 1 },
+    { "source": "section:tools", "text": "- pinote_get_image: View an image pasted into the active task\n", "occurrence": 0, "count": 1 },
+    { "source": "section:tools", "text": "- pinote_get_image: View an image attached to the active task\n", "occurrence": 0, "count": 1 },
+    { "source": "section:tools", "text": "Additional tools may be available.\n", "occurrence": 0, "count": 1 },
     {
       "source": "section:docs",
       "text": "- When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)\n",

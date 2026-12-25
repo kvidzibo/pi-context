@@ -64,7 +64,7 @@ for (const bundle of ["minimal", "worker", "light-worker"]) test(`${bundle} trim
   if (bundle === "minimal") {
     assert.ok(prompt.includes(offer));
     assert.match(prompt, /Implement if authorized.*offer to implement/);
-    assert.match(prompt, /Offer Pinote tasks only after real progress, once per untracked follow-up/);
+    assert.match(prompt, /After real progress, offer Pinote tasks once per untracked follow-up/);
     assert.match(prompt, /Group related work under specific titles.*Create only with user approval/);
     assert.doesNotMatch(prompt, /Always offer to create Pinote tasks|pinote agent create/);
     assert.match(prompt, /Use read to examine files/);

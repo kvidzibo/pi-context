@@ -14,6 +14,8 @@ import { customize, stored } from "../src/links.ts";
 import { extensionsPanel } from "../src/extensions.ts";
 import { currentLoadout, reloadExtensions } from "../src/reload.ts";
 import { branches, filterStartup } from "../src/startup.ts";
+import { startupCosts } from "../src/breakdown.ts";
+import { startupPanel } from "../src/tree.ts";
 import { currentProfile, modelPanel, modelRules, provisionalPrompt, replacementSource } from "../src/models.ts";
 
 function preset(): Preset {
@@ -61,14 +63,7 @@ test("portable allowlists retain builtin IDs and stay active even when all paths
 test("portable presets retain exact extension and Pi identities without local assignments or personal files", () => {
   const [{ preset: minimal }] = loadBundles("/agent", [{ ...preset(), name: "Bundled · Minimal" }]);
   assert.equal(minimal.name, "Bundled · Minimal (2)");
-  const summaries = minimal.disabled.filter(d => d.source === "section:tools");
-  assert.deepEqual(summaries.map(d => d.text.match(/^- /gm)?.length), [4, 5, 8, 10]);
-  for (const { text } of summaries) {
-    const filter = (content: string) => filterStartup([{ role: "system", content }], minimal.disabled)[0].content;
-    const custom = text.replace("- read: Read file contents", "- read: Custom reader");
-    assert.equal(filter(text), "");
-    assert.equal(filter(custom), custom);
-  }
+  assert.ok(minimal.disabled.filter(d => d.source === "section:tools").every(d => d.text.trim().split("\n").length === 1));
   assert.deepEqual(minimal.codemode, { maxOutputTokens: 3000 });
   assert.ok(!minimal.disabled.some(d => d.source === "section:rules" && d.text.includes("Use codemode")));
   assert.deepEqual(minimal.descriptions?.map(d => d.source), ["builtin:read", "builtin:bash", "builtin:edit", "builtin:write", "builtin:codemode"]);
@@ -92,6 +87,76 @@ test("portable presets retain exact extension and Pi identities without local as
     { bundledRules: ["unknown"] }, { rules: ["personal.md"] }, { agents: "auto" }]) {
     assert.throws(() => expandPreset({ ...data, ...invalid }, "/other"), /Invalid bundled preset/);
   }
+});
+
+const summary = (...rows: string[]) => "<tools>\n" + rows.map(row => "- " + row + "\n").join("") +
+  "\nAdditional tools may be available.\n</tools>";
+const readRow = "read: Read file contents";
+const followUp = "pinote_create_follow_up: Create a user-approved Pinote follow-up linked to the current task";
+
+test("Minimal filters exact tool rows across selection changes, preserving approval rules and declarations", () => {
+  const [{ preset }] = loadBundles("/agent", []);
+  const toolsAdded = [{ name: "pinote_list_tags" }, { name: "pinote_create_follow_up", parameters: { type: "object" } }];
+  const rules = "<rules>\n- Use pinote_create_follow_up for explicitly approved follow-ups to the selected task.\n</rules>";
+  const initial = { role: "system", content: "", sections: { tools: summary(readRow, "pinote_propose: Propose a new Pinote task for the user to accept") } };
+  const selected = { role: "system", content: "", sections: { tools: summary(followUp, readRow, "pi_child: Launch a background agent"), rules }, toolsAdded };
+  const image = summary("pinote_get_image: View an image attached to the active task", followUp);
+  const previous = summary("pinote_get_image: View an image pasted into the active task", followUp);
+  const user = { role: "user", content: image };
+  const messages = [initial, user, selected, { role: "system", content: "", sections: { tools: previous } },
+    { role: "system", content: "", sections: { tools: image } }];
+  const before = structuredClone(messages);
+  assert.deepEqual(filterStartup(messages, preset.disabled), [
+    { ...initial, sections: { tools: "" } }, user, { ...selected, sections: { tools: "", rules } },
+    { role: "system", content: "", sections: { tools: "" } },
+    { role: "system", content: "", sections: { tools: "" } },
+  ]);
+  assert.deepEqual(messages, before);
+});
+
+test("Minimal keeps new, changed and repeated summaries; projection and filtering agree", () => {
+  const [{ preset }] = loadBundles("/agent", []);
+  const other = "custom: Never run on production";
+  const custom = "read: Custom reader";
+  for (const content of [summary(readRow, followUp), summary(other, followUp, custom), summary(readRow, readRow, followUp),
+    summary(readRow, followUp).replace("Additional tools may be available.", "Custom footer")]) {
+    const messages = [{ role: "system", content }];
+    const roots = branches(messages);
+    const [out] = filterStartup(messages, preset.disabled);
+    assert.ok(!out.content.includes(followUp));
+    if (content.includes(other)) {
+      assert.ok(out.content.includes(other));
+      assert.ok(out.content.includes(custom));
+    } else if (content.includes("Custom footer")) assert.match(out.content, /Custom footer/);
+    else if (content.includes(readRow + "\n- read:")) assert.equal(out.content.match(/Read file contents/g)?.length, 2);
+    else assert.equal(out.content, "");
+    assert.equal(startupCosts(roots, [], preset.disabled, "/agent").chars, out.content.length);
+    assert.equal(startupPanel(roots, [], preset.disabled, new Set(), () => {}, false).startupChars, out.content.length);
+    assert.deepEqual(filterStartup(messages, []), messages);
+  }
+});
+
+test("linked Minimal keeps restored whole summaries editable as individual rows on the next save", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-summary-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const rows = [readRow, "bash: Execute bash commands (ls, grep, find, etc.)",
+    "edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call",
+    "write: Create or overwrite files"];
+  const restored = (text: string) => ({ kind: "exclusion", value: false, entry: { source: "section:tools", text, occurrence: 0, count: 1 } });
+  const old = JSON.stringify({ version: 1, disabled: [], presets: [{ name: "Mine", models: [], link: { bundle: "minimal", approved: [],
+    overrides: [restored(summary(...rows)), restored(summary(...rows, "codemode: Run JavaScript that calls other tools"))] } }] });
+  await writeFile(path, old);
+  const catalog = await readCatalog(path, dir);
+  assert.equal(await readFile(path, "utf8"), old);
+  const [mine] = catalog.presets;
+  assert.equal(mine.link!.overrides.length, 6);
+  const messages = [{ role: "system", content: summary(...rows) }];
+  assert.deepEqual(filterStartup(messages, mine.disabled), messages);
+  await saveCatalog(path, catalog, catalog.presets);
+  const [saved] = (await readCatalog(path, dir)).presets;
+  assert.deepEqual(saved, mine);
+  assert.equal(filterStartup([{ role: "system", content: summary(followUp, ...rows) }], saved.disabled)[0].content, summary(...rows));
 });
 
 test("implementation and light reports are mutually exclusive Worker options", () => {

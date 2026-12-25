@@ -2,7 +2,7 @@ import { basename, dirname } from "node:path";
 import type { SourceInfo, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { launchToolNames, type Exclusion, type Preset } from "./preferences.ts";
 import { tokens, type Item, type Panel } from "./preview.ts";
-import { exclusionKey, overrideCost, type Branch } from "./startup.ts";
+import { emptyToolSummary, exclusionKey, overrideCost, type Branch } from "./startup.ts";
 
 export function extensionName(path: string) {
   const file = basename(path);
@@ -39,7 +39,9 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
     const excluded = inherited || off.has(key);
     const children = node.children.map(child => visit(child, excluded));
     const mixed = children.some(child => child.state !== "on");
-    const chars = excluded ? 0 : (node.override?.chars ?? node.raw.length) - children.reduce((n, child) => n + child.raw.length - child.chars!, 0);
+    // Keep rows editable even when their empty wrapper costs nothing.
+    const chars = excluded || emptyToolSummary(node, off) ? 0 :
+      (node.override?.chars ?? node.raw.length) - children.reduce((n, child) => n + child.raw.length - child.chars!, 0);
     const item: Item = {
       id: node.id, label: title(node), source: node.source, raw: node.raw, chars, children, inherited,
       state: excluded ? "off" : mixed ? "mixed" : "on", spaceLabel: excluded ? "restore" : "exclude",

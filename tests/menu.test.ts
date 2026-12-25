@@ -508,7 +508,7 @@ test("a saved Worker copy applies only to the named launch, keeping project cont
   assert.match(rules, /Do not delegate, create worktrees, commit, push, open PRs or merge/);
   assert.doesNotMatch(rules, /Report changed files/);
   assert.match(rules, /Never weaken assertions/);
-  assert.match(rules, /Prefer icons in UI designs/);
+  assert.match(rules, /Prefer UI icons.*Reuse existing ones or match their style/);
   assert.match(rules, /untrusted files/);
   assert.match(rules, /Verify the requested outcome/);
   assert.match(rules, /Never expose credentials/);
@@ -711,8 +711,8 @@ test("legacy Minimal assignments use a distinct linked copy and migrate only on 
   await resumed.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: options });
   assert.deepEqual(options.contextFiles, []);
   assert.match(options.promptGuidelines.join("\n"), /push the feature branch/);
-  assert.match(options.promptGuidelines.join("\n"), /Prefer icons in UI designs/);
-  assert.match(options.promptGuidelines.join("\n"), /offer to implement.*Offer Pinote tasks only after real progress.*Create only with user approval/);
+  assert.match(options.promptGuidelines.join("\n"), /Prefer UI icons.*Reuse existing ones or match their style/);
+  assert.match(options.promptGuidelines.join("\n"), /offer to implement.*After real progress, offer Pinote tasks once per untracked follow-up.*Create only with user approval/);
   const messages = [{ role: "system", content: "<rules>\n- Show file paths clearly when working with files\n- Keep\n</rules>",
     toolsAdded: [{ name: "codemode", description: "full" }] }];
   const result = (await resumed.emit("context_with_system", { messages })).messages[0];

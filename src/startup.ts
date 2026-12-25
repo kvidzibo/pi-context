@@ -211,6 +211,16 @@ export function normalizedText(raw: string): string {
   return stringify(normalize(raw), { lineWidth: 0, blockQuote: "literal" });
 }
 
+// If all tool rows are individually off, omit Pi's otherwise empty boilerplate.
+// Require the full stock shape: never discard a custom footer or other guidance.
+export function emptyToolSummary(node: Branch, off: Set<string>) {
+  if (node.source !== "section:tools" || !node.raw.startsWith("<tools>\n- ")) return false;
+  const rows = node.children.slice(0, -1);
+  return rows.length > 0 && node.children.every(child => off.has(exclusionKey(child.exclusion))) &&
+    rows.every(row => row.raw.startsWith("- ")) &&
+    node.raw === "<tools>\n" + rows.map(row => row.raw).join("") + "\nAdditional tools may be available.\n</tools>";
+}
+
 /** Apply exact startup matches and system patches, never user/assistant/tool-result content. */
 export function filterStartup<T extends StartupMessage>(messages: T[], disabled: Exclusion[], startup?: StartupMessage[]): T[] {
   if (!disabled.length) return messages;
@@ -225,7 +235,10 @@ export function filterStartup<T extends StartupMessage>(messages: T[], disabled:
     const root = customRoot ?? textBranch(promptParts(message).join("\n\n"));
     const ranges: [number, number][] = [];
     function visit(node: Branch, start: number) {
-      if (keys.has(exclusionKey(node.exclusion))) { ranges.push([start, start + node.raw.length]); return; }
+      if (keys.has(exclusionKey(node.exclusion)) || emptyToolSummary(node, keys)) {
+        ranges.push([start, start + node.raw.length]);
+        return;
+      }
       let cursor = 0;
       for (const child of node.children) {
         const at = node.raw.indexOf(child.raw, cursor);
