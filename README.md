@@ -162,7 +162,7 @@ Older direct assignments (`bundledModels`) appear as linked copies with zero ove
 
 To share changes, save a local preset and choose **a → Export preset**. Enter a new `.json` path relative to the working directory or an absolute path. Existing files are never overwritten. **Review the JSON before committing:** exclusions and overrides include unredacted text. The export omits model assignments, rule history, personal instruction selections and unsupported local sources. It reports omitted settings before writing.
 
-Built-in overrides keep their source IDs. User extensions under the agent directory’s `extensions/`, `npm/node_modules/` and `git/` use `agent:` paths. Pi documentation exclusions use `${PI_PACKAGE}` for the running installation. Only tool declarations and `tools`, `docs` and `rules` section exclusions are exported. To update Minimal, review the diff, replace `presets/minimal.json` and run `npm test`. To ship another preset, also register its filename stem in `bundleIds` in `src/instructions.ts`. Project JSON is never auto-loaded.
+Built-in overrides keep their source IDs. User extensions under the agent directory’s `extensions/`, `npm/node_modules/` and `git/` use `agent:` paths. Pi documentation exclusions use `${PI_PACKAGE}` for the running installation. Exclusions are exported only for tool declarations, `tools`, `docs` and `rules` sections, and exact stock preamble, model and Pinote proposal text. To update Minimal, review the diff, replace `presets/minimal.json` and run `npm test`. To ship another preset, also register its filename stem in `bundleIds` in `src/instructions.ts`. Project JSON is never auto-loaded.
 
 ### Startup preview and exclusions
 

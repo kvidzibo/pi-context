@@ -22,6 +22,18 @@
       "text": "- While no Pinote task is selected: Do not offer Pinote tasks. Use pinote_propose only when the user explicitly asks for a task.\n",
       "occurrence": 0,
       "count": 1
+    },
+    {
+      "source": "section:pinote_task_offers",
+      "text": "<pinote_task_offers>\nWhile no Pinote task is selected: Use pinote_propose when explicitly asked for a task. Otherwise offer one only for new multi-step work that changes things, not for questions, research, read-only inspection or trivial edits. Keep working meanwhile where possible.\n</pinote_task_offers>",
+      "occurrence": 0,
+      "count": 1
+    },
+    {
+      "source": "section:pinote_task_offers",
+      "text": "<pinote_task_offers>\nWhile no Pinote task is selected: Do not offer Pinote tasks. Use pinote_propose only when the user explicitly asks for a task.\n</pinote_task_offers>",
+      "occurrence": 0,
+      "count": 1
     }
   ],
   "bundledRules": [

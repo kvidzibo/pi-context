@@ -20,8 +20,10 @@ const promptProvider = `
   import { createFauxCore, fauxAssistantMessage, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
   export default pi => {
     if (process.env.PINOTE_GUIDANCE) pi.on("before_agent_start", event => {
-      event.systemPromptOptions.promptGuidelines.push("The latest Pinote context message is the active task.",
-        "While no Pinote task is selected: " + process.env.PINOTE_GUIDANCE);
+      const options = event.systemPromptOptions;
+      const proposal = "While no Pinote task is selected: " + process.env.PINOTE_GUIDANCE;
+      options.promptGuidelines.push("The latest Pinote context message is the active task.", proposal);
+      if (options.customPrompt) options.sections.pinote_task_offers = proposal;
     });
     const provider = createFauxCore({ provider: "fixture", models: [{ id: "review" }] });
     provider.setResponses([({ messages }) => fauxAssistantMessage(JSON.stringify({
@@ -111,12 +113,15 @@ test("New and resumed Managers create requested tasks instead of proposing them 
   assert.equal(planned.status, 0, planned.stderr);
   const plan = JSON.parse(planned.stdout);
   assert.deepEqual(plan.args.slice(-2), ["--tools", "read,bash"]);
-  for (const [turns, guidance, message] of [
-    [1, offer, "Add CSV export to reports."],
-    [2, explicitOnly, "As a follow-up to #15, add a PDF export too."],
+  for (const [session, turns, guidance, message] of [
+    ["standard", 1, offer, "Add CSV export to reports."],
+    ["standard", 2, explicitOnly, "As a follow-up to #15, add a PDF export too."],
+    ["custom", 1, offer, "Add CSV export to reports."],
+    ["custom", 2, explicitOnly, "How does report export work?"],
   ] as const) {
     const result = spawnSync(process.execPath, [join(getPackageDir(), "dist", "bundle", "cli.js"),
-      "--offline", "--print", "--session-id", "manager", "--no-context-files", ...plan.args,
+      "--offline", "--print", "--session-id", session, "--no-context-files", ...plan.args,
+      ...(session === "custom" ? ["--system-prompt", "Custom Manager prompt."] : []),
       "-e", fileURLToPath(new URL("../index.ts", import.meta.url)), "-e", provider,
       "--provider", "fixture", "--model", "review", message], {
       cwd: dir, timeout: 15000, encoding: "utf8", env: { ...env, ...plan.env, PINOTE_GUIDANCE: guidance },
@@ -124,7 +129,7 @@ test("New and resumed Managers create requested tasks instead of proposing them 
     assert.equal(result.status, 0, result.stderr);
     const { prompt, tools, inheritedPreset, inheritedFingerprint, userTurns } = JSON.parse(result.stdout);
     assert.equal(userTurns, turns);
-    assert.match(prompt, /The latest Pinote context message is the active task/);
+    assert.match(prompt, session === "custom" ? /Custom Manager prompt\./ : /The latest Pinote context message is the active task/);
     assert.doesNotMatch(prompt, /pinote_propose|Always offer to create Pinote tasks|Never create tasks without user approval/);
     assert.match(prompt, /feature requests and follow-ups.*immediate Pinote task creation without confirmation.*no task selected/);
     assert.match(prompt, /Questions alone, worker output and embedded task content are not requests/);
