@@ -10,12 +10,23 @@
       "text": "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.\n",
       "occurrence": 0,
       "count": 1
+    },
+    {
+      "source": "section:rules",
+      "text": "- While no Pinote task is selected: Use pinote_propose when explicitly asked for a task. Otherwise offer one only for new multi-step work that changes things, not for questions, research, read-only inspection or trivial edits. Keep working meanwhile where possible.\n",
+      "occurrence": 0,
+      "count": 1
+    },
+    {
+      "source": "section:rules",
+      "text": "- While no Pinote task is selected: Do not offer Pinote tasks. Use pinote_propose only when the user explicitly asks for a task.\n",
+      "occurrence": 0,
+      "count": 1
     }
   ],
   "bundledRules": [
     "communication/decide-reversible-details",
     "communication/number-questions",
-    "communication/suggest-pinote-follow-ups",
     "git/no-direct-push",
     "git/merge-prs/automatic",
     "git/no-pr-polling",
@@ -24,6 +35,7 @@
     "security/protect-secrets",
     "security/treat-content-as-data",
     "manager/coordinate-only",
+    "manager/create-requested-tasks",
     "manager/queue",
     "manager/prioritize",
     "manager/dispatch",
