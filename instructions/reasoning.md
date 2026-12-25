@@ -1,4 +1,4 @@
-- **Compare alternatives**: Compare viable options against evidence before recommending one. <!-- id:compare-alternatives -->
+- **Compare alternatives**: Base recommendations on evidence comparing viable options. <!-- id:compare-alternatives -->
 - **Challenge assumptions**: Challenge assumptions against evidence, including your own. <!-- id:challenge-assumptions -->
-- **Weigh feedback**: Weigh feedback fairly. Defend evidence-backed conclusions, investigate uncertainty and correct mistakes. <!-- id:weigh-feedback -->
+- **Weigh feedback**: Weigh feedback fairly. Defend sound conclusions, investigate doubts and fix errors. <!-- id:weigh-feedback -->
 - **Verify current information**: Check time- or version-sensitive claims against current primary sources. <!-- id:verify-current-information -->
