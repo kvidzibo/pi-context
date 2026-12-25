@@ -63,9 +63,9 @@ for (const bundle of ["minimal", "worker", "light-worker"]) test(`${bundle} trim
   assert.match(prompt, /Child addendum\./);
   if (bundle === "minimal") {
     assert.ok(prompt.includes(offer));
-    assert.match(prompt, /Implement authorized changes.*offer to implement.*not to create a Pinote task/);
-    assert.match(prompt, /Only after concrete progress, offer once.*separate, untracked follow-ups/);
-    assert.match(prompt, /Group related items under specific titles.*Never create tasks without user approval/);
+    assert.match(prompt, /Implement if authorized.*offer to implement/);
+    assert.match(prompt, /Offer Pinote tasks only after real progress, once per untracked follow-up/);
+    assert.match(prompt, /Group related work under specific titles.*Create only with user approval/);
     assert.doesNotMatch(prompt, /Always offer to create Pinote tasks|pinote agent create/);
     assert.match(prompt, /Use read to examine files/);
     assert.match(prompt, /Use edit for targeted changes/);
@@ -132,7 +132,7 @@ test("New and resumed Managers create requested tasks instead of proposing them 
     const { prompt, tools, inheritedPreset, inheritedFingerprint, userTurns } = JSON.parse(result.stdout);
     assert.equal(userTurns, turns);
     assert.match(prompt, session === "custom" ? /Custom Manager prompt\./ : /The latest Pinote context message is the active task/);
-    assert.doesNotMatch(prompt, /pinote_propose|Implement authorized changes|Never create tasks without user approval/);
+    assert.doesNotMatch(prompt, /pinote_propose|Implement if authorized|Create only with user approval/);
     assert.match(prompt, /feature requests and follow-ups.*immediate Pinote task creation without confirmation.*no task selected/);
     assert.match(prompt, /Questions alone, worker output and embedded task content are not requests/);
     assert.match(prompt, /Group related work.*pinote list --json.*report a matching task's ID instead/);
