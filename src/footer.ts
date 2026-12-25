@@ -165,10 +165,11 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
         }
       }
     }
-    // Another extension may own the only image ID Pi will clean up on this row.
-    // Use text in our two-cell slots rather than emitting untracked placements.
-    const image = line.indexOf("\x1b_G");
-    if (!icons || image < 0 || line.startsWith(icons.layers, image) || line.startsWith(icons.press, image)) return line;
+    // Pi cleans up only one image ID per row. Yield it to any other extension,
+    // regardless of sort order, using text in our two-cell slots instead.
+    if (!icons || !line.includes("\x1b_G")) return line;
+    const others = line.replace(icons.layers, "").replace(icons.press, "").replace(icons.second, "");
+    if (!others.includes("\x1b_G")) return line;
     return line.replace(icons.layers + "\u00a0", textLayers)
       .replace(icons.press + iconCells, textPress + "\u00a0")
       .replace(icons.second + iconCells, textPress + "\u00a0");
@@ -243,10 +244,11 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
   return {
     clicks,
     restoreBranch,
-    compacted(_event: unknown, ctx: ExtensionContext) {
+    refreshBranch(_event: unknown, ctx: ExtensionContext) {
       if (closed || ctx.mode !== "tui") return;
+      const previous = compactions;
       restoreBranch(ctx.sessionManager.getBranch());
-      if (live() || show.compactions) render(ctx);
+      if (live() || (show.compactions && compactions !== previous)) render(ctx);
     },
     start() { closed = false; },
     shutdown() {

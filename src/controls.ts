@@ -34,8 +34,9 @@ const FOOTER = "pi-context-footer";
 export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir: string) {
   const footer = createFooter(settingsPath, () => pi.getSettings());
   pi.on("turn_end", footer.refreshUsage);
-  pi.on("agent_settled", footer.refreshUsage);
-  pi.on("session_compact", footer.compacted);
+  // Boundary hooks can persist compaction drafts without emitting session_compact.
+  pi.on("agent_settled", footer.refreshBranch);
+  pi.on("session_compact", footer.refreshBranch);
   let recountVersion = 0;
   pi.on("session_shutdown", (_event, ctx) => {
     recountVersion++;

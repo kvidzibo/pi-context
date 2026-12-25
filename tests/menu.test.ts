@@ -1417,6 +1417,11 @@ test("the footer counts only saved compactions on the active branch, even withou
   session.branch(root);
   await app.emit("session_tree");
   assert.equal(status(), undefined);
+  // Boundary drafts commit after turn_end, without a session_compact event.
+  await app.emit("turn_end");
+  session.appendCompaction("boundary summary", root, 20000);
+  await app.emit("agent_settled");
+  assert.equal(status(), "󰡍 1");
   session.branch(tip);
   await app.emit("session_tree");
   assert.equal(status(), "󰡍 2");
@@ -1691,7 +1696,18 @@ test("Kitty removes both placements on branch changes and never draws a partial 
   assert.ok(output.includes(deleteKittyImage(Number(ids[0][1]))));
   assert.ok(output.includes("i=1234") && !output.includes("x=80;"));
   assert.ok(footerText(output).includes("󰡍  12"));
+  const other = statuses.get("aaa")!;
   statuses.delete("aaa");
+  statuses.set("zzz", other);
+  output = "";
+  tui.draw();
+  assert.ok(output.includes("i=1234") && !output.includes("x=80;"));
+  assert.ok(footerText(output).includes("󰡍  12"));
+  statuses.delete("zzz");
+  output = "";
+  tui.draw();
+  assert.ok(output.includes(deleteKittyImage(1234)));
+  assert.ok(output.includes("x=80;"));
   footer.configure();
   footer.update(ctx, preset);
   tui.draw();
