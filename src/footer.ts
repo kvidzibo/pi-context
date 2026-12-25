@@ -1,8 +1,9 @@
 import { stripVTControlCharacters } from "node:util";
-import { FooterComponent, SettingsManager, type CompactionSettings, type ContextUsage, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { FooterComponent, SettingsManager, type CompactionSettings, type ContextUsage, type ExtensionAPI, type ExtensionContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { allocateImageId, Container, encodeKitty, getCapabilities, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
 import type { startupDelta } from "./controls.ts";
 import { layersPng } from "./layers.ts";
+import { pressPng } from "./press.ts";
 import { footerDefaults, footerKeys, saveFooter, type FooterSettings } from "./preferences.ts";
 import type { Panel } from "./preview.ts";
 
@@ -16,6 +17,7 @@ const fields: Record<keyof FooterSettings, [string, string]> = {
   windowSize: ["Context limit", "Auto-compaction threshold, or the full window when no positive threshold applies."],
   percentUsed: ["Percentage used", "Share of the context limit in use."],
   usageBar: ["Usage bar", "Show how much of the context limit is in use."],
+  compactions: ["Compactions", "Completed compactions on this branch. Hidden until the first compaction."],
 };
 const signed = (n: number) => (n < 0 ? "−" : n > 0 ? "+" : "") + Math.abs(n).toLocaleString("en-US");
 const wholeK = (n: number) => n < 1000 ? String(n) : Math.round(n / 1000) + "k";
@@ -32,10 +34,26 @@ function contextLimit(window: number, model: ExtensionContext["model"], compacti
   }
 }
 
+function footerIcon(png: string) {
+  let image: string | undefined;
+  return (ctx: ExtensionContext, glyph: string) => {
+    if (getCapabilities().images !== "kitty") return ctx.ui.theme.fg("warning", glyph);
+    // Reserve two cells without moving the cursor twice. Pi folds ordinary spaces in statuses.
+    image ??= encodeKitty(png, { columns: 2, rows: 1, imageId: allocateImageId(), moveCursor: false });
+    // A zero-width word joiner protects both cells from trim() in icon-only mode.
+    return image + "\u00a0\u00a0\u2060";
+  };
+}
+
 export function createFooter(settingsPath: string, getSettings: ExtensionAPI["getSettings"]) {
   let show = footerDefaults;
   let preset: PresetStatus | undefined;
-  let layersImage: string | undefined;
+  const layers = footerIcon(layersPng);
+  const press = footerIcon(pressPng);
+  let compactions = 0;
+  function restoreBranch(branch: readonly SessionEntry[]) {
+    compactions = branch.filter(entry => entry.type === "compaction").length;
+  }
   // Invisible separators distinguish our usage from identical text in neighboring statuses.
   const marker = "\u2063";
   let clickable = false;
@@ -84,6 +102,7 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
       windowSize: limit != null ? wholeK(limit) : "",
       percentUsed: percent == null ? "" : percent.toFixed(1) + "%",
       usageBar: percent == null ? "" : "━".repeat(filled) + "·".repeat(12 - filled),
+      compactions: compactions ? String(compactions) : "",
     };
   }
 
@@ -103,12 +122,8 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     // Usage can cross the threshold before Pi compacts. Allow for the whole window.
     const countWidth = context ? Math.max(4, wholeK(context.contextWindow).length) : 4;
     for (const key of footerKeys) if (!show[key]) v[key] = "";
-    if (v.icon && getCapabilities().images === "kitty") {
-      // Reserve two cells without moving the cursor twice. Pi folds ordinary spaces in statuses.
-      layersImage ??= encodeKitty(layersPng, { columns: 2, rows: 1, imageId: allocateImageId(), moveCursor: false });
-      // A zero-width word joiner protects both cells from trim() in icon-only mode.
-      v.icon = layersImage + "\u00a0\u00a0\u2060";
-    } else if (v.icon) v.icon = theme.fg("warning", v.icon);
+    if (v.icon) v.icon = layers(ctx, v.icon);
+    if (v.compactions) v.compactions = press(ctx, "󰡍") + " " + v.compactions;
     const delta = pair(v.tokenDelta, v.percentDelta);
     const color = !preset?.difference ? "muted" : preset.difference < 0 ? "success" : "warning";
     const startup = [v.icon, v.preset, delta && theme.fg(color, delta)].filter(Boolean).join(" ");
@@ -120,7 +135,7 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     const percent = v.percentUsed && theme.fg("accent", v.percentUsed.padStart(6, "\u00a0"));
     const usage = [bar, pair(count, percent)].filter(Boolean).join(" ");
     const meter = clickable && usage ? marker + usage + marker : usage;
-    const status = [startup, meter].filter(Boolean).join(" ");
+    const status = [startup, meter, v.compactions].filter(Boolean).join(" ");
     // Without a preset or click marker, protect leading padding from Pi's trim().
     ctx.ui.setStatus("pi-context", status.startsWith("\u00a0") ? "\u2060" + status : status || undefined);
   }
@@ -182,6 +197,12 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
 
   return {
     clicks,
+    restoreBranch,
+    compacted(_event: unknown, ctx: ExtensionContext) {
+      if (closed || ctx.mode !== "tui") return;
+      restoreBranch(ctx.sessionManager.getBranch());
+      if (live() || show.compactions) render(ctx);
+    },
     start() { closed = false; },
     shutdown() {
       closed = true;

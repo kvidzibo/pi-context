@@ -1394,6 +1394,49 @@ test("Pi keeps whole-k token counts aligned through digit changes and compaction
   assert.equal(render(1000000, 1000000), "1000k tok next");
 });
 
+test("the footer counts only saved compactions on the active branch, even without a usage meter", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-compactions-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const app = setup(dir);
+  const session = SessionManager.inMemory();
+  app.ctx.sessionManager = session;
+  const status = () => app.statuses.get("pi-context");
+  const root = session.appendMessage({ role: "user", content: "first", timestamp: 1 });
+  await app.emit("session_start");
+  assert.equal(status(), undefined);
+  await app.emit("session_compact_failed", { aborted: true });
+  assert.equal(status(), undefined);
+  session.appendCompaction("first summary", root, 20000);
+  await app.emit("session_compact", { reason: "manual" });
+  assert.equal(status(), "󰡍 1");
+  const next = session.appendMessage({ role: "user", content: "next", timestamp: 2 });
+  const tip = session.appendCompaction("second summary", next, 30000);
+  await app.emit("session_compact", { reason: "threshold" });
+  await app.emit("agent_settled");
+  assert.equal(status(), "󰡍 2");
+  session.branch(root);
+  await app.emit("session_tree");
+  assert.equal(status(), undefined);
+  session.branch(tip);
+  await app.emit("session_tree");
+  assert.equal(status(), "󰡍 2");
+
+  const path = join(dir, "context-settings.json");
+  const footer = { tokensUsed: true, windowSize: true };
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], footer }));
+  const resumed = setup(dir);
+  resumed.ctx.sessionManager = session;
+  resumed.ctx.getContextUsage = () => ({ tokens: null, contextWindow: 128000, percent: null });
+  t.after(() => resumed.emit("session_shutdown"));
+  await resumed.emit("session_start", { reason: "resume" });
+  const meter = () => footerText(resumed.statuses.get("pi-context")!);
+  assert.equal(meter(), "   — / 112k 󰡍 2");
+  resumed.previewKeys("\x1b[Z", "\x1b[F", " ");
+  await resumed.command();
+  assert.equal(meter(), "   — / 112k");
+  assert.deepEqual((await loadPreferences(path)).footer, { ...footer, compactions: false });
+});
+
 test("bottom bar toggles persist independently of presets and update live usage on Default", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-footer-settings-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -1571,7 +1614,7 @@ test("late footer saves cannot restart a shutdown watcher or access a stale cont
   t.mock.timers.tick(1000);
 });
 
-test("Kitty renders the bundled Layers icon in two cells without moving the text", async t => {
+test("Kitty renders Layers and Press in separate two-cell slots without moving the text", async t => {
   setCapabilities({ ...textTerminal, images: "kitty" });
   const dir = await mkdtemp(join(tmpdir(), "pi-kitty-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -1591,6 +1634,17 @@ test("Kitty renders the bundled Layers icon in two cells without moving the text
   const iconOnly = app.statuses.get("pi-context")!.trim();
   assert.match(iconOnly, /^\x1b_G/);
   assert.equal(visibleWidth(iconOnly), 2);
+
+  const session = SessionManager.inMemory();
+  app.ctx.sessionManager = session;
+  const id = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
+  session.appendCompaction("summary", id, 20000);
+  await app.emit("session_compact");
+  const both = app.statuses.get("pi-context")!;
+  const ids = [...both.matchAll(/\x1b_G[^;]*C=1,c=2,r=1,i=(\d+);iVBOR/g)].map(m => m[1]);
+  assert.equal(new Set(ids).size, 2);
+  assert.equal(visibleWidth(both), 7);
+  assert.ok(both.endsWith(" 1"));
 });
 
 test("presets open first and split preview and tab navigation share selection", async t => {
