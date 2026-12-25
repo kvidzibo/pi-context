@@ -1344,6 +1344,41 @@ test("only clicks on the rendered context meters dispatch the Live tab", async t
   assert.equal(wrapped.handleMouse, prior);
 });
 
+function footerText(text: string) {
+  return stripVTControlCharacters(text).replaceAll("\u00a0", " ").replaceAll("\u2060", "");
+}
+
+test("Pi keeps whole-k token counts aligned through digit changes and compaction", t => {
+  const { ctx, statuses } = setup();
+  ctx.sessionManager = SessionManager.inMemory();
+  const native = new FooterComponent({ ...ctx, state: {} } as unknown as AgentSession, {
+    getGitBranch: () => null, getExtensionStatuses: () => statuses,
+    getAvailableProviderCount: () => 1, onBranchChange: () => () => {},
+  });
+  statuses.set("zzz", "next");
+  const footer = createFooter("unused");
+  t.after(() => footer.shutdown());
+  footer.configure({ icon: false, tokenDelta: false, percentDelta: false, tokensUsed: true, windowSize: true });
+  const min = { name: "Min", difference: 0, percent: 0 };
+  function render(tokens: number | null, contextWindow = 272000) {
+    ctx.getContextUsage = () => ({ tokens, contextWindow, percent: null });
+    footer.update(ctx, min);
+    return footerText(native.render(80)[2]);
+  }
+  assert.equal(render(999), "Min  999 / 272k next");
+  assert.equal(render(1000), "Min   1k / 272k next");
+  assert.equal(render(10000), "Min  10k / 272k next");
+  assert.equal(render(26100), "Min  26k / 272k next");
+  assert.equal(render(26500), "Min  27k / 272k next");
+  assert.equal(render(100000), "Min 100k / 272k next");
+  assert.equal(render(null), "Min    — / 272k next");
+  assert.equal(render(1000, 1000000), "Min    1k / 1000k next");
+  assert.equal(render(1000000, 1000000), "Min 1000k / 1000k next");
+  footer.configure({ preset: false, icon: false, tokenDelta: false, percentDelta: false, tokensUsed: true });
+  assert.equal(render(1000), "  1k tok next");
+  assert.equal(render(100000), "100k tok next");
+});
+
 test("bottom bar toggles persist independently of presets and update live usage on Default", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-footer-settings-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -1358,9 +1393,9 @@ test("bottom bar toggles persist independently of presets and update live usage 
   const down = "\x1b[B";
   app.previewKeys("\x1b[Z", " ", down, down, "\r", down, down, " ", down, " ", down, " ", down, " ");
   await app.command();
-  assert.match(app.menus[1], /PRESET +Current +Show[\s\S]*Tokens used +42.3k +○ Off/);
+  assert.match(app.menus[1], /PRESET +Current +Show[\s\S]*Tokens used +42k +○ Off/);
   assert.match(app.menus.at(-1)!, /Usage bar +━━━━········ +● On[\s\S]*r restore defaults/);
-  assert.equal(status(), "Focus 0% · ━━━━········ 42.3k / 128k (33.0%)");
+  assert.equal(footerText(status()!), "Focus 0% ━━━━········  42k / 128k (33.0%)");
   const saved = { icon: false, tokenDelta: false, tokensUsed: true, windowSize: true, percentUsed: true, usageBar: true };
   assert.deepEqual(await loadPreferences(path), { version: 1, disabled: [], presets: [preset], footer: saved, editor: "vim" });
   await savePreferences(path, [], "code");
@@ -1370,16 +1405,16 @@ test("bottom bar toggles persist independently of presets and update live usage 
   assert.equal(resumed.statuses.get("pi-context"), status());
   app.ctx.model = undefined;
   await app.emit("model_select");
-  assert.equal(status(), "━━━━········ 42.3k / 128k (33.0%)");
+  assert.equal(footerText(status()!), "━━━━········  42k / 128k (33.0%)");
   app.ctx.getContextUsage = () => ({ tokens: 64000, contextWindow: 128000, percent: 50 });
   await app.emit("turn_end");
-  assert.equal(status(), "━━━━━━······ 64k / 128k (50.0%)");
+  assert.equal(footerText(status()!), "━━━━━━······  64k / 128k (50.0%)");
   app.ctx.getContextUsage = () => ({ tokens: null, contextWindow: 128000, percent: null });
   await app.emit("session_compact");
-  assert.equal(status(), "— / 128k");
+  assert.equal(footerText(status()!), "   — / 128k");
   app.ctx.getContextUsage = () => ({ tokens: 0, contextWindow: 128000, percent: 0 });
   await app.emit("agent_settled");
-  assert.equal(status(), "············ 0 / 128k (0.0%)");
+  assert.equal(footerText(status()!), "············    0 / 128k (0.0%)");
   app.previewKeys("\x1b[Z", "r");
   await app.command();
   assert.equal(status(), undefined);
@@ -1421,12 +1456,12 @@ test("idle bash output refreshes the footer once without a model turn", async t 
   };
   t.mock.timers.enable({ apis: ["setInterval"] });
   await app.emit("session_start");
-  assert.equal(app.statuses.get("pi-context"), "0 tok");
+  assert.equal(footerText(app.statuses.get("pi-context")!), "   0 tok");
   const bash = { role: "bashExecution" as const, command: "echo test", output: "test", exitCode: 0,
     cancelled: false, truncated: false, timestamp: 1 };
   session.appendMessage(bash);
   t.mock.timers.tick(1000);
-  assert.equal(app.statuses.get("pi-context"), "4k tok");
+  assert.equal(footerText(app.statuses.get("pi-context")!), "  4k tok");
   t.mock.timers.tick(1000);
   assert.equal(reads, 2);
   await app.emit("session_shutdown");

@@ -87,7 +87,7 @@ The limit applies to returned text, not images, individual nested calls or direc
 
 Open **`/pi-context` → Settings** (**Shift+Tab** from Presets). **Current** shows each field’s value even when hidden. Changes update the footer immediately and are saved for all sessions, independently of preset edits.
 
-By default, only named presets show a status: the Layers icon, preset name and estimated startup change in tokens and percent. **Live context** adds current usage even on Default, e.g. **42.3k / 128k (33.0%)**, with an optional bar. Pi’s own footer and pending reload warning are unaffected. Usage comes from Pi, like the Live tab; unknown counts after compaction are not treated as zero.
+By default, only named presets show a status: the Layers icon, preset name and estimated startup change in tokens and percent. **Live context** adds current usage even on Default, e.g. **42k / 128k (33.0%)**, with an optional bar. The used count is right-aligned and rounds to the nearest thousand from 1k onward so the slash stays in place. Pi’s own footer and pending reload warning are unaffected. Usage comes from Pi, like the Live tab; unknown counts after compaction are not treated as zero.
 
 The optional `footer` object in `$PI_CODING_AGENT_DIR/context-settings.json` accepts booleans. Omitted keys use these defaults:
 
