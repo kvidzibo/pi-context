@@ -92,6 +92,7 @@
   "bundledRules": [
     "development/smallest-correct-change",
     "development/inspect-the-implementation",
+    "development/prefer-icons",
     "verification/verify-in-the-intended-runtime",
     "verification/never-weaken-tests",
     "environment/workspace-boundaries",

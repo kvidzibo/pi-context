@@ -121,7 +121,7 @@ Each estimate projects startup for the **same current model and project**, inclu
 
 #### Bundled presets and export
 
-**Minimal and Worker** keep project instructions, omit global AGENTS.md and shorten the built-in Read, Bash, Edit, Write and Codemode descriptions. They skip the duplicate summary of Pi’s four core tools, with or without Codemode. Only exact matches are hidden; changed summaries stay visible. Tool schemas and execution are unchanged. These filters affect outgoing requests, not the session transcript.
+**Minimal and Worker** keep project instructions, omit global AGENTS.md and shorten the built-in Read, Bash, Edit, Write and Codemode descriptions. They skip the duplicate summary of Pi’s four core tools, with or without Codemode. Only exact matches are hidden; changed summaries stay visible. Tool schemas and execution are unchanged. These filters affect outgoing requests, not the session transcript. Both presets enable **Development → Prefer icons** to reuse existing UI icons or create matching ones when needed.
 
 **[Bundled · Minimal](presets/minimal.json)** keeps Pi’s Codemode batching rule and enables development rules including **automatic local merges, version bumps, pushes and PR creation**. It asks the agent to suggest Pinote tasks for untracked follow-up work and wait for approval before creating them. It also skips two known summaries with Review and Pinote, one including Pi Child. Your tool list and Pi version affect savings; Minimal can be larger than Default.
 

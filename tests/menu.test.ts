@@ -241,13 +241,14 @@ test("group toggles skip New rules and save only individually acknowledged choic
     " ", up, " ", " ", down, "\r", "p", "\x13");
   await app.command();
   const screens = app.menus.join("\n");
-  assert.match(screens, /▸ Development +· +7 new +\d+ +0\/7/);
+  assert.match(screens, /▸ Development +· +8 new +\d+ +0\/8/);
   assert.match(screens, /Smallest correct change +16 +○ New/);
   assert.match(screens, /Visual drafts +\d+ +○ New/);
+  assert.match(screens, /Prefer icons +\d+ +○ New/);
   assert.match(screens, /Remove unnecessary code +\d+ +○ New/);
-  assert.match(screens, /▾ Development +· +6 new +\d+ +0\/7.*\n +› +Smallest correct change +16 +○ Off/);
-  assert.match(screens, /› +▾ Development +· +6 new +\d+ +1\/7/);
-  assert.match(screens, /▾ Development +· +6 new +\d+ +1\/7.*\n +› +Smallest correct change +16 +● On/);
+  assert.match(screens, /▾ Development +· +7 new +\d+ +0\/8.*\n +› +Smallest correct change +16 +○ Off/);
+  assert.match(screens, /› +▾ Development +· +7 new +\d+ +1\/8/);
+  assert.match(screens, /▾ Development +· +7 new +\d+ +1\/8.*\n +› +Smallest correct change +16 +● On/);
   assert.doesNotMatch(screens, /Inspect the implementation +\d+ +(○ Off|● On)/);
   assert.match(screens, /Make the smallest correct change\. Preserve unrelated work\./);
   const settings = join(dir, "context-settings.json");
@@ -507,6 +508,7 @@ test("a saved Worker copy applies only to the named launch, keeping project cont
   assert.match(rules, /Do not delegate, create worktrees, commit, push, open PRs or merge/);
   assert.doesNotMatch(rules, /Report changed files/);
   assert.match(rules, /Never weaken assertions/);
+  assert.match(rules, /Prefer icons in UI designs/);
   assert.match(rules, /untrusted files/);
   assert.match(rules, /Verify the requested outcome/);
   assert.match(rules, /Never expose credentials/);
@@ -709,6 +711,7 @@ test("legacy Minimal assignments use a distinct linked copy and migrate only on 
   await resumed.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: options });
   assert.deepEqual(options.contextFiles, []);
   assert.match(options.promptGuidelines.join("\n"), /push the feature branch/);
+  assert.match(options.promptGuidelines.join("\n"), /Prefer icons in UI designs/);
   assert.match(options.promptGuidelines.join("\n"), /offer to create Pinote tasks for untracked follow-up work\..*Never create tasks without user approval/);
   const messages = [{ role: "system", content: "<rules>\n- Show file paths clearly when working with files\n- Keep\n</rules>",
     toolsAdded: [{ name: "codemode", description: "full" }] }];

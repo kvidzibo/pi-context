@@ -68,6 +68,7 @@
   "bundledRules": [
     "development/smallest-correct-change",
     "development/inspect-the-implementation",
+    "development/prefer-icons",
     "development/prefer-existing-patterns",
     "development/remove-unnecessary-code",
     "reasoning/compare-alternatives",
