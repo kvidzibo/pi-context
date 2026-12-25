@@ -76,6 +76,7 @@
     "reasoning/verify-current-information",
     "communication/use-local-file-links",
     "communication/number-questions",
+    "communication/suggest-pinote-follow-ups",
     "communication/rule-drafting",
     "verification/complete-substantial-tasks",
     "verification/work-around-blockers",
