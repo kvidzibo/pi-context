@@ -1282,10 +1282,12 @@ test("only clicks on the rendered context meters dispatch the Live tab", async t
   app.footer.addChild(native);
   const prompt = { getText: () => "", onSubmit() {}, render: () => [], invalidate() {} };
   app.editorSlot.addChild(prompt);
-  const other = "\x1b[32m中文\x1b[0m ━━━━━━━━━··· 96k / 128k (75.0%)";
+  await app.emit("session_start");
+  const usage = app.statuses.get("pi-context")!.split("\u2063")[1];
+  assert.ok(usage);
+  const other = "\x1b[32m中文\x1b[0m " + usage;
   app.statuses.set("other", other);
   app.statuses.set("zzz", "another status");
-  await app.emit("session_start");
   const click = (x: number, y: number, width = 100, button = "left") =>
     native.handleMouse?.({ type: "click", button, x, y, width } as TuiMouseEvent);
   click(1, 1);
@@ -1358,10 +1360,11 @@ test("Pi keeps whole-k token counts aligned through digit changes and compaction
   statuses.set("zzz", "next");
   const footer = createFooter("unused");
   t.after(() => footer.shutdown());
-  footer.configure({ icon: false, tokenDelta: false, percentDelta: false, tokensUsed: true, windowSize: true });
+  const settings = { icon: false, tokenDelta: false, percentDelta: false, tokensUsed: true, windowSize: true };
+  footer.configure(settings);
   const min = { name: "Min", difference: 0, percent: 0 };
   function render(tokens: number | null, contextWindow = 272000) {
-    ctx.getContextUsage = () => ({ tokens, contextWindow, percent: null });
+    ctx.getContextUsage = () => ({ tokens, contextWindow, percent: tokens == null ? null : tokens * 100 / contextWindow });
     footer.update(ctx, min);
     return footerText(native.render(80)[2]);
   }
@@ -1374,7 +1377,12 @@ test("Pi keeps whole-k token counts aligned through digit changes and compaction
   assert.equal(render(null), "Min    — / 272k next");
   assert.equal(render(1000, 1000000), "Min    1k / 1000k next");
   assert.equal(render(1000000, 1000000), "Min 1000k / 1000k next");
-  footer.configure({ preset: false, icon: false, tokenDelta: false, percentDelta: false, tokensUsed: true });
+  footer.configure({ ...settings, percentUsed: true });
+  assert.equal(render(1000), "Min   1k / 272k (  0.4%) next");
+  assert.equal(render(10000), "Min  10k / 272k (  3.7%) next");
+  assert.equal(render(100000), "Min 100k / 272k ( 36.8%) next");
+  assert.equal(render(272000), "Min 272k / 272k (100.0%) next");
+  footer.configure({ ...settings, preset: false, windowSize: false });
   assert.equal(render(1000), "  1k tok next");
   assert.equal(render(100000), "100k tok next");
 });
@@ -1395,7 +1403,7 @@ test("bottom bar toggles persist independently of presets and update live usage 
   await app.command();
   assert.match(app.menus[1], /PRESET +Current +Show[\s\S]*Tokens used +42k +○ Off/);
   assert.match(app.menus.at(-1)!, /Usage bar +━━━━········ +● On[\s\S]*r restore defaults/);
-  assert.equal(footerText(status()!), "Focus 0% ━━━━········  42k / 128k (33.0%)");
+  assert.equal(footerText(status()!), "Focus 0% ━━━━········  42k / 128k ( 33.0%)");
   const saved = { icon: false, tokenDelta: false, tokensUsed: true, windowSize: true, percentUsed: true, usageBar: true };
   assert.deepEqual(await loadPreferences(path), { version: 1, disabled: [], presets: [preset], footer: saved, editor: "vim" });
   await savePreferences(path, [], "code");
@@ -1405,16 +1413,16 @@ test("bottom bar toggles persist independently of presets and update live usage 
   assert.equal(resumed.statuses.get("pi-context"), status());
   app.ctx.model = undefined;
   await app.emit("model_select");
-  assert.equal(footerText(status()!), "━━━━········  42k / 128k (33.0%)");
+  assert.equal(footerText(status()!), "━━━━········  42k / 128k ( 33.0%)");
   app.ctx.getContextUsage = () => ({ tokens: 64000, contextWindow: 128000, percent: 50 });
   await app.emit("turn_end");
-  assert.equal(footerText(status()!), "━━━━━━······  64k / 128k (50.0%)");
+  assert.equal(footerText(status()!), "━━━━━━······  64k / 128k ( 50.0%)");
   app.ctx.getContextUsage = () => ({ tokens: null, contextWindow: 128000, percent: null });
   await app.emit("session_compact");
   assert.equal(footerText(status()!), "   — / 128k");
   app.ctx.getContextUsage = () => ({ tokens: 0, contextWindow: 128000, percent: 0 });
   await app.emit("agent_settled");
-  assert.equal(footerText(status()!), "············    0 / 128k (0.0%)");
+  assert.equal(footerText(status()!), "············    0 / 128k (  0.0%)");
   app.previewKeys("\x1b[Z", "r");
   await app.command();
   assert.equal(status(), undefined);
@@ -1435,7 +1443,7 @@ test("bottom bar ignores invalid fields and does not apply a failed save", async
   app.previewKeys("\x1b[Z", "r");
   await app.command();
   assert.match(app.notices.join(" "), /Preferences are busy/);
-  assert.equal(app.statuses.get("pi-context"), "30.0%");
+  assert.equal(footerText(app.statuses.get("pi-context")!), " 30.0%");
   assert.equal(await readFile(path, "utf8"), content);
   app.ctx.getContextUsage = () => undefined;
   await app.emit("turn_end");

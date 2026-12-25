@@ -92,7 +92,8 @@ export function createFooter(settingsPath: string) {
     const count = v.windowSize && show.tokensUsed ? `${used} / ${v.windowSize}`
       : v.tokensUsed ? used + " tok" : v.windowSize ? v.windowSize + " max" : "";
     const bar = v.usageBar.replace(/━+|·+/g, part => theme.fg(part[0] === "━" ? "accent" : "dim", part));
-    const usage = [bar, pair(count, v.percentUsed && theme.fg("accent", v.percentUsed))].filter(Boolean).join(" ");
+    const percent = v.percentUsed && theme.fg("accent", v.percentUsed.padStart(6, "\u00a0"));
+    const usage = [bar, pair(count, percent)].filter(Boolean).join(" ");
     const meter = clickable && usage ? marker + usage + marker : usage;
     const status = [startup, meter].filter(Boolean).join(" ");
     // Without a preset or click marker, protect leading padding from Pi's trim().
