@@ -712,7 +712,7 @@ test("legacy Minimal assignments use a distinct linked copy and migrate only on 
   assert.deepEqual(options.contextFiles, []);
   assert.match(options.promptGuidelines.join("\n"), /push the feature branch/);
   assert.match(options.promptGuidelines.join("\n"), /Prefer icons in UI designs/);
-  assert.match(options.promptGuidelines.join("\n"), /offer to create Pinote tasks for untracked follow-up work\..*Never create tasks without user approval/);
+  assert.match(options.promptGuidelines.join("\n"), /offer to implement.*Only after concrete progress, offer once.*Never create tasks without user approval/);
   const messages = [{ role: "system", content: "<rules>\n- Show file paths clearly when working with files\n- Keep\n</rules>",
     toolsAdded: [{ name: "codemode", description: "full" }] }];
   const result = (await resumed.emit("context_with_system", { messages })).messages[0];
