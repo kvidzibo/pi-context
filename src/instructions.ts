@@ -28,7 +28,7 @@ export function bundledProfileText(path: string) {
   return profileTexts.get(path)!;
 }
 
-const groups = ["Development", "Reasoning", "Communication", "Verification", "Git", "Environment", "Security", "Delegation", "Worker", "Reviewer"];
+const groups = ["Development", "Reasoning", "Communication", "Verification", "Git", "Environment", "Security", "Delegation", "Worker", "Reviewer", "Manager"];
 
 // Frozen at the introduction of New. Older presets already treated these IDs
 // as On or Off. Do not extend this list when adding rules.
@@ -94,7 +94,7 @@ function loadGroup(label: string) {
   return { id, label, path, rules: parseBundledRules(readFileSync(path, "utf8"), id, path) };
 }
 
-export const bundleIds = ["minimal", "worker", "reviewer", "light-worker"];
+export const bundleIds = ["minimal", "worker", "reviewer", "light-worker", "manager"];
 
 // A package update can add a rule and enable it in a preset. Snapshot both
 // together, even if a local preset needs the rule library before the catalog.

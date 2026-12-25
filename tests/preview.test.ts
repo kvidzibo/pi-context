@@ -245,10 +245,10 @@ test("the bundled rule footer follows selection and wraps without duplicating sp
 test("rule previews bold only the selected option in the footer, side pane and reader", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-rule-options-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const ctx = { getSystemPromptOptions: () => ({}) } as unknown as ExtensionCommandContext;
+  const ctx = { getSystemPromptOptions: () => ({}), ui: { select: async () => "Enable automation" } } as unknown as ExtensionCommandContext;
   const preset = { ...defaultPreset(), name: "Draft", bundledRules: ["git/merge-prs/never"] };
   const style = { ...theme, bold: (s: string) => "\x1b[1m" + s + "\x1b[22m" };
-  for (const selected of [1, 2, 0]) {
+  for (const selected of [1, 2, 3, 0]) {
     const nav: Navigation = { tab: "Instructions", selected: { Instructions: "rule:git/merge-prs" }, split: false };
     const panel = await modelPanel(ctx, dir, preset, new Set(["group:git"]));
     const menu = await layoutMenu(nav, panel, style);

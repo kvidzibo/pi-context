@@ -195,7 +195,7 @@ test("legacy assignments become linked locals only on an explicit catalog save",
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "context-settings.json");
   const bundledModels = {
-    minimal: ["test/model", "/agent/other"], reviewer: ["/agent/old"], worker: ["fixture/worker"], "light-worker": ["fixture/light"],
+    minimal: ["test/model", "/agent/other"], reviewer: ["/agent/old"], worker: ["fixture/worker"], "light-worker": ["fixture/light"], manager: ["fixture/manager"],
   };
   const locals = [{ ...preset(), name: "MiNiMaL" }, { ...preset(), name: "MINIMAL (2)", models: [] }];
   const contents = JSON.stringify({ version: 1, disabled: [], presets: locals, bundledModels });
@@ -204,7 +204,7 @@ test("legacy assignments become linked locals only on an explicit catalog save",
   assert.equal(await readFile(path, "utf8"), contents);
   const copies = catalog.presets.filter(p => p.link);
   const templates = catalog.presets.filter(p => catalog.bundles.has(p.name));
-  assert.equal(copies.length, 4);
+  assert.equal(copies.length, Object.keys(bundledModels).length);
   for (const { id, preset: base } of loadBundles(dir, [])) {
     const name = id === "minimal" ? "minimal (3)" : id;
     assert.deepEqual(templates.find(p => p.name === base.name), base);
@@ -409,7 +409,7 @@ test("bundled variants use stable IDs and reject incomplete or conflicting choic
   assert.throws(() => parse(first, first), /Duplicate variant/);
   assert.throws(() => parse(first, "  2. Missing metadata"), /Invalid variant/);
   const never = "git/merge-prs/never", approval = "git/merge-prs/approval";
-  for (const bundledRules of [["git/merge-prs"], ["git/merge-prs/unknown"], [never, approval],
+  for (const bundledRules of [["git/merge-prs"], ["git/merge-prs/unknown"], [never, approval], [approval, "git/merge-prs/automatic"],
     ["git/protect-the-default-branch", never], ["git/versioning", "git/versioning/suggest"]]) {
     assert.equal(validPresets([{ ...preset(), bundledRules }]), false);
   }
@@ -419,7 +419,7 @@ test("old branch protection and Minimal keep explicit approval; cycling Off leav
   const dir = await mkdtemp(join(tmpdir(), "pi-merge-policy-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "context-settings.json");
-  const ctx = { getSystemPromptOptions: () => ({}), ui: { select: async () => "Enable automation" } } as unknown as ExtensionCommandContext;
+  const ctx = { getSystemPromptOptions: () => ({}), ui: { select: async () => "Turn rule off" } } as unknown as ExtensionCommandContext;
   const old = { ...preset(), bundledRules: ["git/protect-the-default-branch"] };
   await savePreferences(path, [], undefined, { previous: [], next: [old] });
   const [draft] = (await loadPreferences(path)).presets!;
@@ -557,9 +557,12 @@ test("enabling Git uses conservative choices; only automatic variants require co
   await (await row("versioning")).enter!();
   assert.equal((await row("versioning")).value, "Ask before bumping");
   assert.equal(prompts.length, 0);
+  await (await row("merge-prs")).enter!();
+  assert.equal((await row("merge-prs")).value, "Explicit approval");
   for (const [id, match] of [
     ["automatic-local-merge", /merge into main/],
     ["automatic-push-and-pr", /automatically push/],
+    ["merge-prs", /Automatically merge.*independent review.*required CI/],
     ["versioning", /Bump versions when needed/],
   ] as const) {
     const before = structuredClone(draft);
@@ -569,11 +572,10 @@ test("enabling Git uses conservative choices; only automatic variants require co
     assert.match(prompts.at(-1)!, match);
     answer = "Enable automation";
     await (await row(id)).space!();
-    assert.ok(draft.bundledRules!.includes("git/" + id));
+    assert.ok(draft.bundledRules!.includes("git/" + id + (id === "merge-prs" ? "/automatic" : "")));
     assert.match((await row(id)).value!, /^Automatic/);
   }
-  assert.equal(prompts.length, 6);
-  await (await row("merge-prs")).enter!();
+  assert.equal(prompts.length, 8);
   await (await row("merge-prs")).enter!();
   await (await git()).space!();
   assert.equal((await row("merge-prs")).value, "Never");
@@ -581,13 +583,13 @@ test("enabling Git uses conservative choices; only automatic variants require co
   await (await git()).space!();
   assert.equal(draft.bundledRules, undefined);
   assert.ok((await git()).children!.every(rule => rule.value === "off"));
-  assert.equal(prompts.length, 6);
+  assert.equal(prompts.length, 8);
   answer = "Turn rule off";
   await (await row("automatic-push-and-pr")).enter!();
   assert.equal((await row("automatic-push-and-pr")).value, "Explicit approval");
   await (await row("automatic-push-and-pr")).enter!();
   assert.equal(draft.bundledRules, undefined);
-  assert.equal(prompts.length, 7);
+  assert.equal(prompts.length, 9);
 });
 
 // Saved presets reference these instructions by ID. Treat changes to their
