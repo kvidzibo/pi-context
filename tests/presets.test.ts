@@ -164,8 +164,15 @@ test("Reviewer opts into replacement with independently selectable static checks
     "reviewer/check-for-dead-code", "reviewer/assess-correctness-and-security", "reviewer/reassess-prior-findings",
     "reviewer/review-fix-only-patches", "reviewer/check-generated-artifacts", "reviewer/inspect-nontext-changes"]);
   assert.equal(validPresets([{ ...reviewer, tags: ["\n"] }]), false);
-  assert.match(bundledTexts([compare])[0], /pinned base/);
-  assert.match(bundledTexts([trace])[0], /guards/);
+  const [regression] = bundledTexts([compare]);
+  assert.match(regression, /pinned base and head.*identical input and state/);
+  assert.match(regression, /shared callers and guards in both/);
+  assert.match(regression, /regression only if the change worsens the outcome/);
+  const [paths] = bundledTexts([trace]);
+  assert.match(paths, /guards, error handling or fallbacks/);
+  assert.match(paths, /same assumption across related exits/);
+  assert.match(paths, /retries, cancellation, timeouts, partial completion and cleanup/);
+  assert.match(paths, /confirmed variants in the same pass.*grouping those that share a fix/);
   assert.deepEqual(bundledTexts([compare, trace]), [...bundledTexts([compare]), ...bundledTexts([trace])]);
 });
 

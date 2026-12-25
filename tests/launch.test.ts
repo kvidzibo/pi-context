@@ -153,8 +153,9 @@ test("Named launch sends reviewer rules to its provider without parent tools", a
   assert.equal(result.status, 0, result.stderr);
   const { prompt, tools } = JSON.parse(result.stdout);
   assert.match(prompt, /Review pinned changes\./);
-  assert.match(prompt, /pinned base/);
+  assert.match(prompt, /pinned base and head/);
   assert.match(prompt, /trace a realistic input/);
+  assert.match(prompt, /confirmed variants in the same pass/);
   assert.match(prompt, /Never expose credentials/);
   assert.match(prompt, /decisive evidence/);
   assert.match(prompt, /look for dead code introduced or made obsolete by the changes/);

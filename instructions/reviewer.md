@@ -1,5 +1,5 @@
-- **Check for regressions**: Compare committed behavior against the pinned base with identical input and state for regressions. <!-- id:check-for-regressions -->
-- **Trace failure paths**: For each suspected defect, trace a realistic input from caller through changed code to failure. Check whether guards, error handling or fallbacks prevent it. <!-- id:trace-failure-paths -->
+- **Check for regressions**: Compare behavior at the pinned base and head with identical input and state. Trace shared callers and guards in both. Claim a regression only if the change worsens the outcome. <!-- id:check-for-regressions -->
+- **Trace failure paths**: For each suspected defect, trace a realistic input from caller through changed code to failure. Check whether guards, error handling or fallbacks prevent it. Once confirmed, trace the same assumption across related exits: retries, cancellation, timeouts, partial completion and cleanup as applicable. Report all confirmed variants in the same pass, grouping those that share a fix. <!-- id:trace-failure-paths -->
 - **Require concrete evidence**: Include each confirmed defect's trigger, impact and decisive evidence. <!-- id:require-evidence -->
 - **Exclude unrelated issues**: Ignore style, speculation and unrelated pre-existing issues. <!-- id:exclude-unrelated-issues -->
 - **Inspect callers and tests**: Inspect relevant callers, guards and tests before reporting. <!-- id:inspect-callers -->
