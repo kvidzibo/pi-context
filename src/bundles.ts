@@ -54,7 +54,10 @@ export function portablePreset(p: Preset, agentDir: string) {
     const portable = source === "section:docs" ? portableDocs(text) : text;
     // Never export arbitrary prompt text or local model identities.
     const stock = source === "prompt" && text === "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.\n" ||
-      source === "section:model" && text === "<model>\nYou are powered by the model GPT-6.3 Astra (id: gpt-6.3-astra, provider: openai-codex).\n</model>";
+      source === "section:model" && text === "<model>\nYou are powered by the model GPT-6.3 Astra (id: gpt-6.3-astra, provider: openai-codex).\n</model>" ||
+      source === "section:pinote_task_offers" && (
+        text === "<pinote_task_offers>\nWhile no Pinote task is selected: Use pinote_propose when explicitly asked for a task. Otherwise offer one only for new multi-step work that changes things, not for questions, research, read-only inspection or trivial edits. Keep working meanwhile where possible.\n</pinote_task_offers>" ||
+        text === "<pinote_task_offers>\nWhile no Pinote task is selected: Do not offer Pinote tasks. Use pinote_propose only when the user explicitly asks for a task.\n</pinote_task_offers>");
     if ((!stock && !/^(section:(tools|docs|rules)|tool:[\w.-]+)$/.test(source)) || localPath.test(portable) || text.includes(piDir)) {
       omitted.push("local exclusion");
     } else preset.disabled.push({ source, text: portable, occurrence, count });

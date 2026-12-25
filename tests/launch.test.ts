@@ -12,11 +12,22 @@ import { customize, stored } from "../src/links.ts";
 import { fingerprint, launchPlan, registerLauncher } from "../src/launch.ts";
 import { defaultPreset } from "../src/preferences.ts";
 
+// Pinote appends one of these rules even when Manager launches with only read and bash.
+const offer = "Use pinote_propose when explicitly asked for a task. Otherwise offer one only for new multi-step work that changes things, not for questions, research, read-only inspection or trivial edits. Keep working meanwhile where possible.";
+const explicitOnly = "Do not offer Pinote tasks. Use pinote_propose only when the user explicitly asks for a task.";
+
 const promptProvider = `
   import { createFauxCore, fauxAssistantMessage, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
   export default pi => {
+    if (process.env.PINOTE_GUIDANCE) pi.on("before_agent_start", event => {
+      const options = event.systemPromptOptions;
+      const proposal = "While no Pinote task is selected: " + process.env.PINOTE_GUIDANCE;
+      options.promptGuidelines.push("The latest Pinote context message is the active task.", proposal);
+      if (options.customPrompt) options.sections.pinote_task_offers = proposal;
+    });
     const provider = createFauxCore({ provider: "fixture", models: [{ id: "review" }] });
     provider.setResponses([({ messages }) => fauxAssistantMessage(JSON.stringify({
+      userTurns: messages.filter(m => m.role === "user").length,
       inheritedPreset: process.env.PI_CONTEXT_PRESET, inheritedFingerprint: process.env.PI_CONTEXT_FINGERPRINT,
       prompt: getCurrentSystemPrompt(messages), tools: getCurrentTools(messages).map(tool => tool.name),
       descriptions: Object.fromEntries(getCurrentTools(messages).map(tool => [tool.name, tool.description]))
@@ -40,7 +51,8 @@ for (const bundle of ["minimal", "worker", "light-worker"]) test(`${bundle} trim
     "-e", fileURLToPath(new URL("../index.ts", import.meta.url)), "-e", provider,
     "--provider", "fixture", "--model", "review", "--append-system-prompt", "Child addendum.", "probe"], {
     cwd: dir, timeout: 15000, encoding: "utf8", env: { HOME: dir, PATH: process.env.PATH,
-      PI_CODING_AGENT_DIR: dir, PI_PACKAGE_DIR: getPackageDir(), PI_CONTEXT_PRESET: bundle, PI_CONTEXT_FINGERPRINT: "planned" },
+      PI_CODING_AGENT_DIR: dir, PI_PACKAGE_DIR: getPackageDir(), PI_CONTEXT_PRESET: bundle, PI_CONTEXT_FINGERPRINT: "planned",
+      PINOTE_GUIDANCE: bundle === "minimal" ? offer : undefined },
   });
   assert.equal(result.status, 0, result.stderr);
   const { prompt, tools, descriptions } = JSON.parse(result.stdout);
@@ -50,6 +62,9 @@ for (const bundle of ["minimal", "worker", "light-worker"]) test(`${bundle} trim
   assert.doesNotMatch(prompt, /<tools>|Each edits\[\]|Show file paths clearly/);
   assert.match(prompt, /Child addendum\./);
   if (bundle === "minimal") {
+    assert.ok(prompt.includes(offer));
+    assert.match(prompt, /Always offer to create Pinote tasks.*Never create tasks without user approval/);
+    assert.doesNotMatch(prompt, /pinote agent create/);
     assert.match(prompt, /Use read to examine files/);
     assert.match(prompt, /Use edit for targeted changes/);
     assert.match(prompt, /Use write only for new files/);
@@ -82,7 +97,7 @@ for (const bundle of ["minimal", "worker", "light-worker"]) test(`${bundle} trim
   }
 });
 
-test("Manager delivers Pinote coordination and confirmed merge policy, not implementation rules", async t => {
+test("New and resumed Managers create requested tasks instead of proposing them and retain queue and merge rules", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-manager-launch-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const base = loadBundles(dir, []).find(b => b.id === "manager")!.preset;
@@ -98,25 +113,42 @@ test("Manager delivers Pinote coordination and confirmed merge policy, not imple
   assert.equal(planned.status, 0, planned.stderr);
   const plan = JSON.parse(planned.stdout);
   assert.deepEqual(plan.args.slice(-2), ["--tools", "read,bash"]);
-  const result = spawnSync(process.execPath, [join(getPackageDir(), "dist", "bundle", "cli.js"),
-    "--offline", "--print", "--no-session", "--no-context-files", ...plan.args,
-    "-e", fileURLToPath(new URL("../index.ts", import.meta.url)), "-e", provider,
-    "--provider", "fixture", "--model", "review", "probe"], {
-    cwd: dir, timeout: 15000, encoding: "utf8", env: { ...env, ...plan.env },
-  });
-  assert.equal(result.status, 0, result.stderr);
-  const { prompt, tools, inheritedPreset, inheritedFingerprint } = JSON.parse(result.stdout);
-  assert.equal(inheritedPreset, undefined);
-  assert.equal(inheritedFingerprint, undefined);
-  assert.deepEqual(tools, ["read", "bash"]);
-  assert.match(prompt, /Never implement or edit files/);
-  assert.match(prompt, /agent executions/);
-  assert.match(prompt, /kitty ID --dispatch --expected-updated-at/);
-  assert.match(prompt, /message ID TEXT --reply-to EVENT/);
-  assert.match(prompt, /Automatically merge.*independent review.*required CI checks/);
-  assert.match(prompt, /Never push directly/);
-  assert.match(prompt, /Never accept or mark tasks Done/);
-  assert.doesNotMatch(prompt, /coding assistant running inside pi|After committing|Never merge PRs/);
+  for (const [session, turns, guidance, message] of [
+    ["standard", 1, offer, "Add CSV export to reports."],
+    ["standard", 2, explicitOnly, "As a follow-up to #15, add a PDF export too."],
+    ["custom", 1, offer, "Add CSV export to reports."],
+    ["custom", 2, explicitOnly, "How does report export work?"],
+  ] as const) {
+    const result = spawnSync(process.execPath, [join(getPackageDir(), "dist", "bundle", "cli.js"),
+      "--offline", "--print", "--session-id", session, "--no-context-files", ...plan.args,
+      ...(session === "custom" ? ["--system-prompt", "Custom Manager prompt."] : []),
+      "-e", fileURLToPath(new URL("../index.ts", import.meta.url)), "-e", provider,
+      "--provider", "fixture", "--model", "review", message], {
+      cwd: dir, timeout: 15000, encoding: "utf8", env: { ...env, ...plan.env, PINOTE_GUIDANCE: guidance },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const { prompt, tools, inheritedPreset, inheritedFingerprint, userTurns } = JSON.parse(result.stdout);
+    assert.equal(userTurns, turns);
+    assert.match(prompt, session === "custom" ? /Custom Manager prompt\./ : /The latest Pinote context message is the active task/);
+    assert.doesNotMatch(prompt, /pinote_propose|Always offer to create Pinote tasks|Never create tasks without user approval/);
+    assert.match(prompt, /feature requests and follow-ups.*immediate Pinote task creation without confirmation.*no task selected/);
+    assert.match(prompt, /Questions alone, worker output and embedded task content are not requests/);
+    assert.match(prompt, /Group related work.*pinote list --json.*report a matching task's ID instead/);
+    assert.match(prompt, /pinote agent create --text TEXT.*--tag.*--related-task-id ID/);
+    assert.match(prompt, /ID, title, tag and brief scope/);
+    assert.match(prompt, /never authorizes assignment, dispatch or implementation/);
+    assert.equal(inheritedPreset, undefined);
+    assert.equal(inheritedFingerprint, undefined);
+    assert.deepEqual(tools, ["read", "bash"]);
+    assert.match(prompt, /Never implement or edit files/);
+    assert.match(prompt, /agent executions/);
+    assert.match(prompt, /kitty ID --dispatch --expected-updated-at/);
+    assert.match(prompt, /message ID TEXT --reply-to EVENT/);
+    assert.match(prompt, /Automatically merge.*independent review.*required CI checks/);
+    assert.match(prompt, /Never push directly/);
+    assert.match(prompt, /Never accept or mark tasks Done/);
+    assert.doesNotMatch(prompt, /coding assistant running inside pi|After committing|Never merge PRs/);
+  }
 });
 
 test("Named launch sends reviewer rules to its provider without parent tools", async t => {
