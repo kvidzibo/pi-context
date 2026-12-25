@@ -45,6 +45,15 @@ export function currentLoadout(): Loadout {
 }
 
 export async function reloadExtensions(ctx: ExtensionCommandContext, pi: ExtensionAPI, preset: Preset | undefined, previous: Loadout, agentDir: string) {
+  // Pi marks even a redundant +builtin:foo as project-scoped. Require the
+  // user's own settings to enable it too. Resolve before ctx.reload() shuts
+  // down the extension runtime so invalid settings can't leave it unusable.
+  const allowlist = preset?.allowedExtensions;
+  const userBuiltins = new Set<string>();
+  if (allowlist?.some(path => path.startsWith("builtin:"))) {
+    const { resources } = await loadToggles(ctx.cwd, agentDir, true);
+    for (const r of resources) if (r.enabled && r.path.startsWith("builtin:")) userBuiltins.add(r.path);
+  }
   const prototype = DefaultResourceLoader.prototype;
   const original: ScopedReload = prototype.reload;
   if (original[handoff]) throw new Error("Another preset reload is in progress.");
@@ -52,7 +61,6 @@ export async function reloadExtensions(ctx: ExtensionCommandContext, pi: Extensi
   const self = selfPaths(pi);
   const disabled = preset?.disabledExtensions.filter(path => !self.has(real(path))) ?? [];
   const allowed = extensionAllowed(preset);
-  const allowlist = preset?.allowedExtensions;
   const active = new Set(pi.getActiveTools());
   const tools = [...previous.omitted, ...pi.getAllTools().filter(t => active.has(t.name))];
   const loadout: Loadout = { disabled: [], unavailable: [], omitted: [] };
@@ -70,18 +78,10 @@ export async function reloadExtensions(ctx: ExtensionCommandContext, pi: Extensi
     const suppressed = new Set<string>();
     manager.resolve = async (...params) => {
       const result = await resolve(...params);
-      // Pi marks even a redundant +builtin:foo as project-scoped. Keep
-      // these built-ins only if the user independently enabled them too.
-      const projectBuiltins = new Set<string>();
-      if (allowlist && result.extensions.some(r => r.enabled && r.metadata.scope === "project" &&
-        r.path.startsWith("builtin:") && allowed(r.path))) {
-        const { resources } = await loadToggles(ctx.cwd, agentDir, true);
-        for (const r of resources) if (r.enabled && r.path.startsWith("builtin:")) projectBuiltins.add(r.path);
-      }
       return { ...result, extensions: result.extensions.filter(resource => {
         const path = real(resource.path);
         if (self.has(path)) return true;
-        const eligible = resource.metadata.scope === "user" || projectBuiltins.has(path);
+        const eligible = resource.metadata.scope === "user" || userBuiltins.has(path);
         if (eligible ? allowed(path) : !allowlist) return true;
         if (resource.enabled) suppressed.add(path);
         return false;

@@ -722,6 +722,13 @@ test("allowlisted built-ins survive project overrides only when enabled in both 
   const draft = { ...preset(), allowedExtensions: ["builtin:codemode", "builtin:mcp", "builtin:tool-search", local] };
   await reloadExtensions(ctx, pi, draft, currentLoadout(), agentDir);
   assert.deepEqual(paths(), [self, "builtin:codemode"].sort());
+
+  // Bad settings must not strand Pi after it shuts down the current runtime.
+  await writeFile(join(agentDir, "settings.json"), "{");
+  let started = false;
+  ctx.reload = async () => { started = true; await loader.reload(); };
+  await assert.rejects(reloadExtensions(ctx, pi, draft, currentLoadout(), agentDir));
+  assert.equal(started, false);
 });
 
 test("preset reload excludes whole factories, keeps other loaders unchanged, and restores after failure", async t => {
