@@ -63,10 +63,8 @@ for (const bundle of ["minimal", "worker", "light-worker"]) test(`${bundle} trim
   assert.match(prompt, /Child addendum\./);
   if (bundle === "minimal") {
     assert.ok(prompt.includes(offer));
-    assert.match(prompt, /Implement if authorized.*offer to implement/);
-    assert.match(prompt, /After real progress, offer Pinote tasks once per untracked follow-up/);
-    assert.match(prompt, /Group related work under specific titles.*Create only with user approval/);
-    assert.doesNotMatch(prompt, /Always offer to create Pinote tasks|pinote agent create/);
+    assert.doesNotMatch(prompt, /Implement if authorized|offer to implement/);
+    assert.doesNotMatch(prompt, /offer (?:to create )?Pinote tasks|untracked follow-up|pinote agent create/i);
     assert.match(prompt, /Use read to examine files/);
     assert.match(prompt, /Use edit for targeted changes/);
     assert.match(prompt, /Use write only for new files/);

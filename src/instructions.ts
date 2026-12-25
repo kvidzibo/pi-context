@@ -177,6 +177,8 @@ export function selectedRules(ids: string[] = []) {
 }
 
 export function validBundledRules(ids: unknown) {
-  // Unknown IDs, duplicates and multiple variants of one rule all lose a row.
-  return Array.isArray(ids) && selectedRules(ids).size === expandRuleIds(ids).length;
+  if (!Array.isArray(ids)) return false;
+  // Older independent presets can still list this retired rule once. It renders no text.
+  const retired = ids.includes("communication/suggest-pinote-follow-ups") ? 1 : 0;
+  return selectedRules(ids).size + retired === expandRuleIds(ids).length;
 }
