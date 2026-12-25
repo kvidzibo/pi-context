@@ -171,11 +171,44 @@ test("Reviewer defaults to pi-context only and never elevates provider paths", a
   reviewer.disabledExtensions = [await realpath(provider)];
   await assert.rejects(plan("fixture=" + provider), /excluded/);
   reviewer.disabledExtensions = [];
+  reviewer.allowedExtensions = [];
+  await assert.rejects(plan("fixture=" + provider), /excluded/);
+  reviewer.allowedExtensions = [await realpath(provider), "builtin:codemode"];
+  assert.deepEqual((await plan("fixture=" + provider))!.extensions!.sort(), [self, provider].sort());
+  delete reviewer.allowedExtensions;
   await writeFile(join(dir, "settings.json"), JSON.stringify({ extensions: ["-extensions/provider.ts"] }));
   await assert.rejects(plan("fixture=" + provider), /not enabled/);
   request.preset = "Default";
   reviewer.models = [];
   await assert.rejects(plan("fixture=" + provider), /provider-only preset/);
+});
+
+test("allowlists select enabled user identities, not new, moved or project extensions", async t => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "pi-allowlist-")));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const user = join(dir, "extensions"), project = join(dir, ".pi", "extensions");
+  await mkdir(user);
+  await mkdir(project, { recursive: true });
+  const self = join(user, "self.ts"), keep = join(user, "keep.ts"), off = join(user, "off.ts");
+  const local = join(project, "local.ts");
+  const settings = JSON.stringify({ extensions: ["-extensions/off.ts", "-builtin:mcp"] });
+  await writeFile(join(dir, "settings.json"), settings);
+  for (const path of [self, keep, off, local]) await writeFile(path, "export default () => {};");
+  const preset = { ...defaultPreset(), name: "Manager", models: ["demo/model"], allowedExtensions: [] as string[] };
+  const plan = () => launchPlan({ cwd: dir, preset: "Default", model: "demo/model" }, dir, [preset], p => p === self);
+  const empty = await plan();
+  assert.deepEqual(empty!.extensions, [self]);
+  preset.allowedExtensions = [keep, off, local, "builtin:mcp", "builtin:codemode"];
+  const next = await plan();
+  assert.notEqual(next!.fingerprint, empty!.fingerprint);
+  assert.deepEqual(next!.extensions!.sort(), [self, keep, "builtin:codemode"].sort());
+  const added = join(user, "new.ts");
+  await writeFile(added, "export default () => {};");
+  assert.deepEqual((await plan())!.extensions!.sort(), next!.extensions);
+  await rm(keep);
+  await symlink(added, keep);
+  assert.deepEqual((await plan())!.extensions!.sort(), [self, "builtin:codemode"].sort());
+  assert.equal(await readFile(join(dir, "settings.json"), "utf8"), settings);
 });
 
 test("filtered Pi startup runs only enabled user factories, before the first input", async t => {
@@ -244,6 +277,21 @@ test("filtered Pi startup runs only enabled user factories, before the first inp
   const changed = run();
   assert.match(changed.stderr, /Context preset changed/);
   assert.doesNotMatch(changed.stdout + changed.stderr, /codemode=true/);
+
+  // A saved allowlist must filter factories before hooks can run, including on a fresh CLI launch.
+  const allow = { ...preset, disabledExtensions: [], allowedExtensions: [await realpath(kept)] };
+  await writeFile(join(agent, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [allow] }));
+  const explicit = await launchPlan({ preset: allow.name, cwd: dir, model: "test/model" }, agent, [allow],
+    path => path === fileURLToPath(new URL("../index.ts", import.meta.url)));
+  const allowed = spawnSync(process.execPath, [cli, "--offline", "--print", "--no-session", "--no-extensions",
+    ...explicit!.extensions!.flatMap(path => ["-e", path]), "probe"], {
+    cwd: dir, timeout: 15000, encoding: "utf8", env: { PATH: process.env.PATH, HOME: dir, PI_CODING_AGENT_DIR: agent,
+      PI_CONTEXT_PRESET: allow.name, PI_CONTEXT_FINGERPRINT: explicit!.fingerprint },
+  });
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assert.match(allowed.stdout + allowed.stderr, /codemode=false/);
+  assert.doesNotMatch(allowed.stderr, /interactive preset reload/);
+  await assert.rejects(readFile(join(dir, "unexpected")), { code: "ENOENT" });
 
   // Online, normal Pi discovery would install a missing configured package.
   // Don't silently dispatch a worker whose explicit list lacks its extensions.

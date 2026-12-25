@@ -237,7 +237,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
           const prompt = `Reload extensions for ${active}?\nCapture resets in this session. Other sessions stay unchanged.`;
           if (!await discard() || !await confirmAction(ctx, prompt, "Reload this session")) return;
           finish();
-          await reloadExtensions(ctx, pi, controls.active?.disabledExtensions ?? [], controls.loadout);
+          await reloadExtensions(ctx, pi, controls.active, controls.loadout, controls.agentDir);
         } });
     }
     const firstPreset = items.length;
@@ -270,7 +270,9 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         p.launchExtensions === "providers" && "Worker launches: pi-context and provider only",
         "Rule files: " + (p.rules === "auto" ? "match model" : p.rules.join(", ") || "none"),
         p.bundledRules?.length && "Bundled rules: " + selectedRules(p.bundledRules).size,
-        "Global AGENTS.md: " + (globalProfile(p.agents)?.label ?? p.agents), "Disabled extensions: "];
+        "Global AGENTS.md: " + (globalProfile(p.agents)?.label ?? p.agents),
+        p.allowedExtensions ? "Allowed extensions (plus pi-context): " : "Disabled extensions: "];
+      const extensions = p.allowedExtensions ?? p.disabledExtensions;
       const describe = (extensions: string[]) => details.filter(Boolean).join("\n") + (extensions.join(", ") || "none");
       items.push({ id: "preset:" + p.name, label: p.name, badge: p.name === active ? "active" : undefined,
         preset: bundled ? "template" : !i ? undefined : {
@@ -283,7 +285,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
           : info?.local.link.overrides.length ? "Press a → Reset to inherited to remove an override." : !i ? "Default applies to models without a preset assignment." : p.models.length ? "Assigned to: " + p.models.join(", ") : "No model assignments.",
         chars, value: (i ? (delta > 0 ? "+" : "") + delta + (percent === undefined ? " tok" : "%") : "base") + (error ? " ⚠" : ""),
         source: "≈ " + tokens(chars) + " startup tokens · " + (bundled ? "Read-only template" : p.models.length ? p.models.join(", ") : i ? "Unassigned" : "All other models"),
-        raw: describe(p.disabledExtensions), preview: describe(p.disabledExtensions.map(extensionName)),
+        raw: describe(extensions), preview: describe(extensions.map(extensionName)),
         enter: () => bundled ? edit(p, "Customize") : edit(i ? p : undefined) });
     });
     items[firstPreset].section = ["Presets", "≈ Startup tokens  vs base"];

@@ -4,7 +4,8 @@ import { extensionInventory } from "./extensions.ts";
 import { currentProfile, provisionalPrompt } from "./models.ts";
 import type { Preset } from "./preferences.ts";
 import type { Profile } from "./profile.ts";
-import { real } from "./reload.ts";
+import { extensionAllowed, real } from "./reload.ts";
+import { coreTool } from "./tree.ts";
 import { filterStartup, type StartupMessage } from "./startup.ts";
 
 export const modelKey = (model: ExtensionContext["model"]) => model ? model.provider + "/" + model.id : "";
@@ -32,8 +33,9 @@ export function projectedStartup(pi: Registry, ctx: ExtensionContext, agentDir: 
   preset: Preset | undefined, { base, snapshot, omitted = [] }: SessionSources) {
   const prompt = provisionalPrompt(ctx, agentDir, profile, base);
   const names = new Set(pi.getActiveTools());
+  const allowed = preset?.allowedExtensions || preset?.disabledExtensions.length ? extensionAllowed(preset) : undefined;
   const tools = [...pi.getAllTools().filter(t => names.has(t.name)), ...omitted]
-    .filter(t => t.exposure !== "hidden" && (!preset?.disabledExtensions.length || !preset.disabledExtensions.includes(real(t.sourceInfo.path))));
+    .filter(t => t.exposure !== "hidden" && (!allowed || coreTool(t.name, t.sourceInfo) || allowed(real(t.sourceInfo.path))));
   const messages: StartupMessage[] = [{ role: "system", content: prompt,
     toolsAdded: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) }, ...startupMessages(ctx, snapshot)];
   return { messages, tools };
@@ -47,7 +49,7 @@ export async function startupContext(pi: Registry, ctx: ExtensionCommandContext,
   const filtered = filterStartup(messages, preset?.disabled ?? []);
   const declared = new Set(filtered[0].toolsAdded?.map(tool => tool.name));
   const extensions = await extensionInventory(pi, ctx.cwd, agentDir,
-    tools.filter(tool => declared.has(tool.name)), preset?.disabledExtensions ?? []);
+    tools.filter(tool => declared.has(tool.name)), preset);
   return {
     format: "pi-context-startup-v1",
     note: "Unredacted startup projection for this session, not a provider request. Extension hooks are not replayed.",

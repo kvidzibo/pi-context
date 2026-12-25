@@ -108,6 +108,11 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     await select(ctx);
   }
   function pending() {
+    const allowed = active?.allowedExtensions;
+    if (allowed || loadout.allowed) {
+      const applied = loadout.allowed;
+      return !allowed || !applied || allowed.length !== applied.length || allowed.some(path => !applied.includes(path));
+    }
     const next = active?.disabledExtensions ?? [];
     return loadout.disabled.some(path => !next.includes(path)) ||
       next.some(path => !loadout.disabled.includes(path) && !loadout.unavailable.includes(path));
@@ -122,7 +127,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       warn(ctx, error);
     }
     if (launched && active && launched === fingerprint(active)) {
-      loadout = { disabled: active.disabledExtensions, unavailable: [], omitted: [] };
+      loadout = { allowed: active.allowedExtensions, disabled: active.disabledExtensions, unavailable: [], omitted: [] };
     }
     if (ctx.mode === "tui") {
       ctx.ui.setStatus("pi-context-preset", pending() ? "⚠ /pi-context · reload extensions" : undefined);

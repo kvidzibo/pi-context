@@ -4,7 +4,8 @@ import { DefaultPackageManager, SettingsManager, type ExtensionAPI } from "@eare
 import { launchPreset, presetNames } from "./catalog.ts";
 import { bundledChoices } from "./instructions.ts";
 import type { Preset } from "./preferences.ts";
-import { real, selfPaths } from "./reload.ts";
+import { extensionAllowed, real, selfPaths } from "./reload.ts";
+import { builtinExtensions } from "./toggle.ts";
 
 interface LaunchPlan {
   fingerprint: string;
@@ -59,7 +60,7 @@ export async function launchPlan({ preset: name, model, cwd, providerExtensions 
   const result: LaunchPlan = {
     fingerprint: fingerprint(preset), launchExtensions: preset.launchExtensions, tags: preset.tags, ruleIds: ruleIds(preset),
   };
-  if (!isolated && !preset.disabledExtensions.length) return result;
+  if (!isolated && !preset.allowedExtensions && !preset.disabledExtensions.length) return result;
   const provider = model.split("/")[0];
   const required = providerPaths(provider, providerExtensions);
 
@@ -69,20 +70,19 @@ export async function launchPlan({ preset: name, model, cwd, providerExtensions 
   const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
   const [failure] = settingsManager.drainErrors();
   if (failure) throw failure.error;
-  const manager = new DefaultPackageManager({ cwd, agentDir, settingsManager,
-    builtinExtensions: ["llama.cpp", "codemode", "tool-search", "mcp"] });
+  const manager = new DefaultPackageManager({ cwd, agentDir, settingsManager, builtinExtensions });
   // The child might install a missing package during discovery, but its
   // extensions would still be absent from an already-built explicit list.
   const resources = await manager.resolve(async () => "error");
-  const disabled = new Set(preset.disabledExtensions.map(real));
+  const allowed = extensionAllowed(preset);
   const extensions = resources.extensions
     .filter(r => r.enabled && r.metadata.scope === "user")
     .map(r => r.path)
     .filter(path => {
-      if (path.startsWith("builtin:")) return !isolated || (provider === "llama.cpp" && path === "builtin:llama.cpp");
       const key = real(path);
       if (isSelf(key)) return true;
-      if (disabled.has(key)) return false;
+      if (!allowed(key)) return false;
+      if (path.startsWith("builtin:")) return !isolated || (provider === "llama.cpp" && path === "builtin:llama.cpp");
       return !isolated || required.delete(key);
     });
   if (required.size) throw new Error("Provider extension not enabled at user scope or excluded by preset: " + [...required].join(", "));

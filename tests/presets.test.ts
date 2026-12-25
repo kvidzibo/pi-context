@@ -20,6 +20,35 @@ function preset(): Preset {
   return { name: "Coding", rules: "auto", agents: "auto", disabled: [], disabledExtensions: [], models: ["one/model", "two/model"] };
 }
 
+test("extension allowlists validate separately from deny entries and provider-only launches", () => {
+  const p = { ...preset(), launchExtensions: "providers" as const, allowedExtensions: ["/local", "builtin:llama.cpp"] };
+  assert.ok(validPresets([p, { ...p, name: "Empty", models: [], allowedExtensions: [] }]));
+  assert.equal(validPresets([{ ...p, disabledExtensions: ["/other"] }]), false);
+  for (const allowedExtensions of [null, "all", ["relative"], ["builtin:"], ["builtin:foo/bar"], ["agent:extensions/a"], ["/duplicate", "/duplicate"]]) {
+    assert.equal(validPresets([{ ...p, allowedExtensions }]), false);
+  }
+});
+
+test("portable allowlists retain builtin IDs and stay active even when all paths are omitted", () => {
+  const p = { ...preset(), rules: [], agents: "original", launchExtensions: "providers" as const };
+  const builtins = ["builtin:codemode", "builtin:llama.cpp"];
+  const { preset: data, omitted } = portablePreset({ ...p,
+    allowedExtensions: [...builtins, "/agent/extensions/foo.ts", "/private/foo.ts"] }, "/agent");
+  assert.deepEqual(data.allowedExtensions, [...builtins, "agent:extensions/foo.ts"]);
+  assert.doesNotMatch(JSON.stringify({ data, omitted }), /private/);
+  assert.deepEqual(omitted, ["local extension"]);
+  const copy = expandPreset(data, "/other");
+  assert.equal(copy.launchExtensions, "providers");
+  assert.deepEqual(copy.allowedExtensions, [...builtins, "/other/extensions/foo.ts"]);
+  for (const allowedExtensions of [undefined, [], ["/private/foo.ts"]]) {
+    const exported = portablePreset({ ...p, allowedExtensions }, "/agent").preset;
+    assert.deepEqual(expandPreset(exported, "/other").allowedExtensions, allowedExtensions && []);
+  }
+  for (const allowedExtensions of [["/private/foo.ts"], ["agent:extensions/../../private"], ["builtin:foo/bar"]]) {
+    assert.throws(() => expandPreset({ ...data, allowedExtensions }, "/other"), /Invalid bundled preset/);
+  }
+});
+
 test("portable presets retain exact extension and Pi identities without local assignments or personal files", () => {
   const [{ preset: minimal }] = loadBundles("/agent", [{ ...preset(), name: "Bundled · Minimal" }]);
   assert.equal(minimal.name, "Bundled · Minimal (2)");
@@ -628,6 +657,80 @@ test("bundled global profiles are explicit, previewable and independent of same-
   assert.equal((await row()).raw, "User version");
 });
 
+test("allowlist editor snapshots enabled entries, handles stale paths, and converts back", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-policy-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const extensions = join(dir, "extensions");
+  await mkdir(extensions);
+  const on = join(extensions, "on.ts"), off = join(extensions, "off.ts"), skipped = join(extensions, "skip.ts");
+  for (const path of [on, off, skipped]) await writeFile(path, "export default () => {};");
+  const settings = JSON.stringify({ extensions: ["-extensions/off.ts", "-builtin:mcp"] });
+  await writeFile(join(dir, "settings.json"), settings);
+  const pi = { getActiveTools: () => [], getAllTools: () => [], getCommands: () => [] } as unknown as ExtensionAPI;
+  let confirm = false;
+  const ctx = { cwd: dir, ui: { select: async (_: string, choices: string[]) => choices[Number(confirm)] } } as ExtensionCommandContext;
+  const draft = { ...preset(), disabledExtensions: [skipped] };
+  const panel = () => extensionsPanel(pi, ctx, dir, new Set(), draft);
+  const row = async (path: string) => (await panel()).items.find(item => item.source === path)!;
+  await (await panel()).actions!();
+  assert.equal(draft.allowedExtensions, undefined);
+  confirm = true;
+  await (await panel()).actions!();
+  assert.deepEqual(draft.disabledExtensions, []);
+  assert.deepEqual(draft.allowedExtensions, [on, "builtin:llama.cpp", "builtin:codemode", "builtin:tool-search"]);
+  assert.equal((await row(off)).space, undefined);
+  assert.equal((await row("builtin:mcp")).space, undefined);
+  await (await row("builtin:codemode")).space!();
+  assert.equal((await row("builtin:codemode")).value, "off");
+  await (await row(skipped)).space!();
+  await rm(on);
+  const stale = await row(on);
+  assert.equal(stale.value, "unavailable");
+  await stale.space!();
+  assert.ok(!(await row(on)));
+  const fresh = join(extensions, "fresh.ts");
+  await writeFile(fresh, "export default () => {};");
+  assert.equal((await row(fresh)).value, "off");
+  await (await panel()).actions!();
+  assert.equal(draft.allowedExtensions, undefined);
+  assert.deepEqual(draft.disabledExtensions, [fresh]);
+  assert.equal(await readFile(join(dir, "settings.json"), "utf8"), settings);
+});
+
+test("allowlisted built-ins survive project overrides only when enabled in both scopes", async t => {
+  const cwd = await mkdtemp(join(tmpdir(), "pi-project-builtins-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const agentDir = join(cwd, "agent"), project = join(cwd, ".pi");
+  await mkdir(join(agentDir, "extensions"), { recursive: true });
+  await mkdir(join(project, "extensions"), { recursive: true });
+  const self = join(agentDir, "extensions", "context.ts");
+  const local = join(project, "extensions", "local.ts");
+  await writeFile(self, 'export default pi => pi.registerCommand("pi-context", { handler() {} });');
+  await writeFile(local, 'export default pi => pi.registerCommand("project", { handler() {} });');
+  await writeFile(join(agentDir, "settings.json"), JSON.stringify({ extensions: ["-builtin:mcp"] }));
+  await writeFile(join(project, "settings.json"), JSON.stringify({
+    extensions: ["+builtin:codemode", "+builtin:mcp", "-builtin:tool-search"],
+  }));
+  const loader = new DefaultResourceLoader({ cwd, agentDir, settingsManager: SettingsManager.create(cwd, agentDir, { projectTrusted: true }),
+    extensionFactories: ["codemode", "mcp", "tool-search"].map(name => ({ name, builtin: true, factory: () => {} })) });
+  const paths = () => loader.getExtensions().extensions.map(e => e.path).sort();
+  await loader.reload();
+  assert.deepEqual(paths(), [self, local, "builtin:codemode", "builtin:mcp"].sort());
+  const pi = { getActiveTools: () => [], getAllTools: () => [], getCommands: () =>
+    [{ source: "extension", name: "pi-context", sourceInfo: { path: self } }] } as unknown as ExtensionAPI;
+  const ctx = { cwd, reload: async () => { await loader.reload(); } } as ExtensionCommandContext;
+  const draft = { ...preset(), allowedExtensions: ["builtin:codemode", "builtin:mcp", "builtin:tool-search", local] };
+  await reloadExtensions(ctx, pi, draft, currentLoadout(), agentDir);
+  assert.deepEqual(paths(), [self, "builtin:codemode"].sort());
+
+  // Bad settings must not strand Pi after it shuts down the current runtime.
+  await writeFile(join(agentDir, "settings.json"), "{");
+  let started = false;
+  ctx.reload = async () => { started = true; await loader.reload(); };
+  await assert.rejects(reloadExtensions(ctx, pi, draft, currentLoadout(), agentDir));
+  assert.equal(started, false);
+});
+
 test("preset reload excludes whole factories, keeps other loaders unchanged, and restores after failure", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-reload-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -659,14 +762,28 @@ test("preset reload excludes whole factories, keeps other loaders unchanged, and
   const panel = await extensionsPanel(pi, ctx, agentDir, new Set(), draft);
   await panel.items.find(row => row.source === missing)!.space!();
   assert.deepEqual(draft.disabledExtensions, [probe]);
-  const reload = reloadExtensions(ctx, pi, [self, probe, missing], currentLoadout());
+  const reload = reloadExtensions(ctx, pi, { ...preset(), disabledExtensions: [self, probe, missing] }, currentLoadout(), agentDir);
   await Promise.all([reload, other.reload()]);
   assert.ok(hasProbe(other));
   assert.equal(DefaultResourceLoader.prototype.reload, original);
   assert.deepEqual(currentLoadout().disabled, []);
   await loader.reload();
   assert.ok(hasProbe(loader));
+  const empty = { ...preset(), allowedExtensions: [] };
+  ctx.reload = async () => {
+    await loader.reload();
+    assert.deepEqual(currentLoadout().allowed, []);
+    assert.ok(!hasProbe(loader));
+    assert.ok(loader.getExtensions().extensions.some(e => e.commands.has("pi-context")));
+  };
+  await reloadExtensions(ctx, pi, empty, currentLoadout(), agentDir);
+  ctx.reload = async () => {
+    await loader.reload();
+    assert.ok(hasProbe(loader));
+    assert.deepEqual(currentLoadout().allowed, [probe]);
+  };
+  await reloadExtensions(ctx, pi, { ...empty, allowedExtensions: [probe] }, currentLoadout(), agentDir);
   ctx.reload = async () => { throw new Error("failed"); };
-  await assert.rejects(reloadExtensions(ctx, pi, [probe], currentLoadout()), /failed/);
+  await assert.rejects(reloadExtensions(ctx, pi, draft, currentLoadout(), agentDir), /failed/);
   assert.equal(DefaultResourceLoader.prototype.reload, original);
 });

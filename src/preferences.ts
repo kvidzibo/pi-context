@@ -27,6 +27,7 @@ export type Override =
   | { kind: "rules"; value: Preset["rules"] }
   | { kind: "codemode"; value: number | null }
   | { kind: "rule"; id: string; value: string | null }
+  | { kind: "allowedExtensions"; value: string[] | null }
   | { kind: "extension"; path: string; value: boolean }
   | { kind: "exclusion"; entry: Exclusion; value: boolean }
   | { kind: "description"; name: string; source: string; value: string | null };
@@ -52,6 +53,8 @@ export interface Preset {
   /** "auto", "original", "off", a bundled profile ID, or a Markdown filename. */
   agents: string;
   disabledExtensions: string[];
+  /** When present (even empty), replaces the denylist, which must be empty. */
+  allowedExtensions?: string[];
   /** Restrict worker launches, not interactive Pi sessions. */
   launchExtensions?: "providers";
   /** Opaque labels interpreted only by the launcher. */
@@ -87,6 +90,12 @@ const file = (v: unknown) => isEditor(v) && !/[\\/]/.test(v) && !v.startsWith(".
 const validFiles = (v: unknown) => v === "auto" || (Array.isArray(v) && v.every(file));
 const validAgents = (v: string) => ["auto", "original", "off"].includes(v) || globalProfile(v) !== undefined || file(v);
 
+export const builtin = /^builtin:[\w.-]+$/;
+function validAllowlist(value: unknown) {
+  return Array.isArray(value) && new Set(value).size === value.length &&
+    value.every(v => isEditor(v) && (isAbsolute(v) || builtin.test(v)));
+}
+
 export function validPresets(value: unknown): value is Preset[] {
   const names = new Set<string>(), models = new Set<string>();
   return Array.isArray(value) && value.every(p =>
@@ -101,7 +110,8 @@ export function validPresets(value: unknown): value is Preset[] {
     (p.launchExtensions === undefined || p.launchExtensions === "providers") &&
     (p.tags === undefined || (Array.isArray(p.tags) && p.tags.every(isEditor))) &&
     validAgents(p.agents) &&
-    Array.isArray(p.disabledExtensions) && p.disabledExtensions.every((v: unknown) => isEditor(v) && isAbsolute(v)));
+    Array.isArray(p.disabledExtensions) && p.disabledExtensions.every((v: unknown) => isEditor(v) && isAbsolute(v)) &&
+    (p.allowedExtensions === undefined || (!p.disabledExtensions.length && validAllowlist(p.allowedExtensions))));
 }
 
 function validOverrides(value: unknown): boolean {
@@ -128,6 +138,7 @@ function validOverride(o: Override): boolean {
     case "rule": return isEditor(o.id) && /^[a-z0-9-]+\/[a-z0-9-]+$/.test(o.id) &&
       (o.value === null || o.value === o.id || (isEditor(o.value) && o.value.startsWith(o.id + "/") &&
         /^[a-z0-9-]+$/.test(o.value.slice(o.id.length + 1))));
+    case "allowedExtensions": return o.value === null || validAllowlist(o.value);
     case "extension": return isEditor(o.path) && isAbsolute(o.path) && typeof o.value === "boolean";
     case "exclusion": return isExclusion(o.entry) && typeof o.value === "boolean";
     case "description": return isEditor(o.name) && isEditor(o.source) && (o.value === null || validDescription(o.value));
@@ -142,7 +153,7 @@ function validStored(value: unknown): value is StoredPreset[] {
     if (p?.link === undefined) { locals.push(p); continue; }
     const { name, models, knownBundledRules, link } = p;
     const seen = new Set<string>();
-    if ("agents" in p || !isEditor(link?.bundle) || !Array.isArray(link.approved) || !link.approved.every(isEditor) ||
+    if ("agents" in p || "allowedExtensions" in p || !isEditor(link?.bundle) || !Array.isArray(link.approved) || !link.approved.every(isEditor) ||
         !Array.isArray(link.overrides) || !link.overrides.every((o: Override) => validOverride(o) && unique(seen, storedOverrideKey(o)))) return false;
     locals.push({ ...defaultPreset(), name, models, knownBundledRules });
   }

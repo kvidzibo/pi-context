@@ -141,6 +141,21 @@ test("CLI exports startup YAML with only trusted, preset-enabled extensions", as
   assert.equal(spec.extensions.find((ext: { path: string }) => ext.path === disabled)?.disabledByPreset, true);
   assert.equal(existsSync(join(home, "disabled")), false);
 
+  await writeFile(join(agent, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [
+    { name: "Only lookup", models: [], agents: "original", rules: [], disabled: [], disabledExtensions: [],
+      allowedExtensions: [join(user, "lookup.ts")] },
+  ] }));
+  const allow = run(["--preset", "Only lookup", "--model", "test/chosen"]);
+  assert.equal(allow.status, 0, allow.stderr);
+  const projection = parse(allow.stdout).request;
+  const names = projection.messages[0].toolsAdded.map((tool: { name: string }) => tool.name);
+  assert.ok(names.includes("lookup") && names.includes("read"));
+  assert.ok(!names.includes("mcp__local__query"));
+  assert.equal(projection.extensions.find((e: { path: string }) => e.path === "builtin:mcp").disabledByPreset, true);
+  assert.equal(projection.extensions.find((e: { path: string }) => e.path === disabled).disabledByPreset, true);
+  assert.doesNotMatch(projection.warnings.join("\n"), /broken: failed/);
+  assert.equal(existsSync(join(home, "disabled")), false);
+
   const file = join(cwd, "startup.yml");
   const baseline = run(["--preset", "Default", "--output", "startup.yml"]);
   assert.equal(baseline.status, 0, baseline.stderr);
