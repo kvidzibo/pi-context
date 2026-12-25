@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { createEventBus, getPackageDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { loadBundles } from "../src/bundles.ts";
 import { bundledTexts } from "../src/instructions.ts";
-import { customize } from "../src/links.ts";
+import { customize, stored } from "../src/links.ts";
 import { fingerprint, launchPlan, registerLauncher } from "../src/launch.ts";
 import { defaultPreset } from "../src/preferences.ts";
 
@@ -79,6 +79,36 @@ for (const bundle of ["minimal", "worker", "light-worker"]) test(`${bundle} trim
     assert.match(prompt, /<cwd>/);
     assert.match(prompt, /Preserve others' work/);
   }
+});
+
+test("Manager delivers Pinote coordination and confirmed merge policy, not implementation rules", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-manager-launch-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const base = loadBundles(dir, []).find(b => b.id === "manager")!.preset;
+  const copy = customize(base, "manager", "Queue");
+  const provider = join(dir, "provider.ts");
+  await writeFile(provider, promptProvider);
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({
+    version: 1, disabled: [], presets: [stored(copy)],
+  }));
+  const result = spawnSync(process.execPath, [join(getPackageDir(), "dist", "bundle", "cli.js"),
+    "--offline", "--print", "--no-session", "--no-context-files", "--tools", "read,bash",
+    "-e", fileURLToPath(new URL("../index.ts", import.meta.url)), "-e", provider,
+    "--provider", "fixture", "--model", "review", "probe"], {
+    cwd: dir, timeout: 15000, encoding: "utf8", env: { HOME: dir, PATH: process.env.PATH,
+      PI_CODING_AGENT_DIR: dir, PI_PACKAGE_DIR: getPackageDir(), PI_CONTEXT_PRESET: copy.name, PI_CONTEXT_FINGERPRINT: fingerprint(copy) },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const { prompt, tools } = JSON.parse(result.stdout);
+  assert.deepEqual(tools, ["read", "bash"]);
+  assert.match(prompt, /Never implement or edit files/);
+  assert.match(prompt, /agent executions/);
+  assert.match(prompt, /kitty ID --dispatch --expected-updated-at/);
+  assert.match(prompt, /message ID TEXT --reply-to EVENT/);
+  assert.match(prompt, /Automatically merge.*independent review.*required CI checks/);
+  assert.match(prompt, /Never push directly/);
+  assert.match(prompt, /Never accept or mark tasks Done/);
+  assert.doesNotMatch(prompt, /coding assistant running inside pi|After committing|Never merge PRs/);
 });
 
 test("Named launch sends reviewer rules to its provider without parent tools", async t => {

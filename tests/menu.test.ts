@@ -207,18 +207,19 @@ test("Enter and Space cycle PR policy, update the preview and save only the chos
   await app.emit("session_start");
   const down = "\x1b[B";
   app.previewKeys(...newPresetKeys, "\t", ...Array(4).fill(down), "\r", ...Array(6).fill(down),
-    "\r", "\r", " ", "\r", " ", "\r", "\x13");
+    "\r", "\r", " ", "\r", " ", "\r", " ", "\x13");
   await app.command();
   const views = app.menus.filter(menu => /› +Merge PRs/.test(menu));
-  const [fresh, acknowledged, never, approval, off] = views;
+  const [fresh, acknowledged, never, approval, automatic, off] = views;
   assert.match(fresh, /Merge PRs +\d+ +○ New/);
   assert.match(fresh, /Enter mark off +Space mark off/);
   assert.match(acknowledged, /Merge PRs +\d+ +○ Off/);
   assert.match(never, /› +Merge PRs +\d+ +Never/);
   assert.match(never, /Enter cycle +Space cycle/);
   assert.match(approval, /› +Merge PRs +\d+ +Explicit approval/);
+  assert.match(automatic, /› +Merge PRs +\d+ +Automatic after review and CI/);
   assert.match(off, /Merge PRs +\d+ +○ Off/);
-  for (const view of [fresh, acknowledged, never, approval, off]) {
+  for (const view of [fresh, acknowledged, never, approval, automatic, off]) {
     assert.match(view, /│  1\. Never merge PRs\.\n.*│  2\. Never merge PRs unless explicitly approved by the user\./);
   }
   const [saved] = (await loadPreferences(join(dir, "context-settings.json"))).presets!;
@@ -688,6 +689,7 @@ test("legacy Minimal assignments use a distinct linked copy and migrate only on 
   assert.match(rows[start + 4], /Bundled · Reviewer +\+ Create copy/);
   assert.match(rows[start + 5], /└─ reviewer · 0 overrides/);
   assert.match(rows[start + 6], /Bundled · Light Worker +\+ Create copy/);
+  assert.match(rows[start + 7], /Bundled · Manager +\+ Create copy/);
   assert.doesNotMatch(app.menus[0], /pi-helper|pi-review|\/agent\//);
   assert.equal(await readFile(path, "utf8"), original);
   const resumed = setup(dir);

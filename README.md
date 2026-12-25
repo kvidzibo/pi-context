@@ -133,6 +133,12 @@ The [Worker scope rule](instructions/worker.md) leaves delegation, worktrees, co
 
 Save a local copy for [agent launches](#agent-presets) and select it in **/pi-child → Light Pi Context** with Pi Child 0.31.0+. Pi Child’s Light tier passes `--tools read,bash`. Light Worker shortens those two descriptions and hides their exact stock summary. The preset itself does not restrict tools or extensions. **This is not a sandbox:** Bash can write files, and builds and tests can run project code.
 
+**[Bundled · Manager](presets/manager.json)** coordinates assigned [Pinote tasks](https://github.com/kvidzibo/pinote/blob/main/docs/usage.md#interactive-manager) on request. It omits global AGENTS.md, keeps project instructions and adds [Manager rules](instructions/manager.md). It checks existing executions and available slots, dispatches ordinary Pi sessions through Kitty and sends corrections to the same worker. Workers implement, test, get independent review and open PRs. Manager checks the evidence and reports **Agent complete** with preview steps. Only a human marks the task **Done**.
+
+**Copying Manager asks you to confirm automatic PR merging.** Manager requires a verified target and outcome, passing independent review and required CI on the current head. To require per-PR approval or prohibit merges, change **Instructions → Git → Merge PRs** before saving. These are prompt instructions, not enforced repository protections.
+
+Use a dedicated named copy on launch and resume, not a model assignment shared with coding sessions. In its **Extensions** allowlist keep Pinote, your provider and required guards; Pi Context stays enabled. Launch with `--tools read,bash` to omit core editing tools. Bash can still write files. The template doesn't enforce a tool or extension list, launch a manager, or schedule work. Resume the same Pi session for worker events. Recheck the queue after human replies or new assignments; they don't wake the manager automatically.
+
 **Bundled · Reviewer** ships in [presets/reviewer.json](presets/reviewer.json) for [pi-review](#dedicated-pi-review-preset). It omits global AGENTS.md and includes no implementation, delegation or Git automation rules. **Customize** it to toggle individual [checks](instructions/reviewer.md) under **Instructions → Reviewer**.
 
 - **Expanded (default):** Protect secrets and enable all Reviewer checks, including caller and test inspection, correctness and security, reassessing findings, fix-only reviews, generated artifacts and non-text changes. **Check for dead code** flags code the changes leave unused or unreachable, even in unchanged files. Cleanup alone is a low-severity finding.
@@ -196,13 +202,13 @@ Overrides are stored in `context-settings.json` by tool name and registered sour
 
 ### Instructions
 
-**Bundled rules** are off by default. Edit a named preset, open **Instructions** and press **Enter** to expand a [group](instructions/): Development, Reasoning, Communication, Verification, Git, Environment, [Security](instructions/security.md), Delegation, [Worker](instructions/worker.md) or [Reviewer](instructions/reviewer.md). Highlight a rule to preview it beside or below the list, or press **v** for the full text. The token estimate is for the entire row, even when off; the preset total reflects your selections. Enabling automatic merges, pushes, or version bumps asks for confirmation.
+**Bundled rules** are off by default. Edit a named preset, open **Instructions** and press **Enter** to expand a [group](instructions/): Development, Reasoning, Communication, Verification, Git, Environment, [Security](instructions/security.md), Delegation, [Worker](instructions/worker.md), [Reviewer](instructions/reviewer.md) or [Manager](instructions/manager.md). Highlight a rule to preview it beside or below the list, or press **v** for the full text. The token estimate is for the entire row, even when off; the preset total reflects your selections. Enabling automatic merges, pushes, or version bumps asks for confirmation.
 
 **New** rules are disabled. Press **Enter** or **Space** on a **New** rule to mark it **Off** without enabling it. Press again to enable it. Reading or previewing a rule leaves it **New**. **Ctrl+S** saves your choices per preset.
 
 Groups show how many rules are **New**. **Space** on a group skips those rules and enables the rest, or disables the rest if they are all on. When every rule is **New**, the group has no toggle.
 
-For rules with variants, **Enter** or **Space** cycles through the choices and back to **Off**. For example, [Git → Merge PRs](instructions/git.md) cycles **Never → Explicit approval → Off**. The preview shows all numbered choices with the selected one in bold. If the instructions don't fit, it shows the choice names instead. Press **v** for the full text. Only the selected text is added to the prompt. Enabling a group keeps existing selections and uses the first variant for **Off** rules. The token estimate uses that first variant when disabled.
+For rules with variants, **Enter** or **Space** cycles through the choices and back to **Off**. For example, [Git → Merge PRs](instructions/git.md) cycles **Never → Explicit approval → Automatic after review and CI → Off**. The preview shows all numbered choices with the selected one in bold. If the instructions don't fit, it shows the choice names instead. Press **v** for the full text. Only the selected text is added to the prompt. Enabling a group keeps existing selections and uses the first variant for **Off** rules. The token estimate uses that first variant when disabled.
 
 | Rule | Choices, in cycle order (then Off) |
 | --- | --- |
@@ -215,7 +221,7 @@ For rules with variants, **Enter** or **Space** cycles through the choices and b
 | Git → Versioning | Suggest bump · Ask before bumping · Automatic when needed |
 | Worker → Report results | Implementation · Light tasks |
 
-Enabling the Git group from Off does not enable automation. Only the automatic choices prompt for confirmation when selected. Choose **Turn rule off** in that prompt to skip automation, or **Cancel** to keep the current choice. Existing presets keep their previous instructions and approvals: for example, **Bundled · Minimal** still uses **After commit** and all three automatic choices. In the bundled Markdown, `id:@rule` preserves the old toggle's saved ID for that choice.
+Enabling the Git group from Off does not enable automation. Only the automatic choices prompt for confirmation when selected. Choose **Turn rule off** in that prompt to skip automation, or **Cancel** to keep the current choice. Existing presets keep their previous instructions and approvals: for example, **Bundled · Minimal** still uses **After commit**, automatic local merges, pushes and version bumps, but requires explicit PR merge approval. In the bundled Markdown, `id:@rule` preserves the old toggle's saved ID for that choice.
 
 **Protect the default branch** now only prohibits direct pushes. Bundled Minimal and presets with the old combined rule keep both direct-push protection and **Explicit approval**. If you cycle back to the original policy before saving, an existing exclusion for the combined rule or section takes precedence over temporary exclusions. Saving a changed policy makes the rules independent. Turning **Merge PRs** off adds no merge instruction; it does not remove restrictions from other sources.
 

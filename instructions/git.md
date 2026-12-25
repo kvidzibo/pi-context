@@ -15,6 +15,7 @@
 - **Merge PRs**: <!-- id:merge-prs -->
   1. **Never**: Never merge PRs. <!-- id:never -->
   2. **Explicit approval**: Never merge PRs unless explicitly approved by the user. <!-- id:approval -->
+  3. **Automatic after review and CI**: Automatically merge only the task's intended PR after verifying the target branch and task requirements. Require passing independent review and all required CI checks on the current head. Pin the merge to that head. Never bypass protections. <!-- id:automatic confirm -->
 - **PR monitoring**: Don't watch or poll PRs or CI checks unless explicitly requested. <!-- id:no-pr-polling -->
 - **Versioning**: <!-- id:versioning -->
   1. **Suggest bump**: If needed, suggest the next version per repo conventions or SemVer. Don't apply it. <!-- id:suggest -->
