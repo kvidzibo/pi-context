@@ -47,6 +47,7 @@ function settings(p: Preset) {
   add({ kind: "codemode", value: p.codemode?.maxOutputTokens ?? null });
   const selected = selectedRules(p.bundledRules);
   for (const { id } of instructionLibrary().rules) add({ kind: "rule", id, value: selected.get(id)?.id ?? null });
+  add({ kind: "launchTools", value: p.launchTools?.slice() ?? null });
   add({ kind: "allowedExtensions", value: p.allowedExtensions?.slice() ?? null });
   for (const path of p.disabledExtensions) add({ kind: "extension", path, value: true });
   for (const entry of p.disabled) add({ kind: "exclusion", entry, value: true });
@@ -98,6 +99,9 @@ function applyOverrides(local: LinkedPreset, base: Preset) {
         if (choice) selected.set(o.id, choice); else selected.delete(o.id);
         break;
       }
+      case "launchTools":
+        if (o.value === null) delete p.launchTools; else p.launchTools = [...o.value];
+        break;
       case "allowedExtensions":
         if (o.value === null) delete p.allowedExtensions; else p.allowedExtensions = [...o.value];
         break;
@@ -168,6 +172,7 @@ export function overrideLabel(o: Override) {
     case "rules": return "Additional rule files";
     case "codemode": return "Codemode output limit";
     case "rule": return "Rule · " + (instructionLibrary().rules.find(r => r.id === o.id)?.label ?? o.id);
+    case "launchTools": return "Launch tools";
     case "allowedExtensions": return "Extension allowlist";
     case "extension": return "Extension · " + o.path;
     case "exclusion": return `Startup · ${o.entry.source} · ${o.entry.text.trim().split("\n")[0]}`;

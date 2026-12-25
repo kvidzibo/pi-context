@@ -7,7 +7,7 @@ import { exportPreset } from "./bundles.ts";
 import { automation, customize, editedLink, linkedSettings, overrideLabel, resolveLink } from "./links.ts";
 import { startupDelta, type startupControls } from "./controls.ts";
 import { modelKey } from "./projection.ts";
-import { defaultPreset, validName, type Preset } from "./preferences.ts";
+import { defaultPreset, launchToolNames, validLaunchTools, validName, type Preset } from "./preferences.ts";
 import { confirmAction, tokens, type Item, type Navigation, type Panel } from "./preview.ts";
 import { reloadExtensions, selfPaths } from "./reload.ts";
 import { globalExtensionPlan, hasExtensionUndo } from "./global-extensions.ts";
@@ -16,10 +16,31 @@ import { terminalSafe } from "./capture.ts";
 
 type Controls = ReturnType<typeof startupControls>;
 
+const launchToolsValue = (p: Preset) => p.launchTools?.join(", ") || "Pi defaults";
+const launchToolsScope = "Applies only to pi-context launches, not this session.";
+
+function launchToolsItem(ctx: ExtensionCommandContext, p: Preset): Item {
+  const value = launchToolsValue(p);
+  return {
+    id: "launch-tools", section: ["Launcher"], label: "Launch tools", value, source: "pi-context launcher",
+    hint: launchToolsScope, raw: `Launch tools: ${value}\n${launchToolsScope}`, enterLabel: "edit launch tools",
+    enter: async () => {
+      const names = launchToolNames.join(", ");
+      const input = (await ctx.ui.input(`Launch tools · ${value}\n${launchToolsScope}\n` +
+        `Enter comma-separated tools (${names}), or leave blank for Pi defaults.`))?.trim();
+      if (input === undefined) return;
+      if (!input) { delete p.launchTools; return; }
+      const tools = input.split(",").map(tool => tool.trim());
+      if (!validLaunchTools(tools)) throw new Error(`Enter distinct tool names from: ${names}.`);
+      p.launchTools = tools;
+    },
+  };
+}
+
 async function confirmBundle(ctx: ExtensionCommandContext, p: Preset, action: "Customize" | "Duplicate") {
   const question = action === "Customize" ? `Customize ${p.name}? Untouched settings follow package updates.`
     : `Duplicate ${p.name} as an independent copy?`;
-  const lines = [question, `Global AGENTS.md: ${p.agents}.`];
+  const lines = [question, `Global AGENTS.md: ${p.agents}.`, `Launch tools: ${launchToolsValue(p)}.`];
   if (p.launchExtensions === "providers") lines.push("Worker launches: pi-context and provider only. Use --provider-extension for custom providers.");
   return confirmAction(ctx, [...lines, ...automation(p).map(a => a.text)].join("\n"), action);
 }
@@ -100,7 +121,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     const name = draft?.name ?? await askName("Save a named copy · Default stays unchanged");
     if (!name) return;
     if (previous?.models.length && !await ctx.ui.confirm(`Save changes to ${previous.name}?`,
-      "Affects assignments: " + previous.models.join(", "))) return;
+      `Affects assignments: ${previous.models.join(", ")}\nLaunch tools: ${launchToolsValue(value)}. ${launchToolsScope}`)) return;
     const next = structuredClone({ ...value, name });
     if (next.link) next.link = editedLink(next, controls.bundle(next.link.bundle)).link;
     await controls.commit(ctx, previous ? controls.presets.map(p => p === previous ? next : p) : [...controls.presets, next]);
@@ -245,7 +266,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       const estimate = await controls.estimate(ctx, draft);
       items.push({ id: "save", enterLabel: "save", badge: "warning", label: "Save draft · " + draft.name, chars: estimate.chars, value: "Ctrl+S",
         override: estimate.overridden.size ? {} : undefined,
-        source: "Unsaved changes", raw: "Save before assigning to a model.", enter: save });
+        source: "Unsaved changes", raw: `Launch tools: ${launchToolsValue(draft)}\nSave before assigning to a model.`, enter: save });
     }
     // Keep the saved order within each group. A matching name alone is not a link.
     const independent = controls.presets.filter(p => !p.link && !controls.isBundled(p));
@@ -268,6 +289,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         p.descriptions?.length && "Saved description overrides: " + p.descriptions.length,
         p.codemode && "Codemode output limit: " + p.codemode.maxOutputTokens.toLocaleString("en-US") + " tokens",
         p.launchExtensions === "providers" && "Worker launches: pi-context and provider only",
+        i > 0 && "Launch tools: " + launchToolsValue(p),
         "Rule files: " + (p.rules === "auto" ? "match model" : p.rules.join(", ") || "none"),
         p.bundledRules?.length && "Bundled rules: " + selectedRules(p.bundledRules).size,
         "Global AGENTS.md: " + (globalProfile(p.agents)?.label ?? p.agents),
@@ -355,7 +377,10 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
           item.children?.forEach(readOnly);
         }
         panel.items.forEach(readOnly);
-      } else if (draft || nav.tab === "Startup") panel.save = save;
+      } else if (draft || nav.tab === "Startup") {
+        if (draft && nav.tab === "Startup") panel.items.push(launchToolsItem(ctx, draft));
+        panel.save = save;
+      }
       if (!draft && nav.tab === "Startup") panel.saveLabel = "save as preset";
       panel.back = () => { nav.tab = "Presets"; };
     },

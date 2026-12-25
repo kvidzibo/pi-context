@@ -10,6 +10,7 @@ import { builtinExtensions } from "./toggle.ts";
 interface LaunchPlan {
   fingerprint: string;
   extensions?: string[];
+  launchTools?: string[];
   launchExtensions?: "providers";
   tags?: string[];
   ruleIds: string[];
@@ -58,7 +59,8 @@ export async function launchPlan({ preset: name, model, cwd, providerExtensions 
   }
   if (!preset) return;
   const result: LaunchPlan = {
-    fingerprint: fingerprint(preset), launchExtensions: preset.launchExtensions, tags: preset.tags, ruleIds: ruleIds(preset),
+    fingerprint: fingerprint(preset), launchTools: preset.launchTools,
+    launchExtensions: preset.launchExtensions, tags: preset.tags, ruleIds: ruleIds(preset),
   };
   if (!isolated && !preset.allowedExtensions && !preset.disabledExtensions.length) return result;
   const provider = model.split("/")[0];

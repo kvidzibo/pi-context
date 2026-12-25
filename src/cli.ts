@@ -34,6 +34,7 @@ export async function launch(args: string[]) {
   // not turn an assigned preset into a normal unfiltered model request.
   const verify = fileURLToPath(new URL("./verify.ts", import.meta.url));
   const options = ["-e", verify];
+  if (plan.launchTools) options.push("--tools", plan.launchTools.join(","));
   if (plan.extensions) options.push("--no-extensions", ...plan.extensions.flatMap(path => ["-e", path]));
   return { args: options, env };
 }

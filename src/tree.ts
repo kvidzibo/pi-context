@@ -1,6 +1,6 @@
 import { basename, dirname } from "node:path";
 import type { SourceInfo, ToolInfo } from "@earendil-works/pi-coding-agent";
-import type { Exclusion, Preset } from "./preferences.ts";
+import { launchToolNames, type Exclusion, type Preset } from "./preferences.ts";
 import { tokens, type Item, type Panel } from "./preview.ts";
 import { exclusionKey, overrideCost, type Branch } from "./startup.ts";
 
@@ -10,7 +10,7 @@ export function extensionName(path: string) {
 }
 
 export function coreTool(name: string, source: SourceInfo) {
-  return source.path === "builtin:" + name && ["read", "bash", "powershell", "edit", "write", "grep", "find", "ls"].includes(name);
+  return source.path === "builtin:" + name && launchToolNames.includes(name);
 }
 
 function title(node: Branch): string {

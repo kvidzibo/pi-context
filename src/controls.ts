@@ -5,6 +5,7 @@ import { terminalSafe } from "./capture.ts";
 import { createFooter } from "./footer.ts";
 import { branches, filterStartup, flatten, exclusionKey, type StartupMessage } from "./startup.ts";
 import type { Preset } from "./preferences.ts";
+import { launchEnvironment } from "./verify.ts";
 import { fingerprint, registerLauncher } from "./launch.ts";
 import { launchPreset, localPresets, readCatalog, saveCatalog, type Catalog } from "./catalog.ts";
 import { withOutputLimit } from "./codemode.ts";
@@ -74,8 +75,8 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     footer.configure(next.footer);
   }
   registerLauncher(pi, agentDir, async () => localPresets(await readCatalog(settingsPath, agentDir)), () => active);
-  const launched = process.env.PI_CONTEXT_FINGERPRINT;
-  const name = launched && process.env.PI_CONTEXT_PRESET;
+  const { PI_CONTEXT_FINGERPRINT: launched, PI_CONTEXT_PRESET } = launchEnvironment();
+  const name = launched && PI_CONTEXT_PRESET;
   async function restore(ctx: ExtensionContext, startup = false) {
     catalog = { presets: [], bundles: new Map() };
     footer.configure();

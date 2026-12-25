@@ -29,6 +29,7 @@ export function portablePreset(p: Preset, agentDir: string) {
     preset.agents = "original";
     omitted.push("personal AGENTS.md choice (use original)");
   }
+  if (p.launchTools) preset.launchTools = p.launchTools;
   if (p.launchExtensions) preset.launchExtensions = p.launchExtensions;
   if (p.tags) preset.tags = p.tags;
   if (p.bundledRules?.length) preset.bundledRules = p.bundledRules;
