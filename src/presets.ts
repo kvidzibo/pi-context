@@ -237,7 +237,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
           const prompt = `Reload extensions for ${active}?\nCapture resets in this session. Other sessions stay unchanged.`;
           if (!await discard() || !await confirmAction(ctx, prompt, "Reload this session")) return;
           finish();
-          await reloadExtensions(ctx, pi, controls.active, controls.loadout);
+          await reloadExtensions(ctx, pi, controls.active, controls.loadout, controls.agentDir);
         } });
     }
     const firstPreset = items.length;

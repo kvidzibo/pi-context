@@ -3,6 +3,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DefaultPackageManager, DefaultResourceLoader, type ExtensionAPI, type ExtensionCommandContext, type ToolInfo } from "@earendil-works/pi-coding-agent";
 import type { Preset } from "./preferences.ts";
+import { loadToggles } from "./toggle.ts";
 
 export function real(path: string) {
   if (path.startsWith("builtin:")) return path;
@@ -43,7 +44,7 @@ export function currentLoadout(): Loadout {
   return (DefaultResourceLoader.prototype.reload as ScopedReload)[handoff]?.getStore() ?? { disabled: [], unavailable: [], omitted: [] };
 }
 
-export async function reloadExtensions(ctx: ExtensionCommandContext, pi: ExtensionAPI, preset: Preset | undefined, previous: Loadout) {
+export async function reloadExtensions(ctx: ExtensionCommandContext, pi: ExtensionAPI, preset: Preset | undefined, previous: Loadout, agentDir: string) {
   const prototype = DefaultResourceLoader.prototype;
   const original: ScopedReload = prototype.reload;
   if (original[handoff]) throw new Error("Another preset reload is in progress.");
@@ -69,12 +70,19 @@ export async function reloadExtensions(ctx: ExtensionCommandContext, pi: Extensi
     const suppressed = new Set<string>();
     manager.resolve = async (...params) => {
       const result = await resolve(...params);
+      // Pi marks even a redundant +builtin:foo as project-scoped. Keep
+      // these built-ins only if the user independently enabled them too.
+      const projectBuiltins = new Set<string>();
+      if (allowlist && result.extensions.some(r => r.enabled && r.metadata.scope === "project" &&
+        r.path.startsWith("builtin:") && allowed(r.path))) {
+        const { resources } = await loadToggles(ctx.cwd, agentDir, true);
+        for (const r of resources) if (r.enabled && r.path.startsWith("builtin:")) projectBuiltins.add(r.path);
+      }
       return { ...result, extensions: result.extensions.filter(resource => {
         const path = real(resource.path);
         if (self.has(path)) return true;
-        // Only allowlists suppress project discovery. Never promote project
-        // resources just because the same path was enabled at user scope.
-        if (resource.metadata.scope === "user" ? allowed(path) : !allowlist) return true;
+        const eligible = resource.metadata.scope === "user" || projectBuiltins.has(path);
+        if (eligible ? allowed(path) : !allowlist) return true;
         if (resource.enabled) suppressed.add(path);
         return false;
       }) };
