@@ -57,6 +57,8 @@ for (const bundle of ["minimal", "worker"]) test(`${bundle} trims stock Pi conte
   } else {
     assert.doesNotMatch(prompt, /<docs>|Use bash for file operations|inspect PI_\*|Use codemode to batch|Be concise in your responses/);
     assert.match(descriptions.codemode, /Promise.allSettled/);
+    assert.match(descriptions.codemode, /return await api\(.*query:/);
+    assert.match(descriptions.codemode, /Optional first line .*max_output_tokens.*\n\/\/ @options:/);
     assert.match(prompt, /Do not delegate, create worktrees/);
     assert.doesNotMatch(prompt, /coding assistant running inside pi|Use read to examine|Use edit for targeted|Use write only|Report changed files/);
     assert.match(prompt, /<cwd>/);

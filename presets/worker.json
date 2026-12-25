@@ -137,7 +137,7 @@
     {
       "name": "codemode",
       "source": "builtin:codemode",
-      "text": "Raw async JS. await tools.<name>(args); check errors. Batch: Promise.allSettled. Output: return, text(), image().\n// @options: {\"timeout_ms\": 60000}"
+      "text": "Raw async JS. await tools.<name>(args); check errors. Batch: Promise.allSettled. Output: return, text(), image(). Discover: return await api('name',{query:'...'}).\nOptional first line (may add max_output_tokens):\n// @options: {\"timeout_ms\": 60000}"
     }
   ]
 }
