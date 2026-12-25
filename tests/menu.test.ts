@@ -1375,6 +1375,8 @@ test("Pi keeps whole-k token counts aligned through digit changes and compaction
   assert.equal(render(26500), "Min  27k / 272k next");
   assert.equal(render(100000), "Min 100k / 272k next");
   assert.equal(render(null), "Min    — / 272k next");
+  assert.equal(render(1000, 8192), "Min   1k / 8k next");
+  assert.equal(render(1000, 65536), "Min   1k / 66k next");
   assert.equal(render(1000, 1000000), "Min    1k / 1000k next");
   assert.equal(render(1000000, 1000000), "Min 1000k / 1000k next");
   footer.configure({ ...settings, percentUsed: true });

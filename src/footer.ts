@@ -19,7 +19,6 @@ const fields: Record<keyof FooterSettings, [string, string]> = {
 };
 const signed = (n: number) => (n < 0 ? "−" : n > 0 ? "+" : "") + Math.abs(n).toLocaleString("en-US");
 const wholeK = (n: number) => n < 1000 ? String(n) : Math.round(n / 1000) + "k";
-const compactWindow = (n: number) => n < 1000 ? String(n) : Math.round(n / 100) / 10 + "k";
 const pair = (a: string, b: string) => a && b ? `${a} (${b})` : a || b;
 
 function values(preset?: PresetStatus, usage?: ContextUsage) {
@@ -31,7 +30,7 @@ function values(preset?: PresetStatus, usage?: ContextUsage) {
     tokenDelta: preset ? signed(preset.difference) + " tok" : "",
     percentDelta: preset?.percent == null ? "" : signed(preset.percent) + "%",
     tokensUsed: usage?.tokens == null ? "" : wholeK(usage.tokens),
-    windowSize: usage ? compactWindow(usage.contextWindow) : "",
+    windowSize: usage ? wholeK(usage.contextWindow) : "",
     percentUsed: percent == null ? "" : percent.toFixed(1) + "%",
     usageBar: percent == null ? "" : "━".repeat(filled) + "·".repeat(12 - filled),
   };
@@ -74,8 +73,9 @@ export function createFooter(settingsPath: string) {
     if (closed || ctx.mode !== "tui") return;
     if (tracksUsage()) renderedLeaf = ctx.sessionManager.getLeafId();
     const theme = ctx.ui.theme;
-    const context = live() ? ctx.getContextUsage() : undefined;
-    const v = values(preset, context);
+    const v = values(preset, live() ? ctx.getContextUsage() : undefined);
+    // Reserve space for 999k or the whole window, even if the window itself is hidden.
+    const countWidth = Math.max(4, v.windowSize.length);
     for (const key of footerKeys) if (!show[key]) v[key] = "";
     if (v.icon && getCapabilities().images === "kitty") {
       // Reserve two cells without moving the cursor twice. Pi folds ordinary spaces in statuses.
@@ -86,9 +86,8 @@ export function createFooter(settingsPath: string) {
     const delta = pair(v.tokenDelta, v.percentDelta);
     const color = !preset?.difference ? "muted" : preset.difference < 0 ? "success" : "warning";
     const startup = [v.icon, v.preset, delta && theme.fg(color, delta)].filter(Boolean).join(" ");
-    // Reserve space for 999k, or the whole window on larger models. Pi folds ASCII spaces.
-    const width = Math.max(4, wholeK(context?.contextWindow ?? 0).length);
-    const used = (v.tokensUsed || "—").padStart(width, "\u00a0");
+    // Pi folds ordinary spaces, so use nonbreaking spaces for numeric padding.
+    const used = (v.tokensUsed || "—").padStart(countWidth, "\u00a0");
     const count = v.windowSize && show.tokensUsed ? `${used} / ${v.windowSize}`
       : v.tokensUsed ? used + " tok" : v.windowSize ? v.windowSize + " max" : "";
     const bar = v.usageBar.replace(/━+|·+/g, part => theme.fg(part[0] === "━" ? "accent" : "dim", part));
