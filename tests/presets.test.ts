@@ -186,7 +186,9 @@ test("legacy assignments become linked locals only on an explicit catalog save",
   const dir = await mkdtemp(join(tmpdir(), "pi-assignments-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "context-settings.json");
-  const bundledModels = { minimal: ["test/model", "/agent/other"], reviewer: ["/agent/old"], worker: ["fixture/worker"] };
+  const bundledModels = {
+    minimal: ["test/model", "/agent/other"], reviewer: ["/agent/old"], worker: ["fixture/worker"], "light-worker": ["fixture/light"],
+  };
   const locals = [{ ...preset(), name: "MiNiMaL" }, { ...preset(), name: "MINIMAL (2)", models: [] }];
   const contents = JSON.stringify({ version: 1, disabled: [], presets: locals, bundledModels });
   await writeFile(path, contents);
@@ -194,7 +196,7 @@ test("legacy assignments become linked locals only on an explicit catalog save",
   assert.equal(await readFile(path, "utf8"), contents);
   const copies = catalog.presets.filter(p => p.link);
   const templates = catalog.presets.filter(p => catalog.bundles.has(p.name));
-  assert.equal(copies.length, 3);
+  assert.equal(copies.length, 4);
   for (const { id, preset: base } of loadBundles(dir, [])) {
     const name = id === "minimal" ? "minimal (3)" : id;
     assert.deepEqual(templates.find(p => p.name === base.name), base);

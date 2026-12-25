@@ -129,6 +129,10 @@ Each estimate projects startup for the **same current model and project**, inclu
 
 The [Worker scope rule](instructions/worker.md) leaves delegation, worktrees, commits, pushes, PRs and merges to the parent. These are instructions, not permission controls. Pi Child supplies reporting guidance; for other launchers, enable **Worker → Report results** if needed.
 
+**[Bundled · Light Worker](presets/light-worker.json)** is for running tests, builds or factual repository searches. It keeps Worker’s project context, scope and security rules, but replaces implementation guidance with a brief report of results, evidence and blockers. It must not change source or fix failures, and stops instead of troubleshooting beyond the assignment.
+
+Save a local copy for [agent launches](#agent-presets) and select it in **/pi-child → Light Pi Context** with Pi Child 0.31.0+. Pi Child’s Light tier passes `--tools read,bash`. Light Worker shortens those two descriptions and hides their exact stock summary. The preset itself does not restrict tools or extensions. **This is not a sandbox:** Bash can write files, and builds and tests can run project code.
+
 **Bundled · Reviewer** ships in [presets/reviewer.json](presets/reviewer.json) for [pi-review](#dedicated-pi-review-preset). It omits global AGENTS.md and includes no implementation, delegation or Git automation rules. **Customize** it to toggle individual [checks](instructions/reviewer.md) under **Instructions → Reviewer**.
 
 - **Expanded (default):** Protect secrets and enable all Reviewer checks, including caller and test inspection, correctness and security, reassessing findings, fix-only reviews, generated artifacts and non-text changes. **Check for dead code** flags code the changes leave unused or unreachable, even in unchanged files. Cleanup alone is a low-severity finding.
