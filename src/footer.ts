@@ -1,8 +1,8 @@
 import { stripVTControlCharacters } from "node:util";
-import { FooterComponent, SettingsManager, type CompactionSettings, type ContextUsage, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { allocateImageId, Container, encodeKitty, getCapabilities, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
+import { FooterComponent, SettingsManager, type CompactionSettings, type ContextUsage, type ExtensionAPI, type ExtensionContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import { allocateImageId, Container, getCapabilities, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
 import type { startupDelta } from "./controls.ts";
-import { layersPng } from "./layers.ts";
+import { footerIconsPng } from "./footer-icons.ts";
 import { footerDefaults, footerKeys, saveFooter, type FooterSettings } from "./preferences.ts";
 import type { Panel } from "./preview.ts";
 
@@ -16,6 +16,7 @@ const fields: Record<keyof FooterSettings, [string, string]> = {
   windowSize: ["Context limit", "Auto-compaction threshold, or the full window when no positive threshold applies."],
   percentUsed: ["Percentage used", "Share of the context limit in use."],
   usageBar: ["Usage bar", "Show how much of the context limit is in use."],
+  compactions: ["Compactions", "Completed compactions on this branch. Hidden until the first compaction."],
 };
 const signed = (n: number) => (n < 0 ? "−" : n > 0 ? "+" : "") + Math.abs(n).toLocaleString("en-US");
 const wholeK = (n: number) => n < 1000 ? String(n) : Math.round(n / 1000) + "k";
@@ -32,10 +33,31 @@ function contextLimit(window: number, model: ExtensionContext["model"], compacti
   }
 }
 
+// Pi's main screen deletes only the first Kitty image ID on a changed row.
+// Place both halves of one sprite under that ID so neither can be left behind.
+function kittyIcons() {
+  const placement = `q=2,C=1,c=2,r=1,i=${allocateImageId()},w=80,h=76`;
+  const upload = (x: number) => `\x1b_Ga=T,f=100,${placement},x=${x};${footerIconsPng}\x1b\\`;
+  return { layers: upload(0), press: upload(80), second: `\x1b_Ga=p,${placement},x=80;\x1b\\` };
+}
+
+// Prefix the text fallback with an invisible marker so neighboring glyphs are untouched.
+const pressGlyph = "\u2062󰡍";
+// Reserve two cells without advancing twice. The word joiner protects them from trim().
+const iconCells = "\u00a0\u00a0\u2060";
+
 export function createFooter(settingsPath: string, getSettings: ExtensionAPI["getSettings"]) {
   let show = footerDefaults;
   let preset: PresetStatus | undefined;
-  let layersImage: string | undefined;
+  let icons: ReturnType<typeof kittyIcons> | undefined;
+  let counter = "";
+  let placement = "";
+  let textPress = "";
+  let textLayers = "";
+  let compactions = 0;
+  function restoreBranch(branch: readonly SessionEntry[]) {
+    compactions = branch.filter(entry => entry.type === "compaction").length;
+  }
   // Invisible separators distinguish our usage from identical text in neighboring statuses.
   const marker = "\u2063";
   let clickable = false;
@@ -84,6 +106,7 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
       windowSize: limit != null ? wholeK(limit) : "",
       percentUsed: percent == null ? "" : percent.toFixed(1) + "%",
       usageBar: percent == null ? "" : "━".repeat(filled) + "·".repeat(12 - filled),
+      compactions: compactions ? String(compactions) : "",
     };
   }
 
@@ -103,12 +126,14 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     // Usage can cross the threshold before Pi compacts. Allow for the whole window.
     const countWidth = context ? Math.max(4, wholeK(context.contextWindow).length) : 4;
     for (const key of footerKeys) if (!show[key]) v[key] = "";
-    if (v.icon && getCapabilities().images === "kitty") {
-      // Reserve two cells without moving the cursor twice. Pi folds ordinary spaces in statuses.
-      layersImage ??= encodeKitty(layersPng, { columns: 2, rows: 1, imageId: allocateImageId(), moveCursor: false });
-      // A zero-width word joiner protects both cells from trim() in icon-only mode.
-      v.icon = layersImage + "\u00a0\u00a0\u2060";
-    } else if (v.icon) v.icon = theme.fg("warning", v.icon);
+    textLayers = v.icon && theme.fg("warning", v.icon);
+    textPress = v.compactions && theme.fg("warning", pressGlyph);
+    const kitty = (v.icon || v.compactions) && getCapabilities().images === "kitty"
+      ? icons ??= kittyIcons() : undefined;
+    placement = kitty && v.compactions ? (v.icon ? kitty.second : kitty.press) : "";
+    const press = placement ? placement + iconCells : textPress;
+    if (v.icon) v.icon = kitty ? kitty.layers + iconCells : textLayers;
+    counter = v.compactions && press + " " + v.compactions;
     const delta = pair(v.tokenDelta, v.percentDelta);
     const color = !preset?.difference ? "muted" : preset.difference < 0 ? "success" : "warning";
     const startup = [v.icon, v.preset, delta && theme.fg(color, delta)].filter(Boolean).join(" ");
@@ -120,9 +145,34 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     const percent = v.percentUsed && theme.fg("accent", v.percentUsed.padStart(6, "\u00a0"));
     const usage = [bar, pair(count, percent)].filter(Boolean).join(" ");
     const meter = clickable && usage ? marker + usage + marker : usage;
-    const status = [startup, meter].filter(Boolean).join(" ");
+    const status = [startup, meter, counter].filter(Boolean).join(" ");
     // Without a preset or click marker, protect leading padding from Pi's trim().
     ctx.ui.setStatus("pi-context", status.startsWith("\u00a0") ? "\u2060" + status : status || undefined);
+  }
+
+  // Pi truncates the combined row after joining extensions. Remove an incomplete
+  // counter, including any retained image command, while keeping Pi's ellipsis.
+  function finishRow(line: string) {
+    if (counter) {
+      const token = placement || pressGlyph;
+      const start = line.indexOf(token);
+      if (start >= 0) {
+        const tail = line.slice(start + token.length);
+        const expected = counter.slice(counter.indexOf(token) + token.length);
+        if (!tail.startsWith(expected)) {
+          // Pi may drop the glyph's closing color code along with the count.
+          line = line.slice(0, start) + tail.replace(/^((?:\x1b\[[\d;]*m)*)[\u00a0\u2060 \d]*/, "$1");
+        }
+      }
+    }
+    // Pi cleans up only one image ID per row. Yield it to any other extension,
+    // regardless of sort order, using text in our two-cell slots instead.
+    if (!icons || !line.includes("\x1b_G")) return line;
+    const others = line.replace(icons.layers, "").replace(icons.press, "").replace(icons.second, "");
+    if (!others.includes("\x1b_G")) return line;
+    return line.replace(icons.layers + "\u00a0", textLayers)
+      .replace(icons.press + iconCells, textPress + "\u00a0")
+      .replace(icons.second + iconCells, textPress + "\u00a0");
   }
 
   // setStatus only accepts text. Use a zero-row widget to find Pi's mounted footer
@@ -132,8 +182,18 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     // Pi's dock ends with the editor slot, below-editor widgets and the footer.
     const [editor, , bottom] = tui.children.slice(-3);
     if (!(editor instanceof Container) || !(bottom instanceof Container)) return widget;
+    // The slot survives custom footers being installed and removed.
+    const previousRender = bottom.render;
+    function renderFooter(this: Container, width: number) {
+      const lines = previousRender.call(this, width);
+      return this.children.some(child => child instanceof FooterComponent) ? lines.map(finishRow) : lines;
+    }
+    bottom.render = renderFooter;
+    function restoreRender() {
+      if (bottom.render === renderFooter) bottom.render = previousRender;
+    }
     const footer: Component | undefined = bottom.children.find(child => child instanceof FooterComponent);
-    if (!footer) return widget;
+    if (!footer) return { ...widget, dispose: restoreRender };
 
     const previous = footer.handleMouse;
     const handleMouse: NonNullable<Component["handleMouse"]> = event => {
@@ -173,6 +233,7 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
       ...widget,
       dispose() {
         clickable = false;
+        restoreRender();
         if (footer.handleMouse !== handleMouse) return;
         if (previous) footer.handleMouse = previous;
         else delete footer.handleMouse;
@@ -182,6 +243,13 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
 
   return {
     clicks,
+    restoreBranch,
+    refreshBranch(_event: unknown, ctx: ExtensionContext) {
+      if (closed || ctx.mode !== "tui") return;
+      const previous = compactions;
+      restoreBranch(ctx.sessionManager.getBranch());
+      if (live() || (show.compactions && compactions !== previous)) render(ctx);
+    },
     start() { closed = false; },
     shutdown() {
       closed = true;

@@ -87,7 +87,9 @@ The limit applies to returned text, not images, individual nested calls or direc
 
 Open **`/pi-context` → Settings** (**Shift+Tab** from Presets). **Current** shows each field’s value even when hidden. Changes update the footer immediately and are saved for all sessions, independently of preset edits.
 
-By default, only named presets show a status: the Layers icon, preset name and estimated startup change in tokens and percent. **Live context** adds current usage even on Default, e.g. **149k / 256k**. Both counts round to the nearest thousand from 1k onward. The used count is right-aligned so the slash stays in place. Unknown counts after compaction are not treated as zero.
+**Compactions** is on by default. After the first successful manual or automatic compaction, the [Press icon](src/press.svg) and count appear at the end of the status, even on Default. The count follows the active branch across resumes and `/tree` navigation. At zero, both the icon and count disappear.
+
+Named presets also show the Layers icon, preset name and estimated startup change in tokens and percent. **Live context** adds current usage even on Default, e.g. **149k / 256k**. Both counts round to the nearest thousand from 1k onward. The used count is right-aligned so the slash stays in place. Unknown counts after compaction are not treated as zero.
 
 **Context limit** (`windowSize`) shows Pi’s auto-compaction threshold: the model window minus `compaction.reserveTokens`. The reserve defaults to 16,384 tokens and respects per-model overrides. Usage can temporarily exceed the threshold before Pi checks it. The optional percentage and bar use the same unrounded limit. If auto-compaction is off or there’s no valid positive threshold, the meter uses the full window. Pi’s own footer and the Live tab still show the full window.
 
@@ -97,7 +99,8 @@ The optional `footer` object in `$PI_CODING_AGENT_DIR/context-settings.json` acc
 {
   "footer": {
     "icon": true, "preset": true, "tokenDelta": true, "percentDelta": true,
-    "tokensUsed": false, "windowSize": false, "percentUsed": false, "usageBar": false
+    "tokensUsed": false, "windowSize": false, "percentUsed": false, "usageBar": false,
+    "compactions": true
   }
 }
 ```

@@ -8,7 +8,7 @@ import contextInspector from "../src/index.ts";
 import { createFooter } from "../src/footer.ts";
 import { parse } from "yaml";
 import { stripVTControlCharacters } from "node:util";
-import { Container, getKeybindings, setCapabilities, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { Container, deleteKittyImage, getKeybindings, setCapabilities, TuiMainScreen, visibleWidth, type Component, type Terminal, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { branches, filterStartup, flatten } from "../src/startup.ts";
 import { launchToolNames, loadPreferences, savePreferences } from "../src/preferences.ts";
 import { currentLoadout } from "../src/reload.ts";
@@ -1347,7 +1347,7 @@ test("only clicks on the rendered context meters dispatch the Live tab", async t
 });
 
 function footerText(text: string) {
-  return stripVTControlCharacters(text).replaceAll("\u00a0", " ").replaceAll("\u2060", "");
+  return stripVTControlCharacters(text).replaceAll("\u00a0", " ").replaceAll("\u2060", "").replaceAll("\u2062", "");
 }
 
 test("Pi keeps whole-k token counts aligned through digit changes and compaction", t => {
@@ -1392,6 +1392,54 @@ test("Pi keeps whole-k token counts aligned through digit changes and compaction
   assert.equal(render(100000), "100k tok next");
   assert.equal(render(1000, 1000000), "   1k tok next");
   assert.equal(render(1000000, 1000000), "1000k tok next");
+});
+
+test("the footer counts only saved compactions on the active branch, even without a usage meter", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-compactions-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const app = setup(dir);
+  const session = SessionManager.inMemory();
+  app.ctx.sessionManager = session;
+  const status = () => app.statuses.has("pi-context") ? footerText(app.statuses.get("pi-context")!) : undefined;
+  const root = session.appendMessage({ role: "user", content: "first", timestamp: 1 });
+  await app.emit("session_start");
+  assert.equal(status(), undefined);
+  await app.emit("session_compact_failed", { aborted: true });
+  assert.equal(status(), undefined);
+  session.appendCompaction("first summary", root, 20000);
+  await app.emit("session_compact", { reason: "manual" });
+  assert.equal(status(), "󰡍 1");
+  const next = session.appendMessage({ role: "user", content: "next", timestamp: 2 });
+  const tip = session.appendCompaction("second summary", next, 30000);
+  await app.emit("session_compact", { reason: "threshold" });
+  await app.emit("agent_settled");
+  assert.equal(status(), "󰡍 2");
+  session.branch(root);
+  await app.emit("session_tree");
+  assert.equal(status(), undefined);
+  // Boundary drafts commit after turn_end, without a session_compact event.
+  await app.emit("turn_end");
+  session.appendCompaction("boundary summary", root, 20000);
+  await app.emit("agent_settled");
+  assert.equal(status(), "󰡍 1");
+  session.branch(tip);
+  await app.emit("session_tree");
+  assert.equal(status(), "󰡍 2");
+
+  const path = join(dir, "context-settings.json");
+  const footer = { tokensUsed: true, windowSize: true };
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], footer }));
+  const resumed = setup(dir);
+  resumed.ctx.sessionManager = session;
+  resumed.ctx.getContextUsage = () => ({ tokens: null, contextWindow: 128000, percent: null });
+  t.after(() => resumed.emit("session_shutdown"));
+  await resumed.emit("session_start", { reason: "resume" });
+  const meter = () => footerText(resumed.statuses.get("pi-context")!);
+  assert.equal(meter(), "   — / 112k 󰡍 2");
+  resumed.previewKeys("\x1b[Z", "\x1b[F", " ");
+  await resumed.command();
+  assert.equal(meter(), "   — / 112k");
+  assert.deepEqual((await loadPreferences(path)).footer, { ...footer, compactions: false });
 });
 
 test("bottom bar toggles persist independently of presets and update live usage on Default", async t => {
@@ -1584,13 +1632,116 @@ test("Kitty renders the bundled Layers icon in two cells without moving the text
   await app.emit("session_start");
   await app.emit("context_with_system", { messages });
   const line = app.statuses.get("pi-context")!;
-  assert.match(line, /^\x1b_G[^;]*C=1,c=2,r=1,i=\d+;iVBOR/);
+  assert.match(line, /^\x1b_G[^;]*C=1,c=2,r=1,i=\d+,w=80,h=76,x=0;iVBOR/);
   assert.equal(visibleWidth(line), visibleWidth("   Lean −1 tok (−100%)"));
   app.previewKeys("\x1b[Z", "\x1b[B", " ", "\x1b[B", " ", "\x1b[B", " ");
   await app.command();
   const iconOnly = app.statuses.get("pi-context")!.trim();
   assert.match(iconOnly, /^\x1b_G/);
   assert.equal(visibleWidth(iconOnly), 2);
+});
+
+test("Kitty removes both placements on branch changes and never draws a partial counter", t => {
+  setCapabilities({ ...textTerminal, images: "kitty" });
+  const { ctx, statuses, settings } = setup();
+  const session = SessionManager.inMemory();
+  ctx.sessionManager = session;
+  const root = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
+  for (let i = 0; i < 12; i++) session.appendCompaction("summary", root, 20000);
+  const native = new FooterComponent({ ...ctx, state: {} } as unknown as AgentSession, {
+    getGitBranch: () => null, getExtensionStatuses: () => statuses,
+    getAvailableProviderCount: () => 1, onBranchChange: () => () => {},
+  });
+  let output = "";
+  const terminal = { columns: 80, rows: 25, hideCursor() {}, write(data: string) { output += data; } };
+  const tui = new class extends TuiMainScreen { draw() { this.doRender(); } }(terminal as Terminal);
+  tui.addChild(new Container());
+  tui.addChild(new Container());
+  const bottom = new Container();
+  bottom.addChild({ render: () => ["custom footer"], invalidate() {} });
+  tui.addChild(bottom);
+  const footer = createFooter("unused", () => settings);
+  const widget = footer.clicks(tui, () => {});
+  t.after(() => { if ("dispose" in widget) widget.dispose(); footer.shutdown(); });
+  const preset = { name: "Minimal", difference: 0, percent: 0 };
+  footer.restoreBranch(session.getBranch());
+  footer.update(ctx, preset);
+  assert.deepEqual(bottom.render(80), ["custom footer"]);
+  bottom.clear();
+  bottom.addChild(native);
+  tui.draw();
+  const ids = [...output.matchAll(/\x1b_G[^;]*,i=(\d+),w=80,h=76,x=(\d+);/g)];
+  assert.deepEqual(ids.map(m => m[2]), ["0", "80"]);
+  assert.equal(ids[0][1], ids[1][1]);
+  assert.ok(output.includes(" 12"));
+
+  statuses.set("zzz", "another extension");
+  for (const icon of [true, false]) {
+    footer.configure({ icon });
+    footer.update(ctx, preset);
+    const end = visibleWidth(statuses.get("pi-context")!);
+    for (let width = end - 2; width < end + 3; width++) {
+      const line = bottom.render(width)[2];
+      assert.ok(!line.includes("x=80;"), "no Press placement without both digits");
+      assert.ok(visibleWidth(line) <= width);
+    }
+    const complete = bottom.render(end + 3)[2];
+    assert.ok(complete.includes("x=80;") && complete.includes(" 12"));
+  }
+
+  output = "";
+  statuses.set("aaa", "\x1b_Ga=p,i=1234,c=1,r=1;\x1b\\\u00a0\u2060");
+  footer.update(ctx);
+  tui.draw();
+  assert.ok(output.includes(deleteKittyImage(Number(ids[0][1]))));
+  assert.ok(output.includes("i=1234") && !output.includes("x=80;"));
+  assert.ok(footerText(output).includes("󰡍  12"));
+  const other = statuses.get("aaa")!;
+  statuses.delete("aaa");
+  statuses.set("zzz", other);
+  output = "";
+  tui.draw();
+  assert.ok(output.includes("i=1234") && !output.includes("x=80;"));
+  assert.ok(footerText(output).includes("󰡍  12"));
+  statuses.delete("zzz");
+  output = "";
+  tui.draw();
+  assert.ok(output.includes(deleteKittyImage(1234)));
+  assert.ok(output.includes("x=80;"));
+  footer.configure();
+  footer.update(ctx, preset);
+  tui.draw();
+
+  output = "";
+  session.branch(root);
+  footer.restoreBranch(session.getBranch());
+  footer.configure();
+  footer.update(ctx, preset);
+  tui.draw();
+  assert.ok(output.includes(deleteKittyImage(Number(ids[0][1]))));
+  assert.ok(!output.includes("x=80;"));
+});
+
+test("native text footer omits a truncated Press glyph and partial digits", t => {
+  const { ctx, statuses, settings } = setup();
+  ctx.ui.theme.fg = (_color: string, text: string) => "\x1b[33m" + text + "\x1b[39m";
+  const session = SessionManager.inMemory();
+  ctx.sessionManager = session;
+  const root = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
+  for (let i = 0; i < 12; i++) session.appendCompaction("summary", root, 20000);
+  const bottom = new Container();
+  bottom.addChild(new FooterComponent({ ...ctx, state: {} } as unknown as AgentSession, {
+    getGitBranch: () => null, getExtensionStatuses: () => statuses,
+    getAvailableProviderCount: () => 1, onBranchChange: () => () => {},
+  }));
+  const footer = createFooter("unused", () => settings);
+  const widget = footer.clicks({ children: [new Container(), new Container(), bottom] } as any, () => {});
+  t.after(() => { if ("dispose" in widget) widget.dispose(); footer.shutdown(); });
+  footer.restoreBranch(session.getBranch());
+  footer.update(ctx);
+  statuses.set("zzz", "another extension");
+  for (const width of [4, 5, 6]) assert.equal(footerText(bottom.render(width)[2]), "...");
+  assert.equal(footerText(bottom.render(7)[2]), "󰡍 12...");
 });
 
 test("presets open first and split preview and tab navigation share selection", async t => {

@@ -34,8 +34,9 @@ const FOOTER = "pi-context-footer";
 export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir: string) {
   const footer = createFooter(settingsPath, () => pi.getSettings());
   pi.on("turn_end", footer.refreshUsage);
-  pi.on("agent_settled", footer.refreshUsage);
-  pi.on("session_compact", footer.refreshUsage);
+  // Boundary hooks can persist compaction drafts without emitting session_compact.
+  pi.on("agent_settled", footer.refreshBranch);
+  pi.on("session_compact", footer.refreshBranch);
   let recountVersion = 0;
   pi.on("session_shutdown", (_event, ctx) => {
     recountVersion++;
@@ -86,7 +87,9 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     forcedOriginal = undefined;
     try { await readSettings(ctx); }
     catch (error) { warn(ctx, error); }
-    for (const entry of ctx.sessionManager.getBranch()) {
+    const branch = ctx.sessionManager.getBranch();
+    footer.restoreBranch(branch);
+    for (const entry of branch) {
       if (entry.type !== "custom") continue;
       if (entry.customType === STATE) {
         // Older entries also stored session exclusions. Only named presets filter startup.

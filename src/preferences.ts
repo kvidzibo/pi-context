@@ -174,7 +174,7 @@ function validStored(value: unknown): value is StoredPreset[] {
 
 export const footerDefaults = {
   icon: true, preset: true, tokenDelta: true, percentDelta: true,
-  tokensUsed: false, windowSize: false, percentUsed: false, usageBar: false,
+  tokensUsed: false, windowSize: false, percentUsed: false, usageBar: false, compactions: true,
 };
 export type FooterSettings = typeof footerDefaults;
 export const footerKeys = Object.keys(footerDefaults) as (keyof FooterSettings)[];
