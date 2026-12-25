@@ -17,18 +17,6 @@
       "count": 1
     },
     {
-      "source": "section:tools",
-      "text": "<tools>\n- read: Read file contents\n\nAdditional tools may be available.\n</tools>",
-      "occurrence": 0,
-      "count": 1
-    },
-    {
-      "source": "section:tools",
-      "text": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n\nAdditional tools may be available.\n</tools>",
-      "occurrence": 0,
-      "count": 1
-    },
-    {
       "source": "section:rules",
       "text": "- Use read to examine files instead of cat or sed.\n",
       "occurrence": 0,

@@ -125,7 +125,7 @@ Each estimate projects startup for the **same current model and project**, inclu
 
 **[Bundled · Minimal](presets/minimal.json)** keeps Pi’s Codemode batching rule and enables development rules including **automatic local merges, version bumps, pushes and PR creation**. It also skips two known summaries with Review and Pinote, one including Pi Child. Your tool list and Pi version affect savings; Minimal can be larger than Default.
 
-**[Bundled · Worker](presets/worker.json)** adds rules for [implementation workers](#agent-presets) covering scope, verification, concurrent work and security. It skips Pi’s stock preamble, docs, redundant tool guidance and the exact OpenAI Codex GPT-6.3 Astra identification. Other model names and changed text stay visible. It also skips the stock tool summary for inspection with Read alone or Read and Bash.
+**[Bundled · Worker](presets/worker.json)** adds rules for [implementation workers](#agent-presets) covering scope, verification, concurrent work and security. It skips Pi’s stock preamble, docs, redundant tool guidance and the exact OpenAI Codex GPT-6.3 Astra identification. Other model names and changed text stay visible.
 
 The [Worker scope rule](instructions/worker.md) leaves delegation, worktrees, commits, pushes, PRs and merges to the parent. These are instructions, not permission controls. Pi Child supplies reporting guidance; for other launchers, enable **Worker → Report results** if needed.
 

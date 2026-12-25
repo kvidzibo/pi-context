@@ -55,12 +55,12 @@ test("portable presets retain exact extension and Pi identities without local as
   }
 });
 
-test("Worker trims only stock identities and inspection summaries; private text stays local", () => {
+test("Worker trims only stock identities and tool summaries; private text stays local", () => {
   const worker = loadBundles("/agent", []).find(b => b.id === "worker")!.preset;
   const identities = worker.disabled.filter(d => d.source === "prompt" || d.source === "section:model");
   assert.equal(identities.length, 2);
   const summaries = worker.disabled.filter(d => d.source === "section:tools");
-  assert.deepEqual(summaries.map(d => d.text.match(/^- /gm)?.length), [1, 2, 4, 5]);
+  assert.deepEqual(summaries.map(d => d.text.match(/^- /gm)?.length), [4, 5]);
   const filter = (content: string) => filterStartup([{ role: "system", content }], worker.disabled)[0].content;
   for (const { text } of [...identities, ...summaries]) {
     const custom = text.replace(/inside pi|GPT-6.3 Astra|Read file contents/, "Private");
