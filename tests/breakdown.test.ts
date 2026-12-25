@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { stripVTControlCharacters } from "node:util";
-import type { ToolInfo } from "@earendil-works/pi-coding-agent";
+import { createBashToolDefinition, createEditToolDefinition, createReadToolDefinition, createWriteToolDefinition, type ToolInfo } from "@earendil-works/pi-coding-agent";
+import { applyDescriptions } from "../src/descriptions.ts";
+import { defaultPreset } from "../src/preferences.ts";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { renderBreakdown, startupCosts, type Breakdown } from "../src/breakdown.ts";
 import { branches, flatten } from "../src/startup.ts";
@@ -45,9 +47,38 @@ test("injected Pinote tasks have a separate row without changing startup totals"
   assert.equal(excluded.messages, chars - task.length);
 });
 
+test("parameter compaction only changes descriptions on exact stock declarations", () => {
+  const defs = [createReadToolDefinition, createBashToolDefinition, createEditToolDefinition, createWriteToolDefinition];
+  const tools = defs.map<ToolInfo>(create => {
+    const { name, description, parameters } = create("/tmp");
+    return { name, description, parameters, exposure: "direct",
+      sourceInfo: { path: "builtin:" + name, source: "builtin", scope: "user", origin: "top-level" } };
+  });
+  const preset = { ...defaultPreset(), compactParameters: true as const };
+  const declarations = tools.map(({ name, description, parameters }) => ({ name, description, parameters }));
+  const messages = [{ role: "system", toolsAdded: declarations }];
+  const before = JSON.stringify(messages);
+  const strip = (v: unknown) => JSON.stringify(v, (key, value) => key === "description" ? undefined : value);
+  const compact = applyDescriptions(messages, tools, preset);
+  assert.equal(JSON.stringify(messages), before);
+  assert.equal(strip(compact), strip(messages));
+  for (const [i, tool] of compact[0].toolsAdded.entries()) {
+    assert.ok(JSON.stringify(tool).length < JSON.stringify(declarations[i]).length);
+    assert.equal(tool.description, declarations[i].description);
+  }
+
+  const read = declarations[0];
+  const changed = { ...read, parameters: { ...read.parameters, additionalProperties: false } };
+  const patch = { role: "system", toolsAdded: [changed, { ...read, description: "Dynamic loadout" }] };
+  assert.deepEqual(applyDescriptions([patch], tools, preset), [patch]);
+  const custom = { ...tools[0], sourceInfo: { ...tools[0].sourceInfo, path: "/custom.ts" } };
+  assert.deepEqual(applyDescriptions(messages, [custom], preset), messages);
+  assert.deepEqual(applyDescriptions(messages, tools, defaultPreset()), messages);
+});
+
 test("startup overrides retain their label at compact widths, including longer core descriptions", () => {
   const tools = [{ name: "read", sourceInfo: { path: "builtin:read" } }] as ToolInfo[];
-  const roots = branches([{ role: "system", toolsAdded: [{ name: "read", description: "file" }] }], new Map([["read", "read a file!"]]));
+  const roots = branches([{ role: "system", toolsAdded: [{ name: "read", description: "file" }] }], tool => ({ ...tool, description: "read a file!" }));
   const data = { preset: "Test", pending: false, ...startupCosts(roots, tools, [], "/agent") };
   const render = (width: number) => stripVTControlCharacters(renderBreakdown(data, width, theme).join("\n"));
   assert.match(render(112), /Core tools \(1\) +Override \+2 +\d+/);

@@ -3,20 +3,21 @@ import { stringify } from "yaml";
 import { normalize } from "./normalize.ts";
 import type { Exclusion } from "./preferences.ts";
 
+export interface StartupTool { name: string; description?: string; parameters?: unknown }
 export interface StartupMessage {
   role: string;
   customType?: string;
   timestamp?: number;
   content?: unknown;
   sections?: Record<string, string | null>;
-  toolsAdded?: { name: string; description?: string }[];
+  toolsAdded?: StartupTool[];
 }
 export interface Branch {
   id: string;
   label: string;
   raw: string;
   /** Projected declaration; raw and exclusion identity always retain the original. */
-  override?: { description: string; chars: number };
+  override?: { description: string; chars: number; parameters?: unknown };
   source: string;
   exclusion: Exclusion;
   children: Branch[];
@@ -186,7 +187,7 @@ function customTrees(messages: StartupMessage[]): Map<StartupMessage, Branch> {
   return roots;
 }
 
-export function branches(messages: StartupMessage[], descriptions?: Map<string, string>): Branch[] {
+export function branches(messages: StartupMessage[], override?: (tool: StartupTool) => StartupTool): Branch[] {
   const result: Branch[] = [];
   const custom = customTrees(messages);
   for (const message of messages) {
@@ -198,8 +199,11 @@ export function branches(messages: StartupMessage[], descriptions?: Map<string, 
       const raw = JSON.stringify(tool);
       const exclusion = { source: `tool:${tool.name}`, text: raw, occurrence: 0, count: 1 };
       const node: Branch = { id: hash(exclusionKey(exclusion)), label: `tool: ${quote(tool.name)}`, raw, source: exclusion.source, exclusion, children: [] };
-      const description = descriptions?.get(tool.name);
-      if (description !== undefined) node.override = { description, chars: JSON.stringify({ ...tool, description }).length };
+      const changed = override?.(tool);
+      if (changed && changed !== tool) node.override = {
+        description: changed.description ?? "", chars: JSON.stringify(changed).length,
+        parameters: changed.parameters !== tool.parameters ? changed.parameters : undefined,
+      };
       result.push(node);
     }
   }

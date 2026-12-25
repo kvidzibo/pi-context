@@ -79,7 +79,8 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
       if (root.override) {
         item.override = overrideCost(root.override.chars, root.raw.length);
         item.preview = "Override · " + tokens(root.raw.length) + " → " + tokens(root.override.chars) + " tokens\n\n" + root.override.description;
-        item.hint = "Description overridden. v reads the original.";
+        if (root.override.parameters) item.preview += "\n\nCompact parameters\n" + JSON.stringify(root.override.parameters, null, 2);
+        item.hint = "Tool override. v reads the original.";
       }
     }
     declarations.set(item, root.exclusion);
@@ -101,7 +102,7 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
       chars, state: restore ? "off" : included.length < children.length ? "mixed" : "on",
       override: overrides.length ? overrideCost(chars, originalChars) : undefined,
       preview: overrides.length ? overrides.map(child => child.label + " · " + child.preview).join("\n\n") : undefined,
-      hint: overrides.length ? "Description overrides. Expand to inspect tools. v reads the originals." : undefined,
+      hint: overrides.length ? "Tool overrides. Expand to inspect tools. v reads the originals." : undefined,
       spaceLabel: restore ? "restore tools" : "exclude tools",
       space: disabled && (() => {
         for (const child of children) {

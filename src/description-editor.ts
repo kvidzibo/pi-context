@@ -11,9 +11,11 @@ export async function editDescription(ctx: ExtensionCommandContext, item: Item, 
   // Mirror the native editor's line ending and tab normalization for equality and reset.
   const display = (s: string) => s.replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n").map(terminalSafe).join("\n");
   const original = display(tool.description);
-  const current = display(descriptionFor(tool, preset.descriptions ?? []) ?? tool.description);
+  const description = descriptionFor(tool, preset.descriptions ?? []) ?? tool.description;
+  const current = display(description);
   const size = (text: string) => JSON.stringify(text).length;
-  const fixed = item.raw.length - size(tool.description);
+  // Parameter compaction is independent of editing or restoring the description.
+  const fixed = item.chars! - size(description);
   const result = await ctx.ui.custom<{ text: string; save: boolean } | undefined>((tui, theme, keys, done) => {
     const accent = (s: string) => theme.fg("accent", s);
     const muted = (s: string) => theme.fg("muted", s);
@@ -40,7 +42,7 @@ export async function editDescription(ctx: ExtensionCommandContext, item: Item, 
         const right = split ? inner - 5 - left : inner;
         const edges = border.render(width);
         const value = editor.getExpandedText();
-        const chars = value === original ? item.raw.length : fixed + size(value);
+        const chars = fixed + size(value === original ? tool.description : value);
         const delta = Math.ceil(chars / 4) - Math.ceil(item.raw.length / 4);
         const total = panel.startupChars! - item.chars! + chars;
         const status = !validDescription(value) && value !== original ? warn("Enter a description or restore the original.")
