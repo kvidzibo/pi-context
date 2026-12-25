@@ -1309,6 +1309,18 @@ test("only clicks on the rendered context meters dispatch the Live tab", async t
   assert.ok(click(start, 2, start + 20)?.handled);
   assert.ok(click(1, 1)?.handled);
   assert.deepEqual(app.requests, Array(5).fill("/pi-context live"));
+
+  // A later extension can wrap Pi's footer, insert a UUID row and compact the usage.
+  const wrapped = Object.create(native);
+  wrapped.render = () => ["cwd", "uuid", "stats", "Min \u2063118.5k\u2063 │ Review"];
+  app.footer.clear();
+  app.footer.addChild(wrapped);
+  assert.equal(click(4, 2), undefined);
+  assert.equal(click(3, 3), undefined);
+  assert.equal(click(10, 3), undefined);
+  assert.ok(click(4, 3)?.handled);
+  assert.ok(click(9, 3)?.handled);
+  assert.deepEqual(app.requests, Array(7).fill("/pi-context live"));
   app.previewKeys("\t");
   await Promise.all([app.command("live"), app.command("live")]);
   assert.equal(app.menus.length, 2, "a second click during setup must not open a second menu");
@@ -1318,6 +1330,18 @@ test("only clicks on the rendered context meters dispatch the Live tab", async t
   assert.match(app.menus[2], /\[Presets\]/, "the menu can be reopened after closing");
   await app.emit("session_shutdown");
   assert.equal(native.handleMouse, undefined);
+
+  // The opposite installation order must not disable either target.
+  const prior = (event: TuiMouseEvent) => event.x === 14 ? { handled: true } : undefined;
+  wrapped.handleMouse = prior;
+  const meter = createFooter(join(dir, "context-settings.json"));
+  let opens = 0;
+  const widget = meter.clicks({ children: [app.editorSlot, new Container(), app.footer] } as any, () => opens++);
+  for (const x of [4, 14]) assert.ok(wrapped.handleMouse({ type: "click", x, y: 3, button: "left", width: 50 })?.handled);
+  assert.equal(opens, 1);
+  assert.ok("dispose" in widget);
+  widget.dispose();
+  assert.equal(wrapped.handleMouse, prior);
 });
 
 test("bottom bar toggles persist independently of presets and update live usage on Default", async t => {
