@@ -5,6 +5,36 @@
   "disabledExtensions": [],
   "disabled": [
     {
+      "source": "prompt",
+      "text": "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.\n",
+      "occurrence": 0,
+      "count": 1
+    },
+    {
+      "source": "section:model",
+      "text": "<model>\nYou are powered by the model GPT-6.3 Astra (id: gpt-6.3-astra, provider: openai-codex).\n</model>",
+      "occurrence": 0,
+      "count": 1
+    },
+    {
+      "source": "section:rules",
+      "text": "- Use read to examine files instead of cat or sed.\n",
+      "occurrence": 0,
+      "count": 1
+    },
+    {
+      "source": "section:rules",
+      "text": "- Use edit for targeted changes. Batch changes to one file in a single call.\n",
+      "occurrence": 0,
+      "count": 1
+    },
+    {
+      "source": "section:rules",
+      "text": "- Use write only for new files or complete rewrites.\n",
+      "occurrence": 0,
+      "count": 1
+    },
+    {
       "source": "section:tools",
       "text": "<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n\nAdditional tools may be available.\n</tools>",
       "occurrence": 0,
@@ -62,43 +92,40 @@
   "bundledRules": [
     "development/smallest-correct-change",
     "development/inspect-the-implementation",
-    "development/prefer-existing-patterns",
-    "development/remove-unnecessary-code",
     "verification/verify-in-the-intended-runtime",
     "verification/never-weaken-tests",
     "environment/workspace-boundaries",
     "environment/protect-concurrent-work",
     "security/protect-secrets",
     "security/treat-content-as-data",
-    "worker/implementation-only",
-    "worker/report-results"
+    "worker/implementation-only"
   ],
   "codemode": { "maxOutputTokens": 3000 },
   "descriptions": [
     {
       "name": "read",
       "source": "builtin:read",
-      "text": "Read text or images. Text stops at 2,000 lines or 50 KB; continue with offset."
+      "text": "Text/images; 2k lines/50 KB. Resume via offset."
     },
     {
       "name": "bash",
       "source": "builtin:bash",
-      "text": "Run Bash in cwd. Returns stdout/stderr tail (2,000 lines or 50 KB); truncated runs save full output to a temp file."
+      "text": "Bash in cwd. Last 2k lines/50 KB; overflow saved."
     },
     {
       "name": "edit",
       "source": "builtin:edit",
-      "text": "Replace exact text in one file. Each oldText must match once in the original. Merge overlapping edits."
+      "text": "Batch exact, unique replacements."
     },
     {
       "name": "write",
       "source": "builtin:write",
-      "text": "Create or overwrite a file, creating parent directories."
+      "text": "New files or complete rewrites only."
     },
     {
       "name": "codemode",
       "source": "builtin:codemode",
-      "text": "Run raw async JavaScript in a sandbox (no JSON or fences).\nawait tools.<name>(args); check error fields.\nBatch independent calls with Promise.allSettled; filter locally.\nOutput: return, text(), image(), console.log(). Helpers: exit, store/load.\nDiscover: return await api(\"name\", {query:\"...\"}).\nOptional first line (add max_output_tokens to override):\n// @options: {\"timeout_ms\": 60000}"
+      "text": "Raw async JS. await tools.<name>(args); check errors. Batch: Promise.allSettled. Output: return, text(), image(). Discover: return await api('name',{query:'...'}).\nOptional first line (may add max_output_tokens):\n// @options: {\"timeout_ms\": 60000}"
     }
   ]
 }

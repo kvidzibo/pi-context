@@ -125,9 +125,9 @@ Each estimate projects startup for the **same current model and project**, inclu
 
 **[Bundled · Minimal](presets/minimal.json)** keeps Pi’s Codemode batching rule and enables development rules including **automatic local merges, version bumps, pushes and PR creation**. It also skips two known summaries with Review and Pinote, one including Pi Child. Your tool list and Pi version affect savings; Minimal can be larger than Default.
 
-**[Bundled · Worker](presets/worker.json)** adds rules for [implementation workers](#agent-presets) covering scope, verification, concurrent work and security. It skips the stock Pi documentation block, Bash examples, `PI_*` hint, path formatting reminder and repeated guidance on edit matching, Codemode batching and brevity. Changed docs stay visible.
+**[Bundled · Worker](presets/worker.json)** adds rules for [implementation workers](#agent-presets) covering scope, verification, concurrent work and security. It skips Pi’s stock preamble, docs, redundant tool guidance and the exact OpenAI Codex GPT-6.3 Astra identification. Other model names and changed text stay visible.
 
-The [Worker rules](instructions/worker.md) ask the child to report results and leave delegation, worktrees, commits, review, pushes, PRs and merges to the parent. These are prompt instructions, not permission controls.
+The [Worker scope rule](instructions/worker.md) leaves delegation, worktrees, commits, pushes, PRs and merges to the parent. These are instructions, not permission controls. Pi Child supplies reporting guidance; for other launchers, enable **Worker → Report results** if needed.
 
 **Bundled · Reviewer** ships in [presets/reviewer.json](presets/reviewer.json) for [pi-review](#dedicated-pi-review-preset). It omits global AGENTS.md and includes no implementation, delegation or Git automation rules. **Customize** it to toggle individual [checks](instructions/reviewer.md) under **Instructions → Reviewer**.
 

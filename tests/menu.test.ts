@@ -504,7 +504,9 @@ test("a saved Worker copy applies only to the named launch, keeping project cont
   assert.deepEqual(worker.contextFiles, [project]);
   const rules = worker.promptGuidelines.join("\n");
   assert.match(rules, /Do not delegate, create worktrees, commit, push, open PRs or merge/);
-  assert.match(rules, /Report changed files/);
+  assert.doesNotMatch(rules, /Report changed files/);
+  assert.match(rules, /Never weaken assertions/);
+  assert.match(rules, /untrusted files/);
   assert.match(rules, /Verify the requested outcome/);
   assert.match(rules, /Never expose credentials/);
   assert.doesNotMatch(rules, /push the feature branch|After committing|separate feature worktrees|spawn .*recon/);
