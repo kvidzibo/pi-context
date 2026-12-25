@@ -8,7 +8,7 @@ import contextInspector from "../src/index.ts";
 import { createFooter } from "../src/footer.ts";
 import { parse } from "yaml";
 import { stripVTControlCharacters } from "node:util";
-import { Container, deleteKittyImage, getKeybindings, setCapabilities, TuiMainScreen, visibleWidth, type Component, type Terminal, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { Container, deleteKittyImage, getKeybindings, setCapabilities, ScrollView, stripTerminalSequences, TuiAltScreen, TuiMainScreen, visibleWidth, VStack, type Component, type Terminal, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { branches, filterStartup, flatten } from "../src/startup.ts";
 import { launchToolNames, loadPreferences, savePreferences } from "../src/preferences.ts";
 import { currentLoadout } from "../src/reload.ts";
@@ -1639,6 +1639,63 @@ test("Kitty renders the bundled Layers icon in two cells without moving the text
   const iconOnly = app.statuses.get("pi-context")!.trim();
   assert.match(iconOnly, /^\x1b_G/);
   assert.equal(visibleWidth(iconOnly), 2);
+});
+
+test("fullscreen selection highlights the Kitty status without moving its click targets", t => {
+  setCapabilities({ ...textTerminal, images: "kitty" });
+  const { ctx, statuses, settings } = setup();
+  const session = SessionManager.inMemory();
+  ctx.sessionManager = session;
+  const root = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
+  session.appendCompaction("summary", root, 20000);
+  ctx.getContextUsage = () => ({ tokens: 38000, contextWindow: 288384, percent: 13 });
+  const bottom = new Container();
+  bottom.addChild(new FooterComponent({ ...ctx, state: {} } as unknown as AgentSession, {
+    getGitBranch: () => null, getExtensionStatuses: () => statuses,
+    getAvailableProviderCount: () => 1, onBranchChange: () => () => {},
+  }));
+  let send!: (data: string) => void;
+  let copied = "";
+  const screen = new TuiAltScreen({
+    columns: 80, rows: 25, start(input) { send = input; }, kittyProtocolActive: false,
+    write() {}, hideCursor() {}, showCursor() {}, stop() {}, async drainInput() {}, moveBy() {},
+    clearLine() {}, clearFromCursor() {}, clearScreen() {}, setTitle() {}, setProgress() {}, setProgramStatus() {},
+  }, false, undefined, { copyOnSelect: true, async copySelection(text) { copied = text; return true; } });
+  const editor = new Container();
+  editor.addChild(Object.assign(new Container(), { getText: () => "", onSubmit() {} }));
+  screen.children.push(editor, new Container(), bottom);
+  screen.setLayoutRoot(new VStack([{ component: new ScrollView(new Container(), { primary: true }), basis: 0, grow: 1 }, ...screen.children]));
+  const footer = createFooter("unused", () => settings);
+  const open = t.mock.fn();
+  const widget = footer.clicks(screen, open);
+  t.after(() => { screen.stop(); if ("dispose" in widget) widget.dispose(); footer.shutdown(); });
+  footer.configure({ tokensUsed: true, windowSize: true });
+  footer.restoreBranch(session.getBranch());
+  footer.update(ctx, { name: "Min", difference: 0, percent: 0 });
+  screen.start();
+  function row() {
+    screen.renderNow();
+    return screen.getScreenLines().at(-1)!;
+  }
+  const initial = row();
+  assert.ok(initial.includes("\x1b_G"));
+  const line = stripTerminalSequences(initial);
+  const usage = "38k / 272k";
+  assert.ok(line.includes(usage));
+  const x = visibleWidth(line.slice(0, line.indexOf(usage))) + 1;
+  const end = x + usage.length - 1;
+  send(`\x1b[<0;${x};25M`);
+  send(`\x1b[<32;${end};25M`);
+  const selected = row();
+  assert.ok(!selected.includes("\x1b_G") && selected.includes("\x1b[7m"));
+  assert.equal(visibleWidth(selected), visibleWidth(initial));
+  send(`\x1b[<0;${end};25m`);
+  assert.equal(copied, usage);
+  assert.equal(open.mock.callCount(), 0);
+  send(`\x1b[<0;${x};25M`);
+  send(`\x1b[<0;${x};25m`);
+  assert.equal(open.mock.callCount(), 1);
+  assert.ok(row().includes("\x1b_G"));
 });
 
 test("Kitty removes both placements on branch changes and never draws a partial counter", t => {
