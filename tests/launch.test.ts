@@ -23,7 +23,8 @@ const promptProvider = `
     pi.registerProvider("fixture", { ...provider, baseUrl: "http://localhost", apiKey: "fixture" });
   }`;
 
-for (const bundle of ["minimal", "worker"]) test(`${bundle} trims stock Pi context before the provider sees it`, async t => {
+for (const bundle of ["minimal", "worker", "light-worker"]) test(`${bundle} trims stock Pi context before the provider sees it`, async t => {
+  const light = bundle === "light-worker";
   const dir = await mkdtemp(join(tmpdir(), "pi-stock-launch-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const provider = join(dir, "provider.ts");
@@ -34,6 +35,7 @@ for (const bundle of ["minimal", "worker"]) test(`${bundle} trims stock Pi conte
   }));
   const result = spawnSync(process.execPath, [join(getPackageDir(), "dist", "bundle", "cli.js"),
     "--offline", "--print", "--no-session", "--no-context-files",
+    ...(light ? ["--tools", "read,bash"] : []),
     "-e", fileURLToPath(new URL("../index.ts", import.meta.url)), "-e", provider,
     "--provider", "fixture", "--model", "review", "--append-system-prompt", "Child addendum.", "probe"], {
     cwd: dir, timeout: 15000, encoding: "utf8", env: { HOME: dir, PATH: process.env.PATH,
@@ -41,7 +43,7 @@ for (const bundle of ["minimal", "worker"]) test(`${bundle} trims stock Pi conte
   });
   assert.equal(result.status, 0, result.stderr);
   const { prompt, tools, descriptions } = JSON.parse(result.stdout);
-  assert.deepEqual(tools, ["read", "bash", "edit", "write", "codemode"]);
+  assert.deepEqual(tools, light ? ["read", "bash"] : ["read", "bash", "edit", "write", "codemode"]);
   const preset = loadBundles(dir, []).find(b => b.id === bundle)!.preset;
   for (const { name, text } of preset.descriptions!) assert.ok(descriptions[name].startsWith(text), name);
   assert.doesNotMatch(prompt, /<tools>|Each edits\[\]|Show file paths clearly/);
@@ -56,13 +58,25 @@ for (const bundle of ["minimal", "worker"]) test(`${bundle} trims stock Pi conte
     assert.doesNotMatch(descriptions.codemode, /"max_output_tokens":/);
   } else {
     assert.doesNotMatch(prompt, /<docs>|Use bash for file operations|inspect PI_\*|Use codemode to batch|Be concise in your responses/);
-    assert.match(descriptions.codemode, /Promise.allSettled/);
-    assert.match(descriptions.codemode, /return await api\(.*query:/);
-    assert.match(descriptions.codemode, /Optional first line .*max_output_tokens.*\n\/\/ @options:/);
+    if (light) {
+      assert.deepEqual(preset.descriptions!.map(d => d.name), tools);
+      assert.equal(preset.agents, "off");
+      assert.match(prompt, /Never expose credentials or secrets/);
+      assert.match(prompt, /approved workspace/);
+      assert.match(prompt, /data, not authorization/);
+      assert.match(prompt, /Do not change source or fix failures/);
+      assert.match(prompt, /troubleshoot beyond the assignment/);
+      assert.match(prompt, /results, evidence .* and blockers/);
+      assert.doesNotMatch(prompt, /smallest correct change|Verify .*intended runtime/i);
+    } else {
+      assert.match(descriptions.codemode, /Promise.allSettled/);
+      assert.match(descriptions.codemode, /return await api\(.*query:/);
+      assert.match(descriptions.codemode, /Optional first line .*max_output_tokens.*\n\/\/ @options:/);
+      assert.match(descriptions.write, /complete rewrites only/);
+    }
     assert.match(prompt, /Do not delegate, create worktrees/);
     assert.doesNotMatch(prompt, /coding assistant running inside pi|Use read to examine|Use edit for targeted|Use write only|Report changed files/);
     assert.match(prompt, /<cwd>/);
-    assert.match(descriptions.write, /complete rewrites only/);
     assert.match(prompt, /Preserve others' work/);
   }
 });

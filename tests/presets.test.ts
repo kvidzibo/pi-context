@@ -84,6 +84,14 @@ test("portable presets retain exact extension and Pi identities without local as
   }
 });
 
+test("implementation and light reports are mutually exclusive Worker options", () => {
+  const light = loadBundles("/agent", []).find(b => b.id === "light-worker")!.preset;
+  const report = "worker/report-results";
+  assert.deepEqual(bundledTexts([report]), ["Report changed files, checks run, results and blockers concisely."]);
+  assert.ok(validPresets([light]));
+  assert.equal(validPresets([{ ...light, bundledRules: [...light.bundledRules!, report] }]), false);
+});
+
 test("Worker trims only stock identities and tool summaries; private text stays local", () => {
   const worker = loadBundles("/agent", []).find(b => b.id === "worker")!.preset;
   const identities = worker.disabled.filter(d => d.source === "prompt" || d.source === "section:model");
@@ -186,7 +194,9 @@ test("legacy assignments become linked locals only on an explicit catalog save",
   const dir = await mkdtemp(join(tmpdir(), "pi-assignments-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "context-settings.json");
-  const bundledModels = { minimal: ["test/model", "/agent/other"], reviewer: ["/agent/old"], worker: ["fixture/worker"] };
+  const bundledModels = {
+    minimal: ["test/model", "/agent/other"], reviewer: ["/agent/old"], worker: ["fixture/worker"], "light-worker": ["fixture/light"],
+  };
   const locals = [{ ...preset(), name: "MiNiMaL" }, { ...preset(), name: "MINIMAL (2)", models: [] }];
   const contents = JSON.stringify({ version: 1, disabled: [], presets: locals, bundledModels });
   await writeFile(path, contents);
@@ -194,7 +204,7 @@ test("legacy assignments become linked locals only on an explicit catalog save",
   assert.equal(await readFile(path, "utf8"), contents);
   const copies = catalog.presets.filter(p => p.link);
   const templates = catalog.presets.filter(p => catalog.bundles.has(p.name));
-  assert.equal(copies.length, 3);
+  assert.equal(copies.length, 4);
   for (const { id, preset: base } of loadBundles(dir, [])) {
     const name = id === "minimal" ? "minimal (3)" : id;
     assert.deepEqual(templates.find(p => p.name === base.name), base);
