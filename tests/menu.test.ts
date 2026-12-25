@@ -1347,7 +1347,7 @@ test("only clicks on the rendered context meters dispatch the Live tab", async t
 });
 
 function footerText(text: string) {
-  return stripVTControlCharacters(text).replaceAll("\u00a0", " ").replaceAll("\u2060", "");
+  return stripVTControlCharacters(text).replaceAll("\u00a0", " ").replaceAll("\u2060", "").replaceAll("\u2062", "");
 }
 
 test("Pi keeps whole-k token counts aligned through digit changes and compaction", t => {
@@ -1400,7 +1400,7 @@ test("the footer counts only saved compactions on the active branch, even withou
   const app = setup(dir);
   const session = SessionManager.inMemory();
   app.ctx.sessionManager = session;
-  const status = () => app.statuses.get("pi-context");
+  const status = () => app.statuses.has("pi-context") ? footerText(app.statuses.get("pi-context")!) : undefined;
   const root = session.appendMessage({ role: "user", content: "first", timestamp: 1 });
   await app.emit("session_start");
   assert.equal(status(), undefined);
@@ -1653,7 +1653,7 @@ test("Kitty removes both placements on branch changes and never draws a partial 
   tui.addChild(new Container());
   tui.addChild(new Container());
   const bottom = new Container();
-  bottom.addChild(native);
+  bottom.addChild({ render: () => ["custom footer"], invalidate() {} });
   tui.addChild(bottom);
   const footer = createFooter("unused", () => settings);
   const widget = footer.clicks(tui, () => {});
@@ -1661,6 +1661,9 @@ test("Kitty removes both placements on branch changes and never draws a partial 
   const preset = { name: "Minimal", difference: 0, percent: 0 };
   footer.restoreBranch(session.getBranch());
   footer.update(ctx, preset);
+  assert.deepEqual(bottom.render(80), ["custom footer"]);
+  bottom.clear();
+  bottom.addChild(native);
   tui.draw();
   const ids = [...output.matchAll(/\x1b_G[^;]*,i=(\d+),w=80,h=76,x=(\d+);/g)];
   assert.deepEqual(ids.map(m => m[2]), ["0", "80"]);
@@ -1673,13 +1676,25 @@ test("Kitty removes both placements on branch changes and never draws a partial 
     footer.update(ctx, preset);
     const end = visibleWidth(statuses.get("pi-context")!);
     for (let width = end - 2; width < end + 3; width++) {
-      const line = native.render(width)[2];
+      const line = bottom.render(width)[2];
       assert.ok(!line.includes("x=80;"), "no Press placement without both digits");
       assert.ok(visibleWidth(line) <= width);
     }
-    const complete = native.render(end + 3)[2];
+    const complete = bottom.render(end + 3)[2];
     assert.ok(complete.includes("x=80;") && complete.includes(" 12"));
   }
+
+  output = "";
+  statuses.set("aaa", "\x1b_Ga=p,i=1234,c=1,r=1;\x1b\\\u00a0\u2060");
+  footer.update(ctx);
+  tui.draw();
+  assert.ok(output.includes(deleteKittyImage(Number(ids[0][1]))));
+  assert.ok(output.includes("i=1234") && !output.includes("x=80;"));
+  assert.ok(footerText(output).includes("󰡍  12"));
+  statuses.delete("aaa");
+  footer.configure();
+  footer.update(ctx, preset);
+  tui.draw();
 
   output = "";
   session.branch(root);
@@ -1689,6 +1704,28 @@ test("Kitty removes both placements on branch changes and never draws a partial 
   tui.draw();
   assert.ok(output.includes(deleteKittyImage(Number(ids[0][1]))));
   assert.ok(!output.includes("x=80;"));
+});
+
+test("native text footer omits a truncated Press glyph and partial digits", t => {
+  const { ctx, statuses, settings } = setup();
+  ctx.ui.theme.fg = (_color: string, text: string) => "\x1b[33m" + text + "\x1b[39m";
+  const session = SessionManager.inMemory();
+  ctx.sessionManager = session;
+  const root = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
+  for (let i = 0; i < 12; i++) session.appendCompaction("summary", root, 20000);
+  const bottom = new Container();
+  bottom.addChild(new FooterComponent({ ...ctx, state: {} } as unknown as AgentSession, {
+    getGitBranch: () => null, getExtensionStatuses: () => statuses,
+    getAvailableProviderCount: () => 1, onBranchChange: () => () => {},
+  }));
+  const footer = createFooter("unused", () => settings);
+  const widget = footer.clicks({ children: [new Container(), new Container(), bottom] } as any, () => {});
+  t.after(() => { if ("dispose" in widget) widget.dispose(); footer.shutdown(); });
+  footer.restoreBranch(session.getBranch());
+  footer.update(ctx);
+  statuses.set("zzz", "another extension");
+  for (const width of [4, 5, 6]) assert.equal(footerText(bottom.render(width)[2]), "...");
+  assert.equal(footerText(bottom.render(7)[2]), "󰡍 12...");
 });
 
 test("presets open first and split preview and tab navigation share selection", async t => {

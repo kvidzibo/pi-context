@@ -41,6 +41,8 @@ function kittyIcons() {
   return { layers: upload(0), press: upload(80), second: `\x1b_Ga=p,${placement},x=80;\x1b\\` };
 }
 
+// Prefix the text fallback with an invisible marker so neighboring glyphs are untouched.
+const pressGlyph = "\u2062󰡍";
 // Reserve two cells without advancing twice. The word joiner protects them from trim().
 const iconCells = "\u00a0\u00a0\u2060";
 
@@ -48,7 +50,10 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
   let show = footerDefaults;
   let preset: PresetStatus | undefined;
   let icons: ReturnType<typeof kittyIcons> | undefined;
-  let press = "";
+  let counter = "";
+  let placement = "";
+  let textPress = "";
+  let textLayers = "";
   let compactions = 0;
   function restoreBranch(branch: readonly SessionEntry[]) {
     compactions = branch.filter(entry => entry.type === "compaction").length;
@@ -121,18 +126,14 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     // Usage can cross the threshold before Pi compacts. Allow for the whole window.
     const countWidth = context ? Math.max(4, wholeK(context.contextWindow).length) : 4;
     for (const key of footerKeys) if (!show[key]) v[key] = "";
-    press = "";
-    if ((v.icon || v.compactions) && getCapabilities().images === "kitty") {
-      icons ??= kittyIcons();
-      if (v.icon) v.icon = icons.layers + iconCells;
-      if (v.compactions) {
-        press = v.icon ? icons.second : icons.press;
-        v.compactions = press + iconCells + " " + v.compactions;
-      }
-    } else {
-      if (v.icon) v.icon = theme.fg("warning", v.icon);
-      if (v.compactions) v.compactions = theme.fg("warning", "󰡍") + " " + v.compactions;
-    }
+    textLayers = v.icon && theme.fg("warning", v.icon);
+    textPress = v.compactions && theme.fg("warning", pressGlyph);
+    const kitty = (v.icon || v.compactions) && getCapabilities().images === "kitty"
+      ? icons ??= kittyIcons() : undefined;
+    placement = kitty && v.compactions ? (v.icon ? kitty.second : kitty.press) : "";
+    const press = placement ? placement + iconCells : textPress;
+    if (v.icon) v.icon = kitty ? kitty.layers + iconCells : textLayers;
+    counter = v.compactions && press + " " + v.compactions;
     const delta = pair(v.tokenDelta, v.percentDelta);
     const color = !preset?.difference ? "muted" : preset.difference < 0 ? "success" : "warning";
     const startup = [v.icon, v.preset, delta && theme.fg(color, delta)].filter(Boolean).join(" ");
@@ -144,9 +145,33 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     const percent = v.percentUsed && theme.fg("accent", v.percentUsed.padStart(6, "\u00a0"));
     const usage = [bar, pair(count, percent)].filter(Boolean).join(" ");
     const meter = clickable && usage ? marker + usage + marker : usage;
-    const status = [startup, meter, v.compactions].filter(Boolean).join(" ");
+    const status = [startup, meter, counter].filter(Boolean).join(" ");
     // Without a preset or click marker, protect leading padding from Pi's trim().
     ctx.ui.setStatus("pi-context", status.startsWith("\u00a0") ? "\u2060" + status : status || undefined);
+  }
+
+  // Pi truncates the combined row after joining extensions. Remove an incomplete
+  // counter, including any retained image command, while keeping Pi's ellipsis.
+  function finishRow(line: string) {
+    if (counter) {
+      const token = placement || pressGlyph;
+      const start = line.indexOf(token);
+      if (start >= 0) {
+        const tail = line.slice(start + token.length);
+        const expected = counter.slice(counter.indexOf(token) + token.length);
+        if (!tail.startsWith(expected)) {
+          // Pi may drop the glyph's closing color code along with the count.
+          line = line.slice(0, start) + tail.replace(/^((?:\x1b\[[\d;]*m)*)[\u00a0\u2060 \d]*/, "$1");
+        }
+      }
+    }
+    // Another extension may own the only image ID Pi will clean up on this row.
+    // Use text in our two-cell slots rather than emitting untracked placements.
+    const image = line.indexOf("\x1b_G");
+    if (!icons || image < 0 || line.startsWith(icons.layers, image) || line.startsWith(icons.press, image)) return line;
+    return line.replace(icons.layers + "\u00a0", textLayers)
+      .replace(icons.press + iconCells, textPress + "\u00a0")
+      .replace(icons.second + iconCells, textPress + "\u00a0");
   }
 
   // setStatus only accepts text. Use a zero-row widget to find Pi's mounted footer
@@ -156,24 +181,19 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     // Pi's dock ends with the editor slot, below-editor widgets and the footer.
     const [editor, , bottom] = tui.children.slice(-3);
     if (!(editor instanceof Container) || !(bottom instanceof Container)) return widget;
-    const footer: Component | undefined = bottom.children.find(child => child instanceof FooterComponent);
-    if (!footer) return widget;
-
-    // Pi truncates the combined status row, potentially keeping the zero-width
-    // Kitty command but dropping part of its cells or count. Omit that fragment.
-    const previousRender = footer.render;
-    function renderFooter(this: Component, width: number) {
+    // The slot survives custom footers being installed and removed.
+    const previousRender = bottom.render;
+    function renderFooter(this: Container, width: number) {
       const lines = previousRender.call(this, width);
-      if (!press) return lines;
-      return lines.map(line => {
-        const start = line.indexOf(press);
-        if (start < 0) return line;
-        const tail = line.slice(start + press.length);
-        if (tail.startsWith(iconCells + " " + compactions)) return line;
-        return line.slice(0, start) + tail.replace(/^[\u00a0\u2060 \d]*/, "");
-      });
+      return this.children.some(child => child instanceof FooterComponent) ? lines.map(finishRow) : lines;
     }
-    footer.render = renderFooter;
+    bottom.render = renderFooter;
+    function restoreRender() {
+      if (bottom.render === renderFooter) bottom.render = previousRender;
+    }
+    const footer: Component | undefined = bottom.children.find(child => child instanceof FooterComponent);
+    if (!footer) return { ...widget, dispose: restoreRender };
+
     const previous = footer.handleMouse;
     const handleMouse: NonNullable<Component["handleMouse"]> = event => {
       const result = previous?.call(footer, event);
@@ -212,7 +232,7 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
       ...widget,
       dispose() {
         clickable = false;
-        if (footer.render === renderFooter) footer.render = previousRender;
+        restoreRender();
         if (footer.handleMouse !== handleMouse) return;
         if (previous) footer.handleMouse = previous;
         else delete footer.handleMouse;
