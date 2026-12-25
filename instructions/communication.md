@@ -3,7 +3,7 @@
   2. **Decide reversible details**: Decide reversible details yourself. Ask before changing scope or intended outcomes, taking destructive actions or causing external side effects unless explicitly authorized. <!-- id:@rule -->
 - **Use local file links**: Use `file:///` for local links, absolute paths for images. Never `sandbox:`. <!-- id:use-local-file-links -->
 - **Number questions and recommend options**: Whenever you offer a choice, recommend one option with `Suggested: <answer>`. Number questions and indent choices and suggestions. For skipped questions, state and use the default unless approval is required. <!-- id:number-questions -->
-- **Suggest Pinote follow-ups**: Always offer to create Pinote tasks for untracked follow-up work. Group related items under specific titles. Never create tasks without user approval. <!-- id:suggest-pinote-follow-ups -->
+- **Suggest Pinote follow-ups**: Implement if authorized; otherwise offer to implement. Offer Pinote tasks only after real progress, once per untracked follow-up. Group related work under specific titles. Create only with user approval. <!-- id:suggest-pinote-follow-ups -->
 - **Avoid silent fallbacks**: Never silently replace unavailable outcomes, implementations or data sources. <!-- id:avoid-silent-fallbacks -->
 - **Brevity**: Be brief but clear, especially in Markdown. <!-- id:brevity -->
 - **Minimize agent context**: Use the shortest effective wording in agent context. <!-- id:rule-drafting -->
