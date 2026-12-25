@@ -347,6 +347,15 @@ test("unknown, malformed or conflicting bundle assignments do not hide locals or
   }
 });
 
+test("the retired Pinote rule stays inert in saved presets without invalidating other rules", () => {
+  const retired = "communication/suggest-pinote-follow-ups";
+  const active = "communication/number-questions";
+  const bundledRules = [retired, active];
+  assert.ok(validPresets([{ ...preset(), bundledRules }]));
+  assert.deepEqual(bundledTexts(bundledRules), bundledTexts([active]));
+  assert.equal(validPresets([{ ...preset(), bundledRules: [retired, retired] }]), false);
+});
+
 test("preset writes retain global preferences and reject conflicting edits or unsafe files", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-presets-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
