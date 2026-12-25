@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from "node:util";
-import { FooterComponent, type ContextUsage, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { FooterComponent, SettingsManager, type CompactionSettings, type ContextUsage, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { allocateImageId, Container, encodeKitty, getCapabilities, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
 import type { startupDelta } from "./controls.ts";
 import { layersPng } from "./layers.ts";
@@ -13,30 +13,26 @@ const fields: Record<keyof FooterSettings, [string, string]> = {
   tokenDelta: ["Token change", "Estimated startup tokens added or saved compared with Default."],
   percentDelta: ["Percentage change", "Startup token change as a percentage of Default."],
   tokensUsed: ["Tokens used", "Tokens currently in context, not the total spent in this session."],
-  windowSize: ["Window size", "Maximum context size for the current model."],
-  percentUsed: ["Percentage used", "Share of the current model’s context window in use."],
-  usageBar: ["Usage bar", "Show how much of the context window is in use."],
+  windowSize: ["Context limit", "Auto-compaction threshold, or the full window when no positive threshold applies."],
+  percentUsed: ["Percentage used", "Share of the context limit in use."],
+  usageBar: ["Usage bar", "Show how much of the context limit is in use."],
 };
 const signed = (n: number) => (n < 0 ? "−" : n > 0 ? "+" : "") + Math.abs(n).toLocaleString("en-US");
 const wholeK = (n: number) => n < 1000 ? String(n) : Math.round(n / 1000) + "k";
 const pair = (a: string, b: string) => a && b ? `${a} (${b})` : a || b;
 
-function values(preset?: PresetStatus, usage?: ContextUsage) {
-  const percent = usage?.percent;
-  const filled = percent == null ? 0 : Math.max(0, Math.min(12, Math.round(percent * 12 / 100)));
-  return {
-    icon: preset ? "󰌨" : "",
-    preset: preset?.name ?? "",
-    tokenDelta: preset ? signed(preset.difference) + " tok" : "",
-    percentDelta: preset?.percent == null ? "" : signed(preset.percent) + "%",
-    tokensUsed: usage?.tokens == null ? "" : wholeK(usage.tokens),
-    windowSize: usage ? wholeK(usage.contextWindow) : "",
-    percentUsed: percent == null ? "" : percent.toFixed(1) + "%",
-    usageBar: percent == null ? "" : "━".repeat(filled) + "·".repeat(12 - filled),
-  };
+function contextLimit(window: number, model: ExtensionContext["model"], compaction?: CompactionSettings) {
+  try {
+    // Let Pi resolve its defaults and the active model's overrides.
+    const { enabled, reserveTokens } = SettingsManager.inMemory({ compaction }).getCompactionSettings(model);
+    return enabled && reserveTokens < window ? window - reserveTokens : window;
+  } catch {
+    // Invalid compaction settings must not break the footer.
+    return window;
+  }
 }
 
-export function createFooter(settingsPath: string) {
+export function createFooter(settingsPath: string, getSettings: ExtensionAPI["getSettings"]) {
   let show = footerDefaults;
   let preset: PresetStatus | undefined;
   let layersImage: string | undefined;
@@ -44,23 +40,30 @@ export function createFooter(settingsPath: string) {
   const marker = "\u2063";
   let clickable = false;
   const tracksUsage = () => show.tokensUsed || show.percentUsed || show.usageBar;
+  const tracksLimit = () => show.windowSize || show.percentUsed || show.usageBar;
   const live = () => show.windowSize || tracksUsage();
 
-  // Idle !commands append directly to the session without a completion event.
-  // Check only the leaf ID; never rebuild the projection on an unchanged session.
+  // Neither idle !commands nor Pi's /settings auto-compact toggle emit a refresh
+  // event. Only rebuild the projection when a displayed value could have changed.
   let closed = false;
   let timer: NodeJS.Timeout | undefined;
   let renderedLeaf: string | null;
+  let renderedUsage: ContextUsage | undefined;
+  let renderedAutoCompact: boolean | undefined;
   function stopWatching() {
     clearInterval(timer);
     timer = undefined;
   }
   function watch(ctx: ExtensionContext) {
     stopWatching();
-    if (closed || ctx.mode !== "tui" || !tracksUsage()) return;
+    if (closed || ctx.mode !== "tui" || !live()) return;
     timer = setInterval(() => {
       try {
-        if (ctx.sessionManager.getLeafId() !== renderedLeaf && ctx.isIdle()) render(ctx);
+        if (tracksUsage() && ctx.sessionManager.getLeafId() !== renderedLeaf && ctx.isIdle()) render(ctx);
+        else if (tracksLimit()) {
+          const { compaction } = getSettings();
+          if (compaction?.enabled !== renderedAutoCompact) paint(ctx, compaction);
+        }
       } catch {
         // The runner can invalidate every context getter, including ctx.ui.
         stopWatching();
@@ -69,13 +72,36 @@ export function createFooter(settingsPath: string) {
     timer.unref();
   }
 
+  function values(usage?: ContextUsage, limit?: number) {
+    const percent = usage?.tokens == null || !limit ? null : usage.tokens * 100 / limit;
+    const filled = percent == null ? 0 : Math.max(0, Math.min(12, Math.round(percent * 12 / 100)));
+    return {
+      icon: preset ? "󰌨" : "",
+      preset: preset?.name ?? "",
+      tokenDelta: preset ? signed(preset.difference) + " tok" : "",
+      percentDelta: preset?.percent == null ? "" : signed(preset.percent) + "%",
+      tokensUsed: usage?.tokens == null ? "" : wholeK(usage.tokens),
+      windowSize: limit != null ? wholeK(limit) : "",
+      percentUsed: percent == null ? "" : percent.toFixed(1) + "%",
+      usageBar: percent == null ? "" : "━".repeat(filled) + "·".repeat(12 - filled),
+    };
+  }
+
   function render(ctx: ExtensionContext) {
     if (closed || ctx.mode !== "tui") return;
     if (tracksUsage()) renderedLeaf = ctx.sessionManager.getLeafId();
+    renderedUsage = live() ? ctx.getContextUsage() : undefined;
+    paint(ctx, tracksLimit() ? getSettings().compaction : undefined);
+  }
+
+  function paint(ctx: ExtensionContext, compaction?: CompactionSettings) {
     const theme = ctx.ui.theme;
-    const v = values(preset, live() ? ctx.getContextUsage() : undefined);
-    // Reserve space for 999k or the whole window, even if the window itself is hidden.
-    const countWidth = Math.max(4, v.windowSize.length);
+    const context = renderedUsage;
+    renderedAutoCompact = compaction?.enabled;
+    const limit = context && tracksLimit() ? contextLimit(context.contextWindow, ctx.model, compaction) : undefined;
+    const v = values(context, limit);
+    // Usage can cross the threshold before Pi compacts. Allow for the whole window.
+    const countWidth = context ? Math.max(4, wholeK(context.contextWindow).length) : 4;
     for (const key of footerKeys) if (!show[key]) v[key] = "";
     if (v.icon && getCapabilities().images === "kitty") {
       // Reserve two cells without moving the cursor twice. Pi folds ordinary spaces in statuses.
@@ -89,7 +115,7 @@ export function createFooter(settingsPath: string) {
     // Pi folds ordinary spaces, so use nonbreaking spaces for numeric padding.
     const used = (v.tokensUsed || "—").padStart(countWidth, "\u00a0");
     const count = v.windowSize && show.tokensUsed ? `${used} / ${v.windowSize}`
-      : v.tokensUsed ? used + " tok" : v.windowSize ? v.windowSize + " max" : "";
+      : v.tokensUsed ? used + " tok" : v.windowSize ? v.windowSize + " limit" : "";
     const bar = v.usageBar.replace(/━+|·+/g, part => theme.fg(part[0] === "━" ? "accent" : "dim", part));
     const percent = v.percentUsed && theme.fg("accent", v.percentUsed.padStart(6, "\u00a0"));
     const usage = [bar, pair(count, percent)].filter(Boolean).join(" ");
@@ -174,7 +200,8 @@ export function createFooter(settingsPath: string) {
       if (live()) render(ctx);
     },
     panel(ctx: ExtensionContext): Panel {
-      const current = values(preset, ctx.getContextUsage());
+      const usage = ctx.getContextUsage();
+      const current = values(usage, usage && contextLimit(usage.contextWindow, ctx.model, getSettings().compaction));
       async function save(patch: Partial<FooterSettings> | null) {
         show = await saveFooter(settingsPath, patch);
         render(ctx);
