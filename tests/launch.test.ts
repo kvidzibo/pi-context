@@ -17,6 +17,7 @@ const promptProvider = `
   export default pi => {
     const provider = createFauxCore({ provider: "fixture", models: [{ id: "review" }] });
     provider.setResponses([({ messages }) => fauxAssistantMessage(JSON.stringify({
+      inheritedPreset: process.env.PI_CONTEXT_PRESET, inheritedFingerprint: process.env.PI_CONTEXT_FINGERPRINT,
       prompt: getCurrentSystemPrompt(messages), tools: getCurrentTools(messages).map(tool => tool.name),
       descriptions: Object.fromEntries(getCurrentTools(messages).map(tool => [tool.name, tool.description]))
     }))]);
@@ -86,20 +87,27 @@ test("Manager delivers Pinote coordination and confirmed merge policy, not imple
   t.after(() => rm(dir, { recursive: true, force: true }));
   const base = loadBundles(dir, []).find(b => b.id === "manager")!.preset;
   const copy = customize(base, "manager", "Queue");
+  const env = { HOME: dir, PATH: process.env.PATH, PI_CODING_AGENT_DIR: dir, PI_PACKAGE_DIR: getPackageDir() };
   const provider = join(dir, "provider.ts");
   await writeFile(provider, promptProvider);
   await writeFile(join(dir, "context-settings.json"), JSON.stringify({
     version: 1, disabled: [], presets: [stored(copy)],
   }));
+  const planned = spawnSync(process.execPath, [fileURLToPath(new URL("../bin/pi-context.js", import.meta.url)),
+    "launch", "--preset", copy.name], { cwd: dir, timeout: 15000, encoding: "utf8", env });
+  assert.equal(planned.status, 0, planned.stderr);
+  const plan = JSON.parse(planned.stdout);
+  assert.deepEqual(plan.args.slice(-2), ["--tools", "read,bash"]);
   const result = spawnSync(process.execPath, [join(getPackageDir(), "dist", "bundle", "cli.js"),
-    "--offline", "--print", "--no-session", "--no-context-files", "--tools", "read,bash",
+    "--offline", "--print", "--no-session", "--no-context-files", ...plan.args,
     "-e", fileURLToPath(new URL("../index.ts", import.meta.url)), "-e", provider,
     "--provider", "fixture", "--model", "review", "probe"], {
-    cwd: dir, timeout: 15000, encoding: "utf8", env: { HOME: dir, PATH: process.env.PATH,
-      PI_CODING_AGENT_DIR: dir, PI_PACKAGE_DIR: getPackageDir(), PI_CONTEXT_PRESET: copy.name, PI_CONTEXT_FINGERPRINT: fingerprint(copy) },
+    cwd: dir, timeout: 15000, encoding: "utf8", env: { ...env, ...plan.env },
   });
   assert.equal(result.status, 0, result.stderr);
-  const { prompt, tools } = JSON.parse(result.stdout);
+  const { prompt, tools, inheritedPreset, inheritedFingerprint } = JSON.parse(result.stdout);
+  assert.equal(inheritedPreset, undefined);
+  assert.equal(inheritedFingerprint, undefined);
   assert.deepEqual(tools, ["read", "bash"]);
   assert.match(prompt, /Never implement or edit files/);
   assert.match(prompt, /agent executions/);

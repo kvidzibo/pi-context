@@ -57,6 +57,19 @@ test("linked edits follow other bundle changes without freezing lists or losing 
   assert.ok(!("link" in portablePreset(preset, "/agent").preset));
 });
 
+test("linked launch tools follow the bundle until overridden or explicitly cleared", () => {
+  const base = loadBundles("/agent", []).find(b => b.id === "manager")!.preset;
+  const draft = customize(base, "manager", "Queue");
+  assert.deepEqual(draft.launchTools, ["read", "bash"]);
+  draft.launchTools = ["read"];
+  const saved = editedLink(draft, base);
+  assert.deepEqual(resolveLink(saved, base).preset.launchTools, ["read"]);
+  delete draft.launchTools;
+  assert.equal(resolveLink(editedLink(draft, base), base).preset.launchTools, undefined);
+  draft.launchTools = base.launchTools;
+  assert.deepEqual(editedLink(draft, base).link.overrides, []);
+});
+
 test("a linked allowlist resets atomically without losing dormant per-path edits", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-link-allow-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

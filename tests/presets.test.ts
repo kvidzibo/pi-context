@@ -20,6 +20,15 @@ function preset(): Preset {
   return { name: "Coding", rules: "auto", agents: "auto", disabled: [], disabledExtensions: [], models: ["one/model", "two/model"] };
 }
 
+test("launch tool selection is a nonempty list of distinct core tool names", () => {
+  for (const launchTools of [[], null, "all", ["*"], ["+bash"], ["read,bash"], ["read", "read"], ["extension"]]) {
+    assert.equal(validPresets([{ ...preset(), launchTools }]), false);
+  }
+  const p = { ...preset(), launchTools: ["bash", "read"] };
+  assert.ok(validPresets([p]));
+  assert.deepEqual(expandPreset(portablePreset(p, "/agent").preset, "/agent").launchTools, p.launchTools);
+});
+
 test("extension allowlists validate separately from deny entries and provider-only launches", () => {
   const p = { ...preset(), launchExtensions: "providers" as const, allowedExtensions: ["/local", "builtin:llama.cpp"] };
   assert.ok(validPresets([p, { ...p, name: "Empty", models: [], allowedExtensions: [] }]));

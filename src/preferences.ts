@@ -27,6 +27,7 @@ export type Override =
   | { kind: "rules"; value: Preset["rules"] }
   | { kind: "codemode"; value: number | null }
   | { kind: "rule"; id: string; value: string | null }
+  | { kind: "launchTools"; value: string[] | null }
   | { kind: "allowedExtensions"; value: string[] | null }
   | { kind: "extension"; path: string; value: boolean }
   | { kind: "exclusion"; entry: Exclusion; value: boolean }
@@ -55,6 +56,8 @@ export interface Preset {
   disabledExtensions: string[];
   /** When present (even empty), replaces the denylist, which must be empty. */
   allowedExtensions?: string[];
+  /** Exact --tools selection for launchers; does not change an open session. */
+  launchTools?: string[];
   /** Restrict worker launches, not interactive Pi sessions. */
   launchExtensions?: "providers";
   /** Opaque labels interpreted only by the launcher. */
@@ -90,6 +93,13 @@ const file = (v: unknown) => isEditor(v) && !/[\\/]/.test(v) && !v.startsWith(".
 const validFiles = (v: unknown) => v === "auto" || (Array.isArray(v) && v.every(file));
 const validAgents = (v: string) => ["auto", "original", "off"].includes(v) || globalProfile(v) !== undefined || file(v);
 
+export const launchToolNames: readonly string[] = ["read", "bash", "powershell", "edit", "write", "grep", "find", "ls"];
+
+export function validLaunchTools(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length > 0 && new Set(value).size === value.length &&
+    value.every(name => launchToolNames.includes(name));
+}
+
 export const builtin = /^builtin:[\w.-]+$/;
 function validAllowlist(value: unknown) {
   return Array.isArray(value) && new Set(value).size === value.length &&
@@ -107,6 +117,7 @@ export function validPresets(value: unknown): value is Preset[] {
     (p.codemode === undefined || (Number.isSafeInteger(p.codemode?.maxOutputTokens) && p.codemode.maxOutputTokens > 0)) &&
     (p.bundledRules === undefined || validBundledRules(p.bundledRules)) &&
     (p.knownBundledRules === undefined || (Array.isArray(p.knownBundledRules) && p.knownBundledRules.every(isEditor))) &&
+    (p.launchTools === undefined || validLaunchTools(p.launchTools)) &&
     (p.launchExtensions === undefined || p.launchExtensions === "providers") &&
     (p.tags === undefined || (Array.isArray(p.tags) && p.tags.every(isEditor))) &&
     validAgents(p.agents) &&
@@ -138,6 +149,7 @@ function validOverride(o: Override): boolean {
     case "rule": return isEditor(o.id) && /^[a-z0-9-]+\/[a-z0-9-]+$/.test(o.id) &&
       (o.value === null || o.value === o.id || (isEditor(o.value) && o.value.startsWith(o.id + "/") &&
         /^[a-z0-9-]+$/.test(o.value.slice(o.id.length + 1))));
+    case "launchTools": return o.value === null || validLaunchTools(o.value);
     case "allowedExtensions": return o.value === null || validAllowlist(o.value);
     case "extension": return isEditor(o.path) && isAbsolute(o.path) && typeof o.value === "boolean";
     case "exclusion": return isExclusion(o.entry) && typeof o.value === "boolean";
@@ -153,7 +165,7 @@ function validStored(value: unknown): value is StoredPreset[] {
     if (p?.link === undefined) { locals.push(p); continue; }
     const { name, models, knownBundledRules, link } = p;
     const seen = new Set<string>();
-    if ("agents" in p || "allowedExtensions" in p || !isEditor(link?.bundle) || !Array.isArray(link.approved) || !link.approved.every(isEditor) ||
+    if ("agents" in p || "launchTools" in p || "allowedExtensions" in p || !isEditor(link?.bundle) || !Array.isArray(link.approved) || !link.approved.every(isEditor) ||
         !Array.isArray(link.overrides) || !link.overrides.every((o: Override) => validOverride(o) && unique(seen, storedOverrideKey(o)))) return false;
     locals.push({ ...defaultPreset(), name, models, knownBundledRules });
   }

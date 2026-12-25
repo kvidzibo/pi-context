@@ -10,7 +10,7 @@ import { parse } from "yaml";
 import { stripVTControlCharacters } from "node:util";
 import { Container, getKeybindings, setCapabilities, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { branches, filterStartup, flatten } from "../src/startup.ts";
-import { loadPreferences, savePreferences } from "../src/preferences.ts";
+import { launchToolNames, loadPreferences, savePreferences } from "../src/preferences.ts";
 import { currentLoadout } from "../src/reload.ts";
 import { analyse, removalRequest } from "../src/provenance.ts";
 
@@ -776,6 +776,61 @@ test("Extensions saves a Codemode default for the assigned preset and restores P
   assert.ok(app.menus.some(view => /Output limit.*3,250 tokens/.test(view)));
 });
 
+test("Startup edits launch tools in a named draft and blank restores Pi defaults", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-launch-tools-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const local = { name: "Local", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [local] }));
+  const app = setup(dir);
+  await app.emit("session_start");
+  async function saved() {
+    const [preset] = (await loadPreferences(path)).presets!;
+    assert.ok("agents" in preset);
+    return preset;
+  }
+  async function edit(input: string | undefined, before: string, after?: string, confirm = true) {
+    const previous = await saved();
+    let prompts = 0;
+    app.ctx.ui.input = async title => {
+      assert.ok(title.includes(`Launch tools · ${before}`));
+      assert.match(title, /only to pi-context launches, not this session/);
+      assert.ok(title.includes(launchToolNames.join(", ")));
+      prompts++;
+      return input;
+    };
+    app.ctx.ui.confirm = async (title, message) => {
+      assert.equal(title, "Save changes to Local?");
+      assert.ok(message.includes(`Launch tools: ${after}.`));
+      assert.deepEqual(await saved(), previous, "the draft does not persist before confirmation");
+      prompts++;
+      return confirm;
+    };
+    const start = app.menus.length;
+    app.previewKeys("\r", ...fromEnd(0), ...(after ? ["\x13"] : []), ...(after && confirm ? ["v"] : []));
+    await app.command();
+    assert.equal(prompts, after ? 2 : 1);
+    return app.menus.slice(start);
+  }
+  await edit("read, unknown", "Pi defaults");
+  assert.match(app.notices.at(-1)!, /Enter distinct tool names/);
+  assert.deepEqual(await saved(), local);
+  await edit("read, read", "Pi defaults");
+  assert.match(app.notices.at(-1)!, /Enter distinct tool names/);
+  assert.deepEqual(await saved(), local);
+  const draft = await edit(" read , grep ", "Pi defaults", "read, grep", false);
+  assert.ok(draft.some(view => /Unsaved/.test(view) && /Launch tools +read, grep/.test(view)));
+  assert.deepEqual(await saved(), local);
+  const views = await edit(" read , grep ", "Pi defaults", "read, grep");
+  assert.ok(views.some(view => view.includes("Launch tools: read, grep") && view.includes("Source:")));
+  assert.doesNotMatch(views.join("\n"), /Reload required/);
+  assert.deepEqual(await saved(), { ...local, launchTools: ["read", "grep"] });
+  await edit(undefined, "read, grep");
+  assert.deepEqual(await saved(), { ...local, launchTools: ["read", "grep"] });
+  await edit("  ", "read, grep", "Pi defaults");
+  assert.deepEqual(await saved(), local);
+});
+
 test("bundled tabs are read-only; duplicate and export a local copy without overwriting files", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-copy-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -790,7 +845,7 @@ test("bundled tabs are read-only; duplicate and export a local copy without over
   await app.command();
   const views = app.menus.filter(m => m.includes("Minimal  ·  Read-only"));
   assert.ok(["Startup", "Instructions", "Extensions"].every(tab => views.some(m => m.includes(`[${tab}]`))));
-  assert.doesNotMatch(views.join("\n"), /Ctrl\+S|Space toggle|Space enable|Unsaved/);
+  assert.doesNotMatch(views.join("\n"), /Ctrl\+S|Space toggle|Space enable|Unsaved|edit launch tools/);
   assert.deepEqual(await readdir(dir), []);
   app.ctx.ui.input = async () => "Copy";
   app.ctx.ui.select = async (prompt, choices) => {
@@ -846,7 +901,7 @@ test("Customize saves only overrides, assigns by name and resets a single inheri
     if (choices.includes("View")) return "Customize";
     if (choices.includes("Discard changes")) return "Discard changes";
     assert.deepEqual(choices, ["Cancel", "Customize"]);
-    assert.match(prompt, /follow package updates[\s\S]*Global AGENTS.md: off[\s\S]*push the feature branch/);
+    assert.match(prompt, /follow package updates[\s\S]*Global AGENTS.md: off[\s\S]*Launch tools: [^\n]+[\s\S]*push the feature branch/);
     return ++confirmations === 1 ? "Cancel" : "Customize";
   };
   app.previewKeys(down, "a");
@@ -982,7 +1037,7 @@ test("Override marks the preset, startup table, included tools and their groups,
   await app.emit("session_start", { reason: "startup" });
   await app.emit("resources_discover");
   assert.match(app.savedText(), /demo \(3\) +Override −1 +\d+/);
-  app.previewKeys("\r", "\x1b[F", "p", "\r", "v", "\x1b", "p", "\t", "\t", "\r");
+  app.previewKeys("\r", "\x1b[B", "p", "\r", "v", "\x1b", "p", "\t", "\t", "\r");
   await app.command();
   const [presets, startup, , split, expanded, reader, , , , extensions, tools] = app.menus;
   assert.match(presets, /Lean · Independent +✓ Active +Tool override/);
@@ -1011,7 +1066,7 @@ test("edit a preset tool description, project its cost and override only matchin
   const app = setup(dir);
   app.tools.push(tool);
   await app.emit("session_start");
-  const open = ["\r", "\x1b[F", "\r", "\x1b[B", "e"];
+  const open = ["\r", ...fromEnd(1), "\x1b[B", "e"];
   app.previewKeys(...open, "\x1bOR", "\x13", "JS", "\r", "only", "\x1b[13;5u", "p", "\x13");
   await app.command();
   const text = "JS\nonly";

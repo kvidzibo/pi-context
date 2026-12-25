@@ -137,7 +137,7 @@ Save a local copy for [agent launches](#agent-presets) and select it in **/pi-ch
 
 **Copying Manager asks you to confirm automatic PR merging.** Manager requires a verified target and outcome, passing independent review and required CI on the current head. To require per-PR approval or prohibit merges, change **Instructions → Git → Merge PRs** before saving. These are prompt instructions, not enforced repository protections.
 
-Use a dedicated named copy on launch and resume, not a model assignment shared with coding sessions. In its **Extensions** allowlist keep Pinote, your provider and required guards; Pi Context stays enabled. Launch with `--tools read,bash` to omit core editing tools. Bash can still write files. The template doesn't enforce a tool or extension list, launch a manager, or schedule work. Resume the same Pi session for worker events. Recheck the queue after human replies or new assignments; they don't wake the manager automatically.
+Use a dedicated named copy on launch and resume, not a model assignment shared with coding sessions. In its **Extensions** allowlist keep Pinote, your provider and required guards; Pi Context stays enabled. The template sets **Launch tools** to `read,bash` for the [launch CLI](#launch-cli). Bash can still write files. The template doesn’t configure extensions, start a manager or schedule work. Resume the same Pi session for worker events. Recheck the queue after human replies or new assignments; they don't wake the manager automatically.
 
 **Bundled · Reviewer** ships in [presets/reviewer.json](presets/reviewer.json) for [pi-review](#dedicated-pi-review-preset). It omits global AGENTS.md and includes no implementation, delegation or Git automation rules. **Customize** it to toggle individual [checks](instructions/reviewer.md) under **Instructions → Reviewer**.
 
@@ -246,7 +246,7 @@ With **Match model** for global instructions, the most specific matching Markdow
 - **Allowlist** (0.37.0+): press **a → Use allowlist** to keep the currently enabled user extensions and built-ins, minus existing exclusions. Press **Space** to remove or add entries. Newly discovered extensions stay off. Keep your provider and any required guards. Pi-context itself stays on, even with an empty list.
 - **a → Use denylist** converts currently excluded user extensions to exclusions. Built-ins and new extensions follow Pi settings again. Switching modes replaces the saved list with the current selection, not unavailable entries.
 
-Press **Ctrl+S** to save. **Presets → Apply extension changes** reloads the active preset in this session only. Apply again after switching presets or returning to Default if prompted. Neither mode enables globally disabled extensions. An allowlist also excludes discovered project extensions. It covers built-in extensions such as Codemode and MCP, not core tools such as Bash and Edit. Use Pi’s `--tools` to restrict those separately.
+Press **Ctrl+S** to save. **Presets → Apply extension changes** reloads the active preset in this session only. Apply again after switching presets or returning to Default if prompted. Neither mode enables globally disabled extensions. An allowlist also excludes discovered project extensions. It covers built-in extensions such as Codemode and MCP, not core tools such as Bash and Edit. Use **Launch tools** for those on a planned launch, or Pi’s `--tools` directly.
 
 In a saved preset, `allowedExtensions` holds resolved paths and `builtin:` IDs; `disabledExtensions` must be empty. Omitting `allowedExtensions` selects denylist mode. A linked copy overrides the whole allowlist, not individual entries. Portable export drops unsupported local paths but keeps the allowlist active. Allowlists are preset-only: **Apply extension settings globally** is for denylists.
 
@@ -286,15 +286,19 @@ Pi-review resolves a fresh launch plan for each attempt, including fallback mode
 
 Use the provider ID before the first `/` in `provider/model` and the absolute path to a trusted extension enabled in Pi’s user settings. Add another entry for a fallback provider if needed. Pi-context selects only matching paths and rejects project-only extensions or paths excluded by the preset.
 
+#### Launch tools
+
+In **Presets**, edit a saved copy and open **Startup → Launch tools**. Enter distinct core names separated by commas (e.g. `read,bash`), or leave blank to use Pi defaults. Save with **Ctrl+S**. The [launch CLI](#launch-cli) passes this selection as Pi’s `--tools` on the next launch. This replaces the normal tool selection and can also hide extension tools; it does not unload extensions, disable MCP or sandbox Bash. It doesn't change the current session or ordinary `pi` startup. Other launchers can keep their own tool policy.
+
 #### Launch CLI
 
 To inspect a launch without a running parent, run `pi-context launch --preset "My worker" --model provider/id` in the worker directory. If the executable isn’t on PATH, use `node /absolute/path/to/pi-context/bin/pi-context.js` instead of `pi-context`. The usual npm package directory is `~/.pi/agent/npm/node_modules/@kvidzibo/pi-context`.
 
-Use the worker’s `PI_CODING_AGENT_DIR` and `PI_PACKAGE_DIR` (the Pi SDK package root, required when installed without Pi peers). Pass `--model` explicitly for model matching and provider selection. The CLI no longer infers a model from the launching extension's environment.
+Use the worker’s `PI_CODING_AGENT_DIR`. For both launch and export, an explicit `PI_PACKAGE_DIR` (Pi SDK package root) wins. Otherwise the CLI reads the current release from `PI_MANAGED_INSTALL_ROOT` or the managed `pi` on PATH, independently of the worker’s settings directory. With no managed install it uses pi-context’s installed peers. Pass `--model` explicitly for model matching and provider selection. The CLI no longer infers a model from the launching extension's environment.
 
 For a provider-only preset with a known model, pass `--provider-extension PROVIDER=/absolute/path/to/entrypoint` once per required user extension.
 
-Stdout is a single JSON object. Append its `args` array to Pi's command line and merge its `env` strings into the child environment. Never evaluate the output as shell code. Assigned presets include a verifier extension: if the preset changed or pi-context did not load, it stops the first input before model dispatch. Default uses normal discovery. On nonzero exit, report stderr and do not launch. The command reads saved settings, not an open editor draft.
+Stdout is a single JSON object. Append its `args` array to Pi's command line and merge its `env` strings into the child environment. Never evaluate the output as shell code. Assigned presets include a verifier extension: it keeps the preset and fingerprint in the Pi process across reloads, removing both from the environment so ordinary workers don’t inherit them. If the preset changed or pi-context did not load, it stops input before model dispatch. Default uses normal discovery. On nonzero exit, report stderr and do not launch. The command reads saved settings, not an open editor draft.
 
 #### In-process integration
 
@@ -302,7 +306,7 @@ Enable pi-context in the parent. On `pi.events`, the listener calls `reply` sync
 
 - **List**: emit `pi-context:presets-v1` with `{ reply }`. The promise resolves to `["Default", ...savedLocalNames]`. Store the selected name in your extension, not in the shared catalog.
 - **Plan**: emit `pi-context:launch-v2` with `{ preset, model, cwd, reply }` (exact name, `provider/id`, absolute worker directory). Optionally include `providerExtensions` as an array of the same `PROVIDER=PATH` strings as the CLI. The promise resolves to a plan or, only for **Default** without a matching model assignment, `undefined`.
-- **Launch**: clear inherited `PI_CONTEXT_PRESET` and `PI_CONTEXT_FINGERPRINT`. For a plan, set these to the requested name and `plan.fingerprint` on the worker only. If `plan.extensions` is present, pass `--no-extensions` and one `-e` per listed path before startup. A name without a launch fingerprint is ignored.
+- **Launch**: clear inherited `PI_CONTEXT_PRESET` and `PI_CONTEXT_FINGERPRINT`. For a plan, set these to the requested name and `plan.fingerprint` on the worker only. If `plan.extensions` is present, pass `--no-extensions` and one `-e` per listed path before startup. A name without a launch fingerprint is ignored. To honor optional `plan.launchTools`, pass `--tools` and `plan.launchTools.join(",")`. Never expand a launcher’s own tool restrictions.
 - **Verify**: before accepting input, emit `pi-context:active-v1` with `{ reply }` in the worker and require a synchronous string matching the fingerprint. Stop on missing or changed presets.
 
 Plans also expose optional `launchExtensions: "providers"`, opaque `tags` and `ruleIds` (bundled choices excluding potentially hidden rules). These describe the preset, not proof of final prompt delivery.

@@ -2,6 +2,7 @@
   "name": "Manager",
   "rules": [],
   "agents": "off",
+  "launchTools": ["read", "bash"],
   "disabledExtensions": [],
   "disabled": [
     {
