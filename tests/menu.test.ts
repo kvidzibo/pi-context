@@ -1470,7 +1470,7 @@ test("bottom bar ignores invalid fields and does not apply a failed save", async
   assert.equal(app.statuses.has("pi-context"), false);
 });
 
-test("Pi's auto-compact toggle refreshes the idle meter even when only the limit is shown", t => {
+test("Pi's auto-compact toggle repaints the meter both idle and during a turn", t => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const { ctx, statuses, settings } = setup();
   const footer = createFooter("unused", () => settings);
@@ -1491,6 +1491,7 @@ test("Pi's auto-compact toggle refreshes the idle meter even when only the limit
   footer.configure({ windowSize: true, tokensUsed: true, percentUsed: true, usageBar: true });
   footer.update(ctx);
   assert.equal(status(), "━━━━━━······ 140k / 272k ( 51.5%)");
+  ctx.isIdle = () => false;
   settings.compaction.enabled = true;
   t.mock.timers.tick(500);
   assert.equal(status(), "━━━━━━━····· 140k / 256k ( 54.8%)");

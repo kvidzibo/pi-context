@@ -59,8 +59,7 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     if (closed || ctx.mode !== "tui" || !live()) return;
     timer = setInterval(() => {
       try {
-        if (!ctx.isIdle()) return;
-        if (tracksUsage() && ctx.sessionManager.getLeafId() !== renderedLeaf) render(ctx);
+        if (tracksUsage() && ctx.sessionManager.getLeafId() !== renderedLeaf && ctx.isIdle()) render(ctx);
         else if (tracksLimit()) {
           const { compaction } = getSettings();
           if (compaction?.enabled !== renderedAutoCompact) paint(ctx, compaction);
