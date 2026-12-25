@@ -18,6 +18,7 @@
     { "source": "section:tools", "text": "- pinote_create_follow_up: Create a user-approved Pinote follow-up linked to the current task\n", "occurrence": 0, "count": 1 },
     { "source": "section:tools", "text": "- pinote_propose: Propose a new Pinote task for the user to accept\n", "occurrence": 0, "count": 1 },
     { "source": "section:tools", "text": "- pinote_get_image: View an image pasted into the active task\n", "occurrence": 0, "count": 1 },
+    { "source": "section:tools", "text": "- pinote_get_image: View an image attached to the active task\n", "occurrence": 0, "count": 1 },
     { "source": "section:tools", "text": "Additional tools may be available.\n", "occurrence": 0, "count": 1 },
     {
       "source": "section:docs",

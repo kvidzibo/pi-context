@@ -100,12 +100,15 @@ test("Minimal filters exact tool rows across selection changes, preserving appro
   const rules = "<rules>\n- Use pinote_create_follow_up for explicitly approved follow-ups to the selected task.\n</rules>";
   const initial = { role: "system", content: "", sections: { tools: summary(readRow, "pinote_propose: Propose a new Pinote task for the user to accept") } };
   const selected = { role: "system", content: "", sections: { tools: summary(followUp, readRow, "pi_child: Launch a background agent"), rules }, toolsAdded };
-  const image = summary("pinote_get_image: View an image pasted into the active task", followUp);
+  const image = summary("pinote_get_image: View an image attached to the active task", followUp);
+  const previous = summary("pinote_get_image: View an image pasted into the active task", followUp);
   const user = { role: "user", content: image };
-  const messages = [initial, user, selected, { role: "system", content: "", sections: { tools: image } }];
+  const messages = [initial, user, selected, { role: "system", content: "", sections: { tools: previous } },
+    { role: "system", content: "", sections: { tools: image } }];
   const before = structuredClone(messages);
   assert.deepEqual(filterStartup(messages, preset.disabled), [
     { ...initial, sections: { tools: "" } }, user, { ...selected, sections: { tools: "", rules } },
+    { role: "system", content: "", sections: { tools: "" } },
     { role: "system", content: "", sections: { tools: "" } },
   ]);
   assert.deepEqual(messages, before);
