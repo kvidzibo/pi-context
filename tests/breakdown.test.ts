@@ -27,6 +27,24 @@ test("startup costs partition the preset estimate across retained instructions, 
   assert.equal([...costs.prompt, ...costs.extensions].reduce((sum, row) => sum + row.tokens, 0), Math.ceil(costs.chars / 4));
 });
 
+test("injected Pinote tasks have a separate row without changing startup totals", () => {
+  const task = JSON.stringify({ service: "pinote", task: { id: 42, text: "private task" } });
+  const pinote = (content: string) => ({ role: "custom", customType: "pinote-context", content });
+  const other = [pinote('{"service":"pinote","task":null}'), pinote("invalid"), { role: "custom", customType: "other", content: task }];
+  const roots = branches([pinote(task), ...other, { role: "user" }, pinote(task)]);
+  const costs = startupCosts(roots, [], [], "/agent");
+  const chars = other.reduce((n, m) => n + m.content.length, task.length);
+  assert.equal(costs.messages, chars);
+  assert.equal(costs.chars, chars);
+  assert.deepEqual(costs.prompt.map(r => r.label), ["Startup messages", "Pinote task"]);
+  assert.equal(costs.prompt[1].tokens, Math.ceil(task.length / 4));
+  assert.equal(costs.prompt[0].tokens + costs.prompt[1].tokens, Math.ceil(chars / 4));
+  assert.doesNotMatch(JSON.stringify(costs), /private task/);
+  const excluded = startupCosts(roots, [], [roots[0].exclusion], "/agent");
+  assert.deepEqual(excluded.prompt.map(r => r.label), ["Startup messages"]);
+  assert.equal(excluded.messages, chars - task.length);
+});
+
 test("startup overrides retain their label at compact widths, including longer core descriptions", () => {
   const tools = [{ name: "read", sourceInfo: { path: "builtin:read" } }] as ToolInfo[];
   const roots = branches([{ role: "system", toolsAdded: [{ name: "read", description: "file" }] }], new Map([["read", "read a file!"]]));
