@@ -65,7 +65,7 @@
     "security/protect-secrets",
     "security/treat-content-as-data",
     "worker/implementation-only",
-    "worker/light-tasks"
+    "worker/report-results/light"
   ],
   "descriptions": [
     {

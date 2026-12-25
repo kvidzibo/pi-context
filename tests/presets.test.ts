@@ -84,6 +84,14 @@ test("portable presets retain exact extension and Pi identities without local as
   }
 });
 
+test("implementation and light reports are mutually exclusive Worker options", () => {
+  const light = loadBundles("/agent", []).find(b => b.id === "light-worker")!.preset;
+  const report = "worker/report-results";
+  assert.deepEqual(bundledTexts([report]), ["Report changed files, checks run, results and blockers concisely."]);
+  assert.ok(validPresets([light]));
+  assert.equal(validPresets([{ ...light, bundledRules: [...light.bundledRules!, report] }]), false);
+});
+
 test("Worker trims only stock identities and tool summaries; private text stays local", () => {
   const worker = loadBundles("/agent", []).find(b => b.id === "worker")!.preset;
   const identities = worker.disabled.filter(d => d.source === "prompt" || d.source === "section:model");
