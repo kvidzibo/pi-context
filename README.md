@@ -57,7 +57,7 @@ The projection uses the session's known tools and startup messages, not conversa
 
 ### Startup breakdown
 
-At interactive Pi startup, a table shows the active preset and its estimated tokens. **Extension tools** groups declarations by source; **Prompt context** includes the base prompt and rules, instruction files, skills, startup messages and core tools. Parentheses show tool counts. Bars share one scale. Each side shows up to eight sources, largest first, with all sources in the totals. Below 80 columns the sections stack. Run **`/pi-context`** and press **Tab** to inspect Startup.
+At interactive Pi startup, a table shows the active preset and its estimated tokens. **Extension tools** groups declarations by source; **Prompt context** includes the base prompt and rules, instruction files, skills, startup messages and core tools. An injected **Pinote task** gets its own row instead of counting toward **Startup messages**. Parentheses show tool counts. Bars share one scale. Each side shows up to eight sources, largest first, with all sources in the totals. Below 80 columns the sections stack. Run **`/pi-context`** and press **Tab** to inspect Startup.
 
 This is a projection before the first request (about four characters per token), not billed usage. It uses the same exclusions as Presets and flags pending extension reloads. The projection includes skills contributed during startup discovery. Only an empty session marker is stored, outside model context. The table isn't replayed or added again on reload or session switches. Pi's `quietStartup` setting (`true` or `"header"`) suppresses it. If the standalone `/pi-extensions` command is present, its startup table takes precedence.
 

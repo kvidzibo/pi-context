@@ -12,6 +12,17 @@ interface Cost { label: string; chars: number; tools?: number; overrideChars?: n
 const BASE = "Base prompt & rules";
 export interface Breakdown { preset: string; extensions: Row[]; prompt: Row[]; pending: boolean }
 
+function isPinoteTask(root: Branch): boolean {
+  if (root.source !== "message:pinote-context") return false;
+  // Pinote also sends deselection and error notices under this custom type.
+  try {
+    const context = JSON.parse(root.raw);
+    return context?.service === "pinote" && typeof context.task?.id === "number";
+  } catch {
+    return false;
+  }
+}
+
 // Count each character once, including wrappers and separators owned by a parent.
 // Never use prompt text, headings, messages or tool schemas as session entry labels.
 export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclusion[], agentDir: string, replacement?: string) {
@@ -57,8 +68,9 @@ export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclu
       row.tools = (row.tools ?? 0) + 1;
       rows.set(key, row);
       declarations += size;
-    } else if (root.source.startsWith("message:")) messages += visit(root, "Startup messages");
-    else instructions += visit(root, BASE);
+    } else if (root.source.startsWith("message:")) {
+      messages += visit(root, isPinoteTask(root) ? "Pinote task" : "Startup messages");
+    } else instructions += visit(root, BASE);
   }
   // Give spare tokens to the largest fractions so both blocks add up to
   // the Presets estimate instead of rounding every source up independently.
