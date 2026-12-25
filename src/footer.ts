@@ -152,7 +152,7 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
 
   // Pi truncates the combined row after joining extensions. Remove an incomplete
   // counter, including any retained image command, while keeping Pi's ellipsis.
-  function finishRow(line: string) {
+  function finishRow(line: string, tui: TUI) {
     if (counter) {
       const token = placement || pressGlyph;
       const start = line.indexOf(token);
@@ -169,7 +169,13 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     // regardless of sort order, using text in our two-cell slots instead.
     if (!icons || !line.includes("\x1b_G")) return line;
     const others = line.replace(icons.layers, "").replace(icons.press, "").replace(icons.second, "");
-    if (!others.includes("\x1b_G")) return line;
+    // Fullscreen skips highlighting on image rows. Use the same two-cell
+    // text fallbacks while selection reaches the bottom status line. Inspect
+    // bounds only: hasActiveSelection() copies the entire selected transcript.
+    const bounds = Reflect.get(tui, "getSelectionBounds");
+    const end = typeof bounds === "function" ? bounds.call(tui)?.end : undefined;
+    const selected = end && !end.scrollView && end.row === tui.terminal.rows - 1;
+    if (!selected && !others.includes("\x1b_G")) return line;
     return line.replace(icons.layers + "\u00a0", textLayers)
       .replace(icons.press + iconCells, textPress + "\u00a0")
       .replace(icons.second + iconCells, textPress + "\u00a0");
@@ -186,7 +192,7 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     const previousRender = bottom.render;
     function renderFooter(this: Container, width: number) {
       const lines = previousRender.call(this, width);
-      return this.children.some(child => child instanceof FooterComponent) ? lines.map(finishRow) : lines;
+      return this.children.some(child => child instanceof FooterComponent) ? lines.map(line => finishRow(line, tui)) : lines;
     }
     bottom.render = renderFooter;
     function restoreRender() {
