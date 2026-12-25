@@ -1387,6 +1387,8 @@ test("Pi keeps whole-k token counts aligned through digit changes and compaction
   footer.configure({ ...settings, preset: false, windowSize: false });
   assert.equal(render(1000), "  1k tok next");
   assert.equal(render(100000), "100k tok next");
+  assert.equal(render(1000, 1000000), "   1k tok next");
+  assert.equal(render(1000000, 1000000), "1000k tok next");
 });
 
 test("bottom bar toggles persist independently of presets and update live usage on Default", async t => {
