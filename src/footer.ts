@@ -48,6 +48,7 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
   let closed = false;
   let timer: NodeJS.Timeout | undefined;
   let renderedLeaf: string | null;
+  let renderedUsage: ContextUsage | undefined;
   let renderedAutoCompact: boolean | undefined;
   function stopWatching() {
     clearInterval(timer);
@@ -59,8 +60,11 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     timer = setInterval(() => {
       try {
         if (!ctx.isIdle()) return;
-        if ((tracksUsage() && ctx.sessionManager.getLeafId() !== renderedLeaf) ||
-            (tracksLimit() && getSettings().compaction?.enabled !== renderedAutoCompact)) render(ctx);
+        if (tracksUsage() && ctx.sessionManager.getLeafId() !== renderedLeaf) render(ctx);
+        else if (tracksLimit()) {
+          const { compaction } = getSettings();
+          if (compaction?.enabled !== renderedAutoCompact) paint(ctx, compaction);
+        }
       } catch {
         // The runner can invalidate every context getter, including ctx.ui.
         stopWatching();
@@ -87,9 +91,13 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
   function render(ctx: ExtensionContext) {
     if (closed || ctx.mode !== "tui") return;
     if (tracksUsage()) renderedLeaf = ctx.sessionManager.getLeafId();
+    renderedUsage = live() ? ctx.getContextUsage() : undefined;
+    paint(ctx, tracksLimit() ? getSettings().compaction : undefined);
+  }
+
+  function paint(ctx: ExtensionContext, compaction?: CompactionSettings) {
     const theme = ctx.ui.theme;
-    const context = live() ? ctx.getContextUsage() : undefined;
-    const compaction = tracksLimit() ? getSettings().compaction : undefined;
+    const context = renderedUsage;
     renderedAutoCompact = compaction?.enabled;
     const limit = context && tracksLimit() ? contextLimit(context.contextWindow, ctx.model, compaction) : undefined;
     const v = values(context, limit);

@@ -1487,13 +1487,14 @@ test("Pi's auto-compact toggle refreshes the idle meter even when only the limit
   settings.compaction = { enabled: false };
   t.mock.timers.tick(1500);
   assert.equal(status(), "272k limit");
-  assert.equal(reads, 2, "unchanged idle ticks do not rebuild context");
+  assert.equal(reads, 1, "the limit-only toggle reuses the current window");
   footer.configure({ windowSize: true, tokensUsed: true, percentUsed: true, usageBar: true });
   footer.update(ctx);
   assert.equal(status(), "━━━━━━······ 140k / 272k ( 51.5%)");
   settings.compaction.enabled = true;
   t.mock.timers.tick(500);
   assert.equal(status(), "━━━━━━━····· 140k / 256k ( 54.8%)");
+  assert.equal(reads, 2, "a settings-only refresh does not rebuild context");
 });
 
 test("idle bash output refreshes the footer once without a model turn", async t => {
