@@ -18,7 +18,7 @@ const fields: Record<keyof FooterSettings, [string, string]> = {
   usageBar: ["Usage bar", "Show how much of the context window is in use."],
 };
 const signed = (n: number) => (n < 0 ? "−" : n > 0 ? "+" : "") + Math.abs(n).toLocaleString("en-US");
-const compact = (n: number) => n < 1000 ? String(n) : Math.round(n / 100) / 10 + "k";
+const wholeK = (n: number) => n < 1000 ? String(n) : Math.round(n / 1000) + "k";
 const pair = (a: string, b: string) => a && b ? `${a} (${b})` : a || b;
 
 function values(preset?: PresetStatus, usage?: ContextUsage) {
@@ -29,8 +29,8 @@ function values(preset?: PresetStatus, usage?: ContextUsage) {
     preset: preset?.name ?? "",
     tokenDelta: preset ? signed(preset.difference) + " tok" : "",
     percentDelta: preset?.percent == null ? "" : signed(preset.percent) + "%",
-    tokensUsed: usage?.tokens == null ? "" : compact(usage.tokens),
-    windowSize: usage ? compact(usage.contextWindow) : "",
+    tokensUsed: usage?.tokens == null ? "" : wholeK(usage.tokens),
+    windowSize: usage ? wholeK(usage.contextWindow) : "",
     percentUsed: percent == null ? "" : percent.toFixed(1) + "%",
     usageBar: percent == null ? "" : "━".repeat(filled) + "·".repeat(12 - filled),
   };
@@ -74,6 +74,8 @@ export function createFooter(settingsPath: string) {
     if (tracksUsage()) renderedLeaf = ctx.sessionManager.getLeafId();
     const theme = ctx.ui.theme;
     const v = values(preset, live() ? ctx.getContextUsage() : undefined);
+    // Reserve space for 999k or the whole window, even if the window itself is hidden.
+    const countWidth = Math.max(4, v.windowSize.length);
     for (const key of footerKeys) if (!show[key]) v[key] = "";
     if (v.icon && getCapabilities().images === "kitty") {
       // Reserve two cells without moving the cursor twice. Pi folds ordinary spaces in statuses.
@@ -84,12 +86,17 @@ export function createFooter(settingsPath: string) {
     const delta = pair(v.tokenDelta, v.percentDelta);
     const color = !preset?.difference ? "muted" : preset.difference < 0 ? "success" : "warning";
     const startup = [v.icon, v.preset, delta && theme.fg(color, delta)].filter(Boolean).join(" ");
-    const count = v.windowSize && show.tokensUsed ? `${v.tokensUsed || "—"} / ${v.windowSize}`
-      : v.tokensUsed ? v.tokensUsed + " tok" : v.windowSize ? v.windowSize + " max" : "";
+    // Pi folds ordinary spaces, so use nonbreaking spaces for numeric padding.
+    const used = (v.tokensUsed || "—").padStart(countWidth, "\u00a0");
+    const count = v.windowSize && show.tokensUsed ? `${used} / ${v.windowSize}`
+      : v.tokensUsed ? used + " tok" : v.windowSize ? v.windowSize + " max" : "";
     const bar = v.usageBar.replace(/━+|·+/g, part => theme.fg(part[0] === "━" ? "accent" : "dim", part));
-    const usage = [bar, pair(count, v.percentUsed && theme.fg("accent", v.percentUsed))].filter(Boolean).join(" ");
+    const percent = v.percentUsed && theme.fg("accent", v.percentUsed.padStart(6, "\u00a0"));
+    const usage = [bar, pair(count, percent)].filter(Boolean).join(" ");
     const meter = clickable && usage ? marker + usage + marker : usage;
-    ctx.ui.setStatus("pi-context", [startup, meter].filter(Boolean).join(" · ") || undefined);
+    const status = [startup, meter].filter(Boolean).join(" ");
+    // Without a preset or click marker, protect leading padding from Pi's trim().
+    ctx.ui.setStatus("pi-context", status.startsWith("\u00a0") ? "\u2060" + status : status || undefined);
   }
 
   // setStatus only accepts text. Use a zero-row widget to find Pi's mounted footer
