@@ -1,9 +1,8 @@
 import { stripVTControlCharacters } from "node:util";
 import { FooterComponent, SettingsManager, type CompactionSettings, type ContextUsage, type ExtensionAPI, type ExtensionContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
-import { allocateImageId, Container, encodeKitty, getCapabilities, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
+import { allocateImageId, Container, getCapabilities, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
 import type { startupDelta } from "./controls.ts";
-import { layersPng } from "./layers.ts";
-import { pressPng } from "./press.ts";
+import { footerIconsPng } from "./footer-icons.ts";
 import { footerDefaults, footerKeys, saveFooter, type FooterSettings } from "./preferences.ts";
 import type { Panel } from "./preview.ts";
 
@@ -34,22 +33,22 @@ function contextLimit(window: number, model: ExtensionContext["model"], compacti
   }
 }
 
-function footerIcon(png: string) {
-  let image: string | undefined;
-  return (ctx: ExtensionContext, glyph: string) => {
-    if (getCapabilities().images !== "kitty") return ctx.ui.theme.fg("warning", glyph);
-    // Reserve two cells without moving the cursor twice. Pi folds ordinary spaces in statuses.
-    image ??= encodeKitty(png, { columns: 2, rows: 1, imageId: allocateImageId(), moveCursor: false });
-    // A zero-width word joiner protects both cells from trim() in icon-only mode.
-    return image + "\u00a0\u00a0\u2060";
-  };
+// Pi's main screen deletes only the first Kitty image ID on a changed row.
+// Place both halves of one sprite under that ID so neither can be left behind.
+function kittyIcons() {
+  const placement = `q=2,C=1,c=2,r=1,i=${allocateImageId()},w=80,h=76`;
+  const upload = (x: number) => `\x1b_Ga=T,f=100,${placement},x=${x};${footerIconsPng}\x1b\\`;
+  return { layers: upload(0), press: upload(80), second: `\x1b_Ga=p,${placement},x=80;\x1b\\` };
 }
+
+// Reserve two cells without advancing twice. The word joiner protects them from trim().
+const iconCells = "\u00a0\u00a0\u2060";
 
 export function createFooter(settingsPath: string, getSettings: ExtensionAPI["getSettings"]) {
   let show = footerDefaults;
   let preset: PresetStatus | undefined;
-  const layers = footerIcon(layersPng);
-  const press = footerIcon(pressPng);
+  let icons: ReturnType<typeof kittyIcons> | undefined;
+  let press = "";
   let compactions = 0;
   function restoreBranch(branch: readonly SessionEntry[]) {
     compactions = branch.filter(entry => entry.type === "compaction").length;
@@ -122,8 +121,18 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     // Usage can cross the threshold before Pi compacts. Allow for the whole window.
     const countWidth = context ? Math.max(4, wholeK(context.contextWindow).length) : 4;
     for (const key of footerKeys) if (!show[key]) v[key] = "";
-    if (v.icon) v.icon = layers(ctx, v.icon);
-    if (v.compactions) v.compactions = press(ctx, "󰡍") + " " + v.compactions;
+    press = "";
+    if ((v.icon || v.compactions) && getCapabilities().images === "kitty") {
+      icons ??= kittyIcons();
+      if (v.icon) v.icon = icons.layers + iconCells;
+      if (v.compactions) {
+        press = v.icon ? icons.second : icons.press;
+        v.compactions = press + iconCells + " " + v.compactions;
+      }
+    } else {
+      if (v.icon) v.icon = theme.fg("warning", v.icon);
+      if (v.compactions) v.compactions = theme.fg("warning", "󰡍") + " " + v.compactions;
+    }
     const delta = pair(v.tokenDelta, v.percentDelta);
     const color = !preset?.difference ? "muted" : preset.difference < 0 ? "success" : "warning";
     const startup = [v.icon, v.preset, delta && theme.fg(color, delta)].filter(Boolean).join(" ");
@@ -150,6 +159,21 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     const footer: Component | undefined = bottom.children.find(child => child instanceof FooterComponent);
     if (!footer) return widget;
 
+    // Pi truncates the combined status row, potentially keeping the zero-width
+    // Kitty command but dropping part of its cells or count. Omit that fragment.
+    const previousRender = footer.render;
+    function renderFooter(this: Component, width: number) {
+      const lines = previousRender.call(this, width);
+      if (!press) return lines;
+      return lines.map(line => {
+        const start = line.indexOf(press);
+        if (start < 0) return line;
+        const tail = line.slice(start + press.length);
+        if (tail.startsWith(iconCells + " " + compactions)) return line;
+        return line.slice(0, start) + tail.replace(/^[\u00a0\u2060 \d]*/, "");
+      });
+    }
+    footer.render = renderFooter;
     const previous = footer.handleMouse;
     const handleMouse: NonNullable<Component["handleMouse"]> = event => {
       const result = previous?.call(footer, event);
@@ -188,6 +212,7 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
       ...widget,
       dispose() {
         clickable = false;
+        if (footer.render === renderFooter) footer.render = previousRender;
         if (footer.handleMouse !== handleMouse) return;
         if (previous) footer.handleMouse = previous;
         else delete footer.handleMouse;

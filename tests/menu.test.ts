@@ -8,7 +8,7 @@ import contextInspector from "../src/index.ts";
 import { createFooter } from "../src/footer.ts";
 import { parse } from "yaml";
 import { stripVTControlCharacters } from "node:util";
-import { Container, getKeybindings, setCapabilities, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { Container, deleteKittyImage, getKeybindings, setCapabilities, TuiMainScreen, visibleWidth, type Component, type Terminal, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { branches, filterStartup, flatten } from "../src/startup.ts";
 import { launchToolNames, loadPreferences, savePreferences } from "../src/preferences.ts";
 import { currentLoadout } from "../src/reload.ts";
@@ -1614,7 +1614,7 @@ test("late footer saves cannot restart a shutdown watcher or access a stale cont
   t.mock.timers.tick(1000);
 });
 
-test("Kitty renders Layers and Press in separate two-cell slots without moving the text", async t => {
+test("Kitty renders the bundled Layers icon in two cells without moving the text", async t => {
   setCapabilities({ ...textTerminal, images: "kitty" });
   const dir = await mkdtemp(join(tmpdir(), "pi-kitty-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -1627,24 +1627,68 @@ test("Kitty renders Layers and Press in separate two-cell slots without moving t
   await app.emit("session_start");
   await app.emit("context_with_system", { messages });
   const line = app.statuses.get("pi-context")!;
-  assert.match(line, /^\x1b_G[^;]*C=1,c=2,r=1,i=\d+;iVBOR/);
+  assert.match(line, /^\x1b_G[^;]*C=1,c=2,r=1,i=\d+,w=80,h=76,x=0;iVBOR/);
   assert.equal(visibleWidth(line), visibleWidth("   Lean −1 tok (−100%)"));
   app.previewKeys("\x1b[Z", "\x1b[B", " ", "\x1b[B", " ", "\x1b[B", " ");
   await app.command();
   const iconOnly = app.statuses.get("pi-context")!.trim();
   assert.match(iconOnly, /^\x1b_G/);
   assert.equal(visibleWidth(iconOnly), 2);
+});
 
+test("Kitty removes both placements on branch changes and never draws a partial counter", t => {
+  setCapabilities({ ...textTerminal, images: "kitty" });
+  const { ctx, statuses, settings } = setup();
   const session = SessionManager.inMemory();
-  app.ctx.sessionManager = session;
-  const id = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
-  session.appendCompaction("summary", id, 20000);
-  await app.emit("session_compact");
-  const both = app.statuses.get("pi-context")!;
-  const ids = [...both.matchAll(/\x1b_G[^;]*C=1,c=2,r=1,i=(\d+);iVBOR/g)].map(m => m[1]);
-  assert.equal(new Set(ids).size, 2);
-  assert.equal(visibleWidth(both), 7);
-  assert.ok(both.endsWith(" 1"));
+  ctx.sessionManager = session;
+  const root = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
+  for (let i = 0; i < 12; i++) session.appendCompaction("summary", root, 20000);
+  const native = new FooterComponent({ ...ctx, state: {} } as unknown as AgentSession, {
+    getGitBranch: () => null, getExtensionStatuses: () => statuses,
+    getAvailableProviderCount: () => 1, onBranchChange: () => () => {},
+  });
+  let output = "";
+  const terminal = { columns: 80, rows: 25, hideCursor() {}, write(data: string) { output += data; } };
+  const tui = new class extends TuiMainScreen { draw() { this.doRender(); } }(terminal as Terminal);
+  tui.addChild(new Container());
+  tui.addChild(new Container());
+  const bottom = new Container();
+  bottom.addChild(native);
+  tui.addChild(bottom);
+  const footer = createFooter("unused", () => settings);
+  const widget = footer.clicks(tui, () => {});
+  t.after(() => { if ("dispose" in widget) widget.dispose(); footer.shutdown(); });
+  const preset = { name: "Minimal", difference: 0, percent: 0 };
+  footer.restoreBranch(session.getBranch());
+  footer.update(ctx, preset);
+  tui.draw();
+  const ids = [...output.matchAll(/\x1b_G[^;]*,i=(\d+),w=80,h=76,x=(\d+);/g)];
+  assert.deepEqual(ids.map(m => m[2]), ["0", "80"]);
+  assert.equal(ids[0][1], ids[1][1]);
+  assert.ok(output.includes(" 12"));
+
+  statuses.set("zzz", "another extension");
+  for (const icon of [true, false]) {
+    footer.configure({ icon });
+    footer.update(ctx, preset);
+    const end = visibleWidth(statuses.get("pi-context")!);
+    for (let width = end - 2; width < end + 3; width++) {
+      const line = native.render(width)[2];
+      assert.ok(!line.includes("x=80;"), "no Press placement without both digits");
+      assert.ok(visibleWidth(line) <= width);
+    }
+    const complete = native.render(end + 3)[2];
+    assert.ok(complete.includes("x=80;") && complete.includes(" 12"));
+  }
+
+  output = "";
+  session.branch(root);
+  footer.restoreBranch(session.getBranch());
+  footer.configure();
+  footer.update(ctx, preset);
+  tui.draw();
+  assert.ok(output.includes(deleteKittyImage(Number(ids[0][1]))));
+  assert.ok(!output.includes("x=80;"));
 });
 
 test("presets open first and split preview and tab navigation share selection", async t => {
