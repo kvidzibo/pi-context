@@ -45,11 +45,11 @@ for (const bundle of ["minimal", "worker"]) test(`${bundle} trims stock Pi conte
   const preset = loadBundles(dir, []).find(b => b.id === bundle)!.preset;
   for (const { name, text } of preset.descriptions!) assert.ok(descriptions[name].startsWith(text), name);
   assert.doesNotMatch(prompt, /<tools>|Each edits\[\]|Show file paths clearly/);
-  assert.match(prompt, /Use read to examine files/);
-  assert.match(prompt, /Use edit for targeted changes/);
-  assert.match(prompt, /Use write only for new files/);
   assert.match(prompt, /Child addendum\./);
   if (bundle === "minimal") {
+    assert.match(prompt, /Use read to examine files/);
+    assert.match(prompt, /Use edit for targeted changes/);
+    assert.match(prompt, /Use write only for new files/);
     assert.match(prompt, /Before implementing harness changes/);
     assert.match(prompt, /Use codemode to batch/);
     assert.match(descriptions.edit, /oldText must match once/);
@@ -58,7 +58,10 @@ for (const bundle of ["minimal", "worker"]) test(`${bundle} trims stock Pi conte
     assert.doesNotMatch(prompt, /<docs>|Use bash for file operations|inspect PI_\*|Use codemode to batch|Be concise in your responses/);
     assert.match(descriptions.codemode, /Promise.allSettled/);
     assert.match(prompt, /Do not delegate, create worktrees/);
-    assert.match(prompt, /Report changed files, checks run, results and blockers concisely/);
+    assert.doesNotMatch(prompt, /coding assistant running inside pi|Use read to examine|Use edit for targeted|Use write only|Report changed files/);
+    assert.match(prompt, /<cwd>/);
+    assert.match(descriptions.write, /complete rewrites only/);
+    assert.match(prompt, /Preserve others' work/);
   }
 });
 

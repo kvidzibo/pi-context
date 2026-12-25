@@ -1,2 +1,2 @@
-- **Implementation only**: Implement and verify only your assignment in the supplied directory. Do not delegate, create worktrees, commit, push, open PRs or merge. Parent handles review and delivery. <!-- id:implementation-only -->
+- **Implementation only**: Stay within the assigned task and directory. Do not delegate, create worktrees, commit, push, open PRs or merge. <!-- id:implementation-only -->
 - **Report results**: Report changed files, checks run, results and blockers concisely. <!-- id:report-results -->

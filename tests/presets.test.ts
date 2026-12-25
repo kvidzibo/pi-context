@@ -55,6 +55,25 @@ test("portable presets retain exact extension and Pi identities without local as
   }
 });
 
+test("Worker trims only stock identities and inspection summaries; private text stays local", () => {
+  const worker = loadBundles("/agent", []).find(b => b.id === "worker")!.preset;
+  const identities = worker.disabled.filter(d => d.source === "prompt" || d.source === "section:model");
+  assert.equal(identities.length, 2);
+  const summaries = worker.disabled.filter(d => d.source === "section:tools");
+  assert.deepEqual(summaries.map(d => d.text.match(/^- /gm)?.length), [1, 2, 4, 5]);
+  const filter = (content: string) => filterStartup([{ role: "system", content }], worker.disabled)[0].content;
+  for (const { text } of [...identities, ...summaries]) {
+    const custom = text.replace(/inside pi|GPT-6.3 Astra|Read file contents/, "Private");
+    assert.notEqual(custom, text);
+    assert.equal(filter(custom + "\n\nTask"), custom + "\n\nTask");
+    assert.equal(filter(text.trimEnd() + "\n\nTask").trim(), "Task");
+  }
+  const disabled = identities.map(d => ({ ...d, text: d.text.replace(/inside pi|GPT-6.3 Astra/, "Private") }));
+  const { preset, omitted } = portablePreset({ ...worker, disabled }, "/agent");
+  assert.deepEqual(preset.disabled, []);
+  assert.deepEqual(omitted, ["local exclusion", "local exclusion"]);
+});
+
 test("a Reviewer update cannot break Worker lookups in an already loaded extension", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-bundle-update-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

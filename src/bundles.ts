@@ -45,7 +45,10 @@ export function portablePreset(p: Preset, agentDir: string) {
   }
   for (const { source, text, occurrence, count } of p.disabled) {
     const portable = source === "section:docs" ? portableDocs(text) : text;
-    if (!/^(section:(tools|docs|rules)|tool:[\w.-]+)$/.test(source) || localPath.test(portable) || text.includes(piDir)) {
+    // Never export arbitrary prompt text or local model identities.
+    const stock = source === "prompt" && text === "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.\n" ||
+      source === "section:model" && text === "<model>\nYou are powered by the model GPT-6.3 Astra (id: gpt-6.3-astra, provider: openai-codex).\n</model>";
+    if ((!stock && !/^(section:(tools|docs|rules)|tool:[\w.-]+)$/.test(source)) || localPath.test(portable) || text.includes(piDir)) {
       omitted.push("local exclusion");
     } else preset.disabled.push({ source, text: portable, occurrence, count });
   }
