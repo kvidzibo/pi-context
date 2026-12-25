@@ -2,18 +2,32 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DefaultPackageManager, DefaultResourceLoader, type ExtensionAPI, type ExtensionCommandContext, type ToolInfo } from "@earendil-works/pi-coding-agent";
+import type { Preset } from "./preferences.ts";
 
 export function real(path: string) {
+  if (path.startsWith("builtin:")) return path;
   try { return realpathSync(path); } catch { return path; }
 }
 
-export function selfPaths(pi: ExtensionAPI) {
+// Check the resolved identity of a discovered resource, never use saved
+// entries as launch paths. A retargeted symlink must not gain admission.
+export function extensionAllowed(preset?: Preset) {
+  if (preset?.allowedExtensions) {
+    const allowed = new Set(preset.allowedExtensions);
+    return (key: string) => allowed.has(key);
+  }
+  const disabled = new Set(preset?.disabledExtensions.map(real));
+  return (key: string) => !disabled.has(key);
+}
+
+export function selfPaths(pi: Pick<ExtensionAPI, "getCommands">) {
   const paths = new Set(["../index.ts", "./index.ts"].map(path => real(fileURLToPath(new URL(path, import.meta.url)))));
   for (const c of pi.getCommands()) if (c.source === "extension" && c.name === "pi-context") paths.add(real(c.sourceInfo.path));
   return paths;
 }
 
 export interface Loadout {
+  allowed?: string[];
   disabled: string[];
   unavailable: string[];
   // Keep only declaration metadata for comparisons, never extension callbacks.
@@ -29,13 +43,15 @@ export function currentLoadout(): Loadout {
   return (DefaultResourceLoader.prototype.reload as ScopedReload)[handoff]?.getStore() ?? { disabled: [], unavailable: [], omitted: [] };
 }
 
-export async function reloadExtensions(ctx: ExtensionCommandContext, pi: ExtensionAPI, paths: string[], previous: Loadout) {
+export async function reloadExtensions(ctx: ExtensionCommandContext, pi: ExtensionAPI, preset: Preset | undefined, previous: Loadout) {
   const prototype = DefaultResourceLoader.prototype;
   const original: ScopedReload = prototype.reload;
   if (original[handoff]) throw new Error("Another preset reload is in progress.");
   const scope = new AsyncLocalStorage<Loadout>();
   const self = selfPaths(pi);
-  const disabled = paths.filter(path => !self.has(real(path)));
+  const disabled = preset?.disabledExtensions.filter(path => !self.has(real(path))) ?? [];
+  const allowed = extensionAllowed(preset);
+  const allowlist = preset?.allowedExtensions;
   const active = new Set(pi.getActiveTools());
   const tools = [...previous.omitted, ...pi.getAllTools().filter(t => active.has(t.name))];
   const loadout: Loadout = { disabled: [], unavailable: [], omitted: [] };
@@ -55,7 +71,10 @@ export async function reloadExtensions(ctx: ExtensionCommandContext, pi: Extensi
       const result = await resolve(...params);
       return { ...result, extensions: result.extensions.filter(resource => {
         const path = real(resource.path);
-        if (resource.metadata.scope !== "user" || !disabled.includes(path)) return true;
+        if (self.has(path)) return true;
+        // Only allowlists suppress project discovery. Never promote project
+        // resources just because the same path was enabled at user scope.
+        if (resource.metadata.scope === "user" ? allowed(path) : !allowlist) return true;
         if (resource.enabled) suppressed.add(path);
         return false;
       }) };
@@ -66,6 +85,9 @@ export async function reloadExtensions(ctx: ExtensionCommandContext, pi: Extensi
       const loaded = new Set(this.getExtensions().extensions.map(e => real(e.resolvedPath)));
       for (const path of loaded) suppressed.delete(path);
       loadout.unavailable = disabled.filter(path => !loaded.has(path) && !suppressed.has(path));
+      if (allowlist && [...loaded].every(path => self.has(path) || allowed(path))) {
+        loadout.allowed = allowlist;
+      }
       loadout.disabled = [...suppressed];
       loadout.omitted = tools.filter(t => suppressed.has(real(t.sourceInfo.path)));
     } finally {

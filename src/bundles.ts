@@ -5,7 +5,7 @@ import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { expandDocs, piDir, portableDocs } from "./package-path.ts";
 import { terminalSafe } from "./capture.ts";
 import { globalProfile, instructionLibrary } from "./instructions.ts";
-import { validPresets, type Preset } from "./preferences.ts";
+import { builtin, validPresets, type Preset } from "./preferences.ts";
 import { confirmAction } from "./preview.ts";
 
 // Only stable, agent-relative extension identities. Never guess by tool name or basename.
@@ -15,7 +15,6 @@ function extensionId(path: string, agentDir: string) {
   if (/^(extensions|npm\/node_modules|git)\//.test(id) && !/[\\:]/.test(id)) return "agent:" + id;
 }
 
-const builtin = /^builtin:[\w.-]+$/;
 // Best effort for free text; the export dialog still requires manual review.
 const localPath = /(?:^|[\s"'`=(:])(?:~?\/(?![/>])|[a-z]:[\\/]|\\\\)|file:\/\/|\/(?:home|Users)\//i;
 
@@ -34,6 +33,13 @@ export function portablePreset(p: Preset, agentDir: string) {
   if (p.tags) preset.tags = p.tags;
   if (p.bundledRules?.length) preset.bundledRules = p.bundledRules;
   if (p.codemode) preset.codemode = { maxOutputTokens: p.codemode.maxOutputTokens };
+  if (p.allowedExtensions !== undefined) {
+    preset.allowedExtensions = [];
+    for (const path of p.allowedExtensions) {
+      const id = builtin.test(path) ? path : extensionId(path, agentDir);
+      if (id) preset.allowedExtensions.push(id); else omitted.push("local extension");
+    }
+  }
   for (const path of p.disabledExtensions) {
     const id = extensionId(path, agentDir);
     if (id) preset.disabledExtensions.push(id); else omitted.push("local extension");
@@ -57,6 +63,7 @@ export function portablePreset(p: Preset, agentDir: string) {
 
 export function expandPreset(data: Portable, agentDir: string): Preset {
   const path = (id: string) => {
+    if (typeof id !== "string") throw new Error("Invalid bundled preset extension ID");
     const resolved = join(agentDir, id.slice("agent:".length));
     if (extensionId(resolved, agentDir) !== id) throw new Error("Invalid bundled preset extension ID");
     return resolved;
@@ -65,6 +72,10 @@ export function expandPreset(data: Portable, agentDir: string): Preset {
     ...data, models: [], disabledExtensions: data.disabledExtensions.map(path),
     disabled: data.disabled.map(d => ({ ...d, text: expandDocs(d.text) })),
   };
+  if (data.allowedExtensions !== undefined) {
+    if (!Array.isArray(data.allowedExtensions)) throw new Error("Invalid bundled preset allowlist");
+    preset.allowedExtensions = data.allowedExtensions.map(id => builtin.test(id) ? id : path(id));
+  }
   if (data.descriptions) preset.descriptions = data.descriptions.map(d => ({ ...d, source: builtin.test(d.source) ? d.source : path(d.source) }));
   // Require the canonical export shape, including path scope and absence of assignments.
   if (!validPresets([preset]) || !isDeepStrictEqual(portablePreset(preset, agentDir).preset, data)) {

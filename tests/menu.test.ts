@@ -1153,6 +1153,34 @@ test("global apply previews only saved changes, defaults to cancel and suppresse
   assert.ok(fresh.statuses.has("pi-context-preset"));
 });
 
+test("preset Extensions switches to an allowlist without changing global settings", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-allowlist-menu-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const app = setup(dir);
+  const preset = { name: "Manager", models: ["test/model"], agents: "off", rules: [], disabled: [], disabledExtensions: [] };
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  await app.emit("session_start");
+  app.previewKeys("\t", "\t", "\t", "a", "\x13");
+  await app.command();
+  const [saved] = (await loadPreferences(path)).presets!;
+  assert.ok("agents" in saved && saved.allowedExtensions?.includes("builtin:codemode"));
+  assert.ok(app.menus.some(s => s.includes("Use allowlist")));
+  assert.ok(app.menus.some(s => s.includes("Use denylist")));
+  assert.ok(app.statuses.has("pi-context-preset"));
+  app.ctx.reload = async () => {
+    currentLoadout().allowed = saved.allowedExtensions;
+    await app.emit("session_start");
+  };
+  app.previewKeys("\r");
+  await app.command();
+  assert.ok(!app.statuses.has("pi-context-preset"));
+  Object.assign(app.ctx, { model: { provider: "other", id: "model" } });
+  await app.emit("model_select");
+  assert.ok(app.statuses.has("pi-context-preset"));
+  await assert.rejects(readFile(join(dir, "settings.json")), { code: "ENOENT" });
+});
+
 test("the reload warning remains when returning to Default clears the preset delta", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-pending-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

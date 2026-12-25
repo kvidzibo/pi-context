@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadBundles, portablePreset } from "../src/bundles.ts";
-import { automation, customize, editedLink, resolveLink, stored } from "../src/links.ts";
+import { automation, customize, editedLink, overrideLabel, resolveLink, stored } from "../src/links.ts";
 import { loadProfile } from "../src/profile.ts";
 import { loadPreferences, savePreferences } from "../src/preferences.ts";
 
@@ -55,6 +55,56 @@ test("linked edits follow other bundle changes without freezing lists or losing 
   }
   assert.deepEqual(editedLink(preset, update), local);
   assert.ok(!("link" in portablePreset(preset, "/agent").preset));
+});
+
+test("a linked allowlist resets atomically without losing dormant per-path edits", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-link-allow-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const base = minimal();
+  base.launchExtensions = "providers";
+  base.disabledExtensions = ["/one", "/two"];
+  const draft = customize(base, "minimal", "Mine");
+  draft.disabledExtensions = ["/two", "/local"];
+  const deny = editedLink(draft, base);
+  const copy = resolveLink(deny, base).preset;
+  copy.disabledExtensions = [];
+  copy.allowedExtensions = [];
+  const saved = editedLink(copy, base);
+  assert.deepEqual(saved.link.overrides, [...deny.link.overrides, { kind: "allowedExtensions", value: [] }]);
+  assert.match(overrideLabel(saved.link.overrides.at(-1)!), /allowlist/i);
+  await savePreferences(path, [], undefined, { previous: [], next: [saved] });
+  assert.deepEqual((await loadPreferences(path)).presets, [saved]);
+  base.disabledExtensions.push("/new");
+  const active = resolveLink(saved, base).preset;
+  assert.deepEqual(active.disabledExtensions, []);
+  assert.equal(active.launchExtensions, "providers");
+  assert.deepEqual(active.allowedExtensions, [] as string[]);
+  active.allowedExtensions!.push("builtin:llama.cpp", "/local");
+  const changed = editedLink(active, base);
+  assert.deepEqual(resolveLink(changed, base).preset.allowedExtensions, active.allowedExtensions);
+  changed.link.overrides.pop();
+  const reset = resolveLink(changed, base).preset;
+  assert.equal(reset.allowedExtensions, undefined);
+  assert.deepEqual(reset.disabledExtensions, ["/two", "/new", "/local"]);
+});
+
+test("linked empty and absent allowlists override an inherited list independently of its contents", () => {
+  const base = { ...minimal(), disabledExtensions: [], allowedExtensions: ["builtin:codemode"] };
+  const draft = customize(base, "minimal", "Mine");
+  draft.allowedExtensions = [];
+  const empty = editedLink(draft, base);
+  base.allowedExtensions = ["/new"];
+  const active = resolveLink(empty, base).preset;
+  assert.deepEqual(active.allowedExtensions, [] as string[]);
+  delete active.allowedExtensions;
+  active.disabledExtensions = ["/local"];
+  const legacy = editedLink(active, base);
+  assert.equal(resolveLink(legacy, base).preset.allowedExtensions, undefined);
+  assert.deepEqual(resolveLink(legacy, base).preset.disabledExtensions, ["/local"]);
+  legacy.link.overrides = legacy.link.overrides.filter(o => o.kind !== "allowedExtensions");
+  assert.deepEqual(resolveLink(legacy, base).preset.allowedExtensions, ["/new"]);
+  assert.deepEqual(resolveLink(legacy, base).preset.disabledExtensions, []);
 });
 
 test("matching upstream changes cannot silently unpin local edits on a later save", () => {
@@ -171,7 +221,8 @@ test("link storage enforces assignment and override validation, preserves editor
   const local = stored(customize(minimal(), "minimal", "Mine"));
   local.models = ["test/model"];
   const change = { previous: [], next: [local] };
-  for (const overrides of [[{ kind: "extension", path: "relative", value: true }], [{ kind: "codemode", value: -1 }],
+  for (const overrides of [[{ kind: "allowedExtensions", value: ["builtin:/private"] }],
+    [{ kind: "extension", path: "relative", value: true }], [{ kind: "codemode", value: -1 }],
     [{ kind: "agents", value: "../private.md" }], [{ kind: "rule", id: "git/versioning", value: "git/automatic-local-merge" }],
     [{ kind: "agents", value: "off" }, { kind: "agents", value: "original" }]]) {
     const next = [{ ...local, link: { ...local.link!, overrides } }];

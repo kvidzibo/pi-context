@@ -8,7 +8,7 @@ import { launchPlan } from "./launch.ts";
 
 // A CLI installed on PATH and the extension enabled in Pi can be different
 // copies. Only consider entry points already discovered at user scope.
-function isContext(path: string) {
+export function isContext(path: string) {
   if (basename(path) !== "index.ts") return false;
   try {
     return JSON.parse(readFileSync(join(dirname(path), "package.json"), "utf8")).name === "@kvidzibo/pi-context";

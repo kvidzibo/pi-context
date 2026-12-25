@@ -2,6 +2,9 @@ import { dirname, relative } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { DefaultPackageManager, SettingsManager, type PackageSource, type ResolvedResource } from "@earendil-works/pi-coding-agent";
 
+// The SDK needs the CLI's built-in extension names to resolve their +/- settings.
+export const builtinExtensions = ["llama.cpp", "codemode", "tool-search", "mcp"];
+
 export interface Toggles {
   /** User-scope extensions from Pi settings, including disabled ones. */
   resources: ResolvedResource[];
@@ -11,10 +14,10 @@ export interface Toggles {
 
 const TYPES = ["extensions", "skills", "prompts", "themes"] as const;
 
-export async function resolveUserResources(cwd: string, agentDir: string, settingsManager: SettingsManager) {
+export async function resolveUserResources(cwd: string, agentDir: string, settingsManager: SettingsManager, builtins = false) {
   const [failure] = settingsManager.drainErrors();
   if (failure) throw failure.error;
-  const resolved = await new DefaultPackageManager({ cwd, agentDir, settingsManager }).resolve(async () => "skip");
+  const resolved = await new DefaultPackageManager({ cwd, agentDir, settingsManager, builtinExtensions: builtins ? builtinExtensions : [] }).resolve(async () => "skip");
   const states = new Map(TYPES.flatMap(type => resolved[type].map(r => [`${type}:${r.path}`, r.enabled] as const)));
   return { resources: resolved.extensions.filter(r => r.metadata.scope === "user"), states };
 }
@@ -29,10 +32,10 @@ export function extensionFilter(resource: ResolvedResource, agentDir: string) {
 }
 
 /** Same `+path` / `-path` entries that `pi config` writes, so both tools stay interchangeable. */
-export async function loadToggles(cwd: string, agentDir: string): Promise<Toggles> {
+export async function loadToggles(cwd: string, agentDir: string, builtins = false): Promise<Toggles> {
   // Project settings are left to `pi config --local`: they need a trust decision.
   const open = () => SettingsManager.create(cwd, agentDir, { projectTrusted: false });
-  let { states, resources } = await resolveUserResources(cwd, agentDir, open());
+  let { states, resources } = await resolveUserResources(cwd, agentDir, open(), builtins);
   return {
     resources,
     async set(resource, enabled) {
@@ -64,7 +67,7 @@ export async function loadToggles(cwd: string, agentDir: string): Promise<Toggle
         const patch = change(updated);
         // Never persist a trial: even restoring an absent setting as [] changes the file.
         const trial = SettingsManager.inMemory({ ...global, ...patch }, { projectTrusted: false });
-        const candidate = await resolveUserResources(cwd, agentDir, trial);
+        const candidate = await resolveUserResources(cwd, agentDir, trial, builtins);
         if (candidate.states.get(key) !== enabled || candidate.states.size !== states.size ||
           [...states].some(([path, state]) => path !== key && candidate.states.get(path) !== state)) continue;
 

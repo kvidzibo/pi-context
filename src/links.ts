@@ -47,6 +47,7 @@ function settings(p: Preset) {
   add({ kind: "codemode", value: p.codemode?.maxOutputTokens ?? null });
   const selected = selectedRules(p.bundledRules);
   for (const { id } of instructionLibrary().rules) add({ kind: "rule", id, value: selected.get(id)?.id ?? null });
+  add({ kind: "allowedExtensions", value: p.allowedExtensions?.slice() ?? null });
   for (const path of p.disabledExtensions) add({ kind: "extension", path, value: true });
   for (const entry of p.disabled) add({ kind: "exclusion", entry, value: true });
   for (const { name, source, text } of p.descriptions ?? []) add({ kind: "description", name, source, value: text });
@@ -75,6 +76,13 @@ export function customize(base: Preset, bundle: string, name: string): Preset {
 }
 
 export function resolveLink(local: LinkedPreset, base: Preset) {
+  const result = applyOverrides(local, base);
+  if (result.preset.allowedExtensions !== undefined) result.preset.disabledExtensions = [];
+  return result;
+}
+
+// Keep per-path overrides dormant while an allowlist is active.
+function applyOverrides(local: LinkedPreset, base: Preset) {
   const p: Preset = { ...structuredClone(base), name: local.name, models: local.models, link: local.link };
   if (local.knownBundledRules) p.knownBundledRules = local.knownBundledRules;
   const selected = selectedRules(base.bundledRules);
@@ -90,6 +98,9 @@ export function resolveLink(local: LinkedPreset, base: Preset) {
         if (choice) selected.set(o.id, choice); else selected.delete(o.id);
         break;
       }
+      case "allowedExtensions":
+        if (o.value === null) delete p.allowedExtensions; else p.allowedExtensions = [...o.value];
+        break;
       case "extension":
         p.disabledExtensions = p.disabledExtensions.filter(path => path !== o.path);
         if (o.value) p.disabledExtensions.push(o.path);
@@ -120,7 +131,10 @@ export function resolveLink(local: LinkedPreset, base: Preset) {
 // upstream change that happens to match an override must not erase that override.
 export function editedLink(draft: Preset, base: Preset): LinkedPreset {
   const local = linkedSettings(draft);
-  const before = settings(resolveLink(local, base).preset);
+  // Compare deny entries only in denylist mode, including when switching back.
+  const previous = applyOverrides(local, base).preset;
+  if (draft.allowedExtensions !== undefined) previous.disabledExtensions = [];
+  const before = settings(previous);
   const inherited = settings(base), after = settings(draft);
   const changed = new Set<string>();
   const additions: Override[] = [];
@@ -154,6 +168,7 @@ export function overrideLabel(o: Override) {
     case "rules": return "Additional rule files";
     case "codemode": return "Codemode output limit";
     case "rule": return "Rule · " + (instructionLibrary().rules.find(r => r.id === o.id)?.label ?? o.id);
+    case "allowedExtensions": return "Extension allowlist";
     case "extension": return "Extension · " + o.path;
     case "exclusion": return `Startup · ${o.entry.source} · ${o.entry.text.trim().split("\n")[0]}`;
     case "description": return `Description · ${o.name} · ${o.source}`;
