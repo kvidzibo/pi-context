@@ -127,7 +127,7 @@ Each estimate projects startup for the **same current model and project**, inclu
 
 **[Bundled · Worker](presets/worker.json)** adds rules for [implementation workers](#agent-presets) covering scope, verification, concurrent work and security. It skips Pi’s stock preamble, docs, redundant tool guidance and the exact OpenAI Codex GPT-6.3 Astra identification. Other model names and changed text stay visible.
 
-The [Worker scope rule](instructions/worker.md) leaves delegation, worktrees, commits, pushes, PRs and merges to the parent. These are instructions, not permission controls. Pi Child supplies reporting guidance; for other launchers, enable **Worker → Report results** if needed.
+The [Worker scope rule](instructions/worker.md) leaves delegation, worktrees, commits, pushes, PRs and merges to the parent. These are instructions, not permission controls. Pi Child supplies reporting guidance; for other implementation launchers, choose **Worker → Report results → Implementation** if needed.
 
 **[Bundled · Light Worker](presets/light-worker.json)** is for running tests, builds or factual repository searches. It keeps Worker’s project context, scope and security rules, but replaces implementation guidance with a brief report of results, evidence and blockers. It must not change source or fix failures, and stops instead of troubleshooting beyond the assignment.
 
@@ -213,6 +213,7 @@ For rules with variants, **Enter** or **Space** cycles through the choices and b
 | Git → Local merge | Explicit approval · Automatic after review |
 | Git → Push and PR | Explicit approval · Automatic after review |
 | Git → Versioning | Suggest bump · Ask before bumping · Automatic when needed |
+| Worker → Report results | Implementation · Light tasks |
 
 Enabling the Git group from Off does not enable automation. Only the automatic choices prompt for confirmation when selected. Choose **Turn rule off** in that prompt to skip automation, or **Cancel** to keep the current choice. Existing presets keep their previous instructions and approvals: for example, **Bundled · Minimal** still uses **After commit** and all three automatic choices. In the bundled Markdown, `id:@rule` preserves the old toggle's saved ID for that choice.
 
