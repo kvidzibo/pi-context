@@ -1470,6 +1470,32 @@ test("bottom bar ignores invalid fields and does not apply a failed save", async
   assert.equal(app.statuses.has("pi-context"), false);
 });
 
+test("Pi's auto-compact toggle refreshes the idle meter even when only the limit is shown", t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { ctx, statuses, settings } = setup();
+  const footer = createFooter("unused", () => settings);
+  t.after(() => footer.shutdown());
+  let reads = 0;
+  ctx.getContextUsage = () => {
+    reads++;
+    return { tokens: 140000, contextWindow: 272000, percent: 51.47 };
+  };
+  const status = () => footerText(statuses.get("pi-context")!);
+  footer.configure({ windowSize: true });
+  footer.update(ctx);
+  assert.equal(status(), "256k limit");
+  settings.compaction = { enabled: false };
+  t.mock.timers.tick(1500);
+  assert.equal(status(), "272k limit");
+  assert.equal(reads, 2, "unchanged idle ticks do not rebuild context");
+  footer.configure({ windowSize: true, tokensUsed: true, percentUsed: true, usageBar: true });
+  footer.update(ctx);
+  assert.equal(status(), "━━━━━━······ 140k / 272k ( 51.5%)");
+  settings.compaction.enabled = true;
+  t.mock.timers.tick(500);
+  assert.equal(status(), "━━━━━━━····· 140k / 256k ( 54.8%)");
+});
+
 test("idle bash output refreshes the footer once without a model turn", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-footer-bash-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

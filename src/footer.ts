@@ -40,23 +40,27 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
   const marker = "\u2063";
   let clickable = false;
   const tracksUsage = () => show.tokensUsed || show.percentUsed || show.usageBar;
+  const tracksLimit = () => show.windowSize || show.percentUsed || show.usageBar;
   const live = () => show.windowSize || tracksUsage();
 
-  // Idle !commands append directly to the session without a completion event.
-  // Check only the leaf ID; never rebuild the projection on an unchanged session.
+  // Neither idle !commands nor Pi's /settings auto-compact toggle emit a refresh
+  // event. Only rebuild the projection when a displayed value could have changed.
   let closed = false;
   let timer: NodeJS.Timeout | undefined;
   let renderedLeaf: string | null;
+  let renderedAutoCompact: boolean | undefined;
   function stopWatching() {
     clearInterval(timer);
     timer = undefined;
   }
   function watch(ctx: ExtensionContext) {
     stopWatching();
-    if (closed || ctx.mode !== "tui" || !tracksUsage()) return;
+    if (closed || ctx.mode !== "tui" || !live()) return;
     timer = setInterval(() => {
       try {
-        if (ctx.sessionManager.getLeafId() !== renderedLeaf && ctx.isIdle()) render(ctx);
+        if (!ctx.isIdle()) return;
+        if ((tracksUsage() && ctx.sessionManager.getLeafId() !== renderedLeaf) ||
+            (tracksLimit() && getSettings().compaction?.enabled !== renderedAutoCompact)) render(ctx);
       } catch {
         // The runner can invalidate every context getter, including ctx.ui.
         stopWatching();
@@ -65,8 +69,7 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     timer.unref();
   }
 
-  function values(ctx: ExtensionContext, usage?: ContextUsage) {
-    const limit = usage && contextLimit(usage.contextWindow, ctx.model, getSettings().compaction);
+  function values(usage?: ContextUsage, limit?: number) {
     const percent = usage?.tokens == null || !limit ? null : usage.tokens * 100 / limit;
     const filled = percent == null ? 0 : Math.max(0, Math.min(12, Math.round(percent * 12 / 100)));
     return {
@@ -86,7 +89,10 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     if (tracksUsage()) renderedLeaf = ctx.sessionManager.getLeafId();
     const theme = ctx.ui.theme;
     const context = live() ? ctx.getContextUsage() : undefined;
-    const v = values(ctx, context);
+    const compaction = tracksLimit() ? getSettings().compaction : undefined;
+    renderedAutoCompact = compaction?.enabled;
+    const limit = context && tracksLimit() ? contextLimit(context.contextWindow, ctx.model, compaction) : undefined;
+    const v = values(context, limit);
     // Usage can cross the threshold before Pi compacts. Allow for the whole window.
     const countWidth = context ? Math.max(4, wholeK(context.contextWindow).length) : 4;
     for (const key of footerKeys) if (!show[key]) v[key] = "";
@@ -187,7 +193,8 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
       if (live()) render(ctx);
     },
     panel(ctx: ExtensionContext): Panel {
-      const current = values(ctx, ctx.getContextUsage());
+      const usage = ctx.getContextUsage();
+      const current = values(usage, usage && contextLimit(usage.contextWindow, ctx.model, getSettings().compaction));
       async function save(patch: Partial<FooterSettings> | null) {
         show = await saveFooter(settingsPath, patch);
         render(ctx);
