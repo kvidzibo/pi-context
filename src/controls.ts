@@ -32,7 +32,7 @@ const SNAPSHOT = "context-startup";
 const BREAKDOWN = "pi-context:breakdown";
 const FOOTER = "pi-context-footer";
 export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir: string) {
-  const footer = createFooter(settingsPath);
+  const footer = createFooter(settingsPath, () => pi.getSettings());
   pi.on("turn_end", footer.refreshUsage);
   pi.on("agent_settled", footer.refreshUsage);
   pi.on("session_compact", footer.refreshUsage);

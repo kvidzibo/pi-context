@@ -23,7 +23,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   const handlers = new Map<string, Array<(event: any, ctx: any) => unknown>>();
   let command!: (args: string, ctx: ExtensionCommandContext) => Promise<void>;
   const renderers = new Map<string, any>();
-  const settings = { quietStartup: false };
+  const settings: ReturnType<ExtensionAPI["getSettings"]> = { quietStartup: false };
   const commands: { name: string; source: string }[] = [];
   const tools: { name: string; description: string; sourceInfo: { path: string } }[] = [];
   const entries: Array<{ type: string; data: any }> = [...previous];
@@ -1336,7 +1336,7 @@ test("only clicks on the rendered context meters dispatch the Live tab", async t
   // The opposite installation order must not disable either target.
   const prior = (event: TuiMouseEvent) => event.x === 14 ? { handled: true } : undefined;
   wrapped.handleMouse = prior;
-  const meter = createFooter(join(dir, "context-settings.json"));
+  const meter = createFooter(join(dir, "context-settings.json"), () => app.settings);
   let opens = 0;
   const widget = meter.clicks({ children: [app.editorSlot, new Container(), app.footer] } as any, () => opens++);
   for (const x of [4, 14]) assert.ok(wrapped.handleMouse({ type: "click", x, y: 3, button: "left", width: 50 })?.handled);
@@ -1351,14 +1351,14 @@ function footerText(text: string) {
 }
 
 test("Pi keeps whole-k token counts aligned through digit changes and compaction", t => {
-  const { ctx, statuses } = setup();
+  const { ctx, statuses, settings: piSettings } = setup();
   ctx.sessionManager = SessionManager.inMemory();
   const native = new FooterComponent({ ...ctx, state: {} } as unknown as AgentSession, {
     getGitBranch: () => null, getExtensionStatuses: () => statuses,
     getAvailableProviderCount: () => 1, onBranchChange: () => () => {},
   });
   statuses.set("zzz", "next");
-  const footer = createFooter("unused");
+  const footer = createFooter("unused", () => piSettings);
   t.after(() => footer.shutdown());
   const settings = { icon: false, tokenDelta: false, percentDelta: false, tokensUsed: true, windowSize: true };
   footer.configure(settings);
@@ -1368,22 +1368,25 @@ test("Pi keeps whole-k token counts aligned through digit changes and compaction
     footer.update(ctx, min);
     return footerText(native.render(80)[2]);
   }
-  assert.equal(render(999), "Min  999 / 272k next");
-  assert.equal(render(1000), "Min   1k / 272k next");
-  assert.equal(render(10000), "Min  10k / 272k next");
-  assert.equal(render(26100), "Min  26k / 272k next");
-  assert.equal(render(26500), "Min  27k / 272k next");
-  assert.equal(render(100000), "Min 100k / 272k next");
-  assert.equal(render(null), "Min    — / 272k next");
+  assert.equal(render(999), "Min  999 / 256k next");
+  assert.equal(render(1000), "Min   1k / 256k next");
+  assert.equal(render(10000), "Min  10k / 256k next");
+  assert.equal(render(26100), "Min  26k / 256k next");
+  assert.equal(render(26500), "Min  27k / 256k next");
+  assert.equal(render(100000), "Min 100k / 256k next");
+  assert.equal(render(148900), "Min 149k / 256k next");
+  assert.equal(render(null), "Min    — / 256k next");
   assert.equal(render(1000, 8192), "Min   1k / 8k next");
-  assert.equal(render(1000, 65536), "Min   1k / 66k next");
-  assert.equal(render(1000, 1000000), "Min    1k / 1000k next");
-  assert.equal(render(1000000, 1000000), "Min 1000k / 1000k next");
+  assert.equal(render(1000, 65536), "Min   1k / 49k next");
+  assert.equal(render(1000, 1000000), "Min    1k / 984k next");
+  assert.equal(render(1000000, 1000000), "Min 1000k / 984k next");
   footer.configure({ ...settings, percentUsed: true });
-  assert.equal(render(1000), "Min   1k / 272k (  0.4%) next");
-  assert.equal(render(10000), "Min  10k / 272k (  3.7%) next");
-  assert.equal(render(100000), "Min 100k / 272k ( 36.8%) next");
-  assert.equal(render(272000), "Min 272k / 272k (100.0%) next");
+  assert.equal(render(1000), "Min   1k / 256k (  0.4%) next");
+  assert.equal(render(10000), "Min  10k / 256k (  3.9%) next");
+  assert.equal(render(100000), "Min 100k / 256k ( 39.1%) next");
+  assert.equal(render(272000), "Min 272k / 256k (106.4%) next");
+  footer.configure({ ...settings, tokensUsed: false });
+  assert.equal(render(1000), "Min 256k limit next");
   footer.configure({ ...settings, preset: false, windowSize: false });
   assert.equal(render(1000), "  1k tok next");
   assert.equal(render(100000), "100k tok next");
@@ -1405,9 +1408,9 @@ test("bottom bar toggles persist independently of presets and update live usage 
   const down = "\x1b[B";
   app.previewKeys("\x1b[Z", " ", down, down, "\r", down, down, " ", down, " ", down, " ", down, " ");
   await app.command();
-  assert.match(app.menus[1], /PRESET +Current +Show[\s\S]*Tokens used +42k +○ Off/);
-  assert.match(app.menus.at(-1)!, /Usage bar +━━━━········ +● On[\s\S]*r restore defaults/);
-  assert.equal(footerText(status()!), "Focus 0% ━━━━········  42k / 128k ( 33.0%)");
+  assert.match(app.menus[1], /PRESET +Current +Show[\s\S]*Tokens used +42k +○ Off[\s\S]*Context limit +112k +○ Off/);
+  assert.match(app.menus.at(-1)!, /Usage bar +━━━━━······· +● On[\s\S]*r restore defaults/);
+  assert.equal(footerText(status()!), "Focus 0% ━━━━━·······  42k / 112k ( 37.9%)");
   const saved = { icon: false, tokenDelta: false, tokensUsed: true, windowSize: true, percentUsed: true, usageBar: true };
   assert.deepEqual(await loadPreferences(path), { version: 1, disabled: [], presets: [preset], footer: saved, editor: "vim" });
   await savePreferences(path, [], "code");
@@ -1415,18 +1418,31 @@ test("bottom bar toggles persist independently of presets and update live usage 
   resumed.ctx.getContextUsage = app.ctx.getContextUsage;
   await resumed.emit("session_start");
   assert.equal(resumed.statuses.get("pi-context"), status());
+  app.settings.compaction = { reserveTokens: 8000, modelOverrides: { "test/model": { reserveTokens: 28000 } } };
+  await app.emit("turn_end");
+  assert.equal(footerText(status()!), "Focus 0% ━━━━━·······  42k / 100k ( 42.3%)");
+  app.ctx.model = { ...app.ctx.model!, id: "other" };
+  await app.emit("model_select");
+  assert.equal(footerText(status()!), "━━━━········  42k / 120k ( 35.3%)");
+  app.settings.compaction.enabled = false;
+  await app.emit("turn_end");
+  assert.equal(footerText(status()!), "━━━━········  42k / 128k ( 33.0%)");
+  app.settings.compaction = { reserveTokens: -1 };
+  await app.emit("turn_end");
+  assert.equal(footerText(status()!), "━━━━········  42k / 128k ( 33.0%)");
+  delete app.settings.compaction;
   app.ctx.model = undefined;
   await app.emit("model_select");
-  assert.equal(footerText(status()!), "━━━━········  42k / 128k ( 33.0%)");
+  assert.equal(footerText(status()!), "━━━━━·······  42k / 112k ( 37.9%)");
   app.ctx.getContextUsage = () => ({ tokens: 64000, contextWindow: 128000, percent: 50 });
   await app.emit("turn_end");
-  assert.equal(footerText(status()!), "━━━━━━······  64k / 128k ( 50.0%)");
+  assert.equal(footerText(status()!), "━━━━━━━·····  64k / 112k ( 57.3%)");
   app.ctx.getContextUsage = () => ({ tokens: null, contextWindow: 128000, percent: null });
   await app.emit("session_compact");
-  assert.equal(footerText(status()!), "   — / 128k");
+  assert.equal(footerText(status()!), "   — / 112k");
   app.ctx.getContextUsage = () => ({ tokens: 0, contextWindow: 128000, percent: 0 });
   await app.emit("agent_settled");
-  assert.equal(footerText(status()!), "············    0 / 128k (  0.0%)");
+  assert.equal(footerText(status()!), "············    0 / 112k (  0.0%)");
   app.previewKeys("\x1b[Z", "r");
   await app.command();
   assert.equal(status(), undefined);
@@ -1504,8 +1520,8 @@ test("shutdown cancels a pending first-request recount before it projects with a
 test("late footer saves cannot restart a shutdown watcher or access a stale context", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-footer-shutdown-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const footer = createFooter(join(dir, "context-settings.json"));
-  const { ctx } = setup(dir);
+  const { ctx, settings } = setup(dir);
+  const footer = createFooter(join(dir, "context-settings.json"), () => settings);
   t.mock.timers.enable({ apis: ["setInterval"] });
   footer.start();
   const saving = footer.panel(ctx).items.find(item => item.id === "tokensUsed")!.space!();
