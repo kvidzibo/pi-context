@@ -30,6 +30,7 @@ const promptProvider = `
       userTurns: messages.filter(m => m.role === "user").length,
       inheritedPreset: process.env.PI_CONTEXT_PRESET, inheritedFingerprint: process.env.PI_CONTEXT_FINGERPRINT,
       prompt: getCurrentSystemPrompt(messages), tools: getCurrentTools(messages).map(tool => tool.name),
+      parameters: Object.fromEntries(getCurrentTools(messages).map(tool => [tool.name, tool.parameters])),
       descriptions: Object.fromEntries(getCurrentTools(messages).map(tool => [tool.name, tool.description]))
     }))]);
     pi.registerProvider("fixture", { ...provider, baseUrl: "http://localhost", apiKey: "fixture" });
@@ -55,7 +56,7 @@ for (const bundle of ["minimal", "worker", "light-worker"]) test(`${bundle} trim
       PINOTE_GUIDANCE: bundle === "minimal" ? offer : undefined },
   });
   assert.equal(result.status, 0, result.stderr);
-  const { prompt, tools, descriptions } = JSON.parse(result.stdout);
+  const { prompt, tools, descriptions, parameters } = JSON.parse(result.stdout);
   assert.deepEqual(tools, light ? ["read", "bash"] : ["read", "bash", "edit", "write", "codemode"]);
   const preset = loadBundles(dir, []).find(b => b.id === bundle)!.preset;
   for (const { name, text } of preset.descriptions!) assert.ok(descriptions[name].startsWith(text), name);
@@ -71,9 +72,16 @@ for (const bundle of ["minimal", "worker", "light-worker"]) test(`${bundle} trim
     assert.match(prompt, /Before implementing harness changes/);
     assert.match(prompt, /Use codemode to batch/);
     assert.match(descriptions.edit, /oldText must match once/);
+    assert.equal(parameters.read.properties.offset.description, "First line (1-based).");
+    assert.equal(parameters.bash.properties.command.description, undefined);
+    assert.equal(parameters.write.properties.content.description, undefined);
+    const edits = parameters.edit.properties.edits;
+    assert.deepEqual(edits.items.required, ["oldText", "newText"]);
+    assert.equal(edits.items.properties.oldText.description, undefined);
     assert.doesNotMatch(descriptions.codemode, /"max_output_tokens":/);
   } else {
     assert.doesNotMatch(prompt, /<docs>|Use bash for file operations|inspect PI_\*|Use codemode to batch|Be concise in your responses/);
+    assert.match(parameters.read.properties.offset.description, /Line number/);
     if (light) {
       assert.deepEqual(preset.descriptions!.map(d => d.name), tools);
       assert.equal(preset.agents, "off");

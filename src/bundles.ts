@@ -34,6 +34,7 @@ export function portablePreset(p: Preset, agentDir: string) {
   if (p.tags) preset.tags = p.tags;
   if (p.bundledRules?.length) preset.bundledRules = p.bundledRules;
   if (p.codemode) preset.codemode = { maxOutputTokens: p.codemode.maxOutputTokens };
+  if (p.compactParameters === true) preset.compactParameters = true;
   if (p.allowedExtensions !== undefined) {
     preset.allowedExtensions = [];
     for (const path of p.allowedExtensions) {

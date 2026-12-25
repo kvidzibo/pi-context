@@ -7,6 +7,7 @@ import { exportPreset } from "./bundles.ts";
 import { automation, customize, editedLink, linkedSettings, overrideLabel, resolveLink } from "./links.ts";
 import { startupDelta, type startupControls } from "./controls.ts";
 import { modelKey } from "./projection.ts";
+import { firstRequestUsage } from "./live.ts";
 import { defaultPreset, launchToolNames, validLaunchTools, validName, type Preset } from "./preferences.ts";
 import { confirmAction, tokens, type Item, type Navigation, type Panel } from "./preview.ts";
 import { reloadExtensions, selfPaths } from "./reload.ts";
@@ -18,6 +19,17 @@ type Controls = ReturnType<typeof startupControls>;
 
 const launchToolsValue = (p: Preset) => p.launchTools?.join(", ") || "Pi defaults";
 const launchToolsScope = "Applies only to pi-context launches, not this session.";
+
+function compactParametersItem(p: Preset): Item {
+  return {
+    id: "compact-parameters", section: ["Tools"], label: "Compact tool parameters",
+    value: p.compactParameters ? "On" : "Off", source: "Built-in Pi tools",
+    raw: "Shorten stock read, bash, edit and write parameter descriptions. Validation and execution are unchanged.",
+    enterLabel: "toggle", enter: () => {
+      if (p.compactParameters) delete p.compactParameters; else p.compactParameters = true;
+    },
+  };
+}
 
 function launchToolsItem(ctx: ExtensionCommandContext, p: Preset): Item {
   const value = launchToolsValue(p);
@@ -287,6 +299,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         "Startup messages: ≈ " + tokens(messages), p.disabled.length + " exclusions",
         overridden.size && "Override: " + [...overridden.keys()].join(", "),
         p.descriptions?.length && "Saved description overrides: " + p.descriptions.length,
+        p.compactParameters && "Compact tool parameters: on",
         p.codemode && "Codemode output limit: " + p.codemode.maxOutputTokens.toLocaleString("en-US") + " tokens",
         p.launchExtensions === "providers" && "Worker launches: pi-context and provider only",
         i > 0 && "Launch tools: " + launchToolsValue(p),
@@ -334,6 +347,9 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     get draft() { return draft; },
     async decorate(panel: Panel) {
       if (nav.tab !== "Startup") controls.hideSnapshot();
+      if (nav.tab === "Presets" || nav.tab === "Live" || (nav.tab === "Startup" && controls.showingSnapshot && !draft)) {
+        panel.banner = firstRequestUsage(ctx.sessionManager.getBranch());
+      }
       if (nav.tab === "Presets" || nav.tab === "Capture" || nav.tab === "Live" || nav.tab === "Settings") return;
       if (nav.tab === "Startup" && controls.showingSnapshot && !draft) {
         panel.back = controls.hideSnapshot;
@@ -360,10 +376,10 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
             const changed = group.children?.filter(tool => overridden.get(tool.label) === tool.source);
             if (!changed?.length) continue;
             group.override = {};
-            group.hint = "Override: " + changed.map(tool => tool.label).join(", ") + ". Live tokens show original descriptions.";
+            group.hint = "Override: " + changed.map(tool => tool.label).join(", ") + ". Live tokens show original declarations.";
             for (const tool of changed) {
               tool.override = {};
-              tool.hint = "Override in Startup. Live tokens show the original description.";
+              tool.hint = "Override in Startup. Live tokens show the original declaration.";
             }
           }
         }
@@ -378,7 +394,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         }
         panel.items.forEach(readOnly);
       } else if (draft || nav.tab === "Startup") {
-        if (draft && nav.tab === "Startup") panel.items.push(launchToolsItem(ctx, draft));
+        if (draft && nav.tab === "Startup") panel.items.push(compactParametersItem(draft), launchToolsItem(ctx, draft));
         panel.save = save;
       }
       if (!draft && nav.tab === "Startup") panel.saveLabel = "save as preset";

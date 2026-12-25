@@ -16,7 +16,7 @@ import { modelRules, currentProfile, replacementSource } from "./models.ts";
 import type { Profile } from "./profile.ts";
 import { renderBreakdown, startupCosts, type Breakdown } from "./breakdown.ts";
 import { startupPanel } from "./tree.ts";
-import { applyDescriptions, descriptionFor } from "./descriptions.ts";
+import { applyDescriptions, declarationOverride } from "./descriptions.ts";
 import { confirmAction, type Panel } from "./preview.ts";
 import { analyse, removalRequest } from "./provenance.ts";
 
@@ -203,7 +203,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   });
   function applyPreset<T extends StartupMessage>(input: T[]) {
     const filtered = filterStartup(input, active?.disabled ?? [], snapshot);
-    return active?.descriptions?.length ? applyDescriptions(filtered, pi.getAllTools(), active.descriptions) : filtered;
+    return active ? applyDescriptions(filtered, pi.getAllTools(), active) : filtered;
   }
   pi.on("context_with_system", async (event, ctx) => {
     const firstCapture = !snapshot;
@@ -232,14 +232,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   }
   function projection(ctx: ExtensionContext, profile: Profile, preset?: Preset) {
     const { messages, tools } = projectedStartup(pi, ctx, agentDir, profile, preset, sources());
-    const descriptions = new Map<string, string>();
-    if (preset?.descriptions?.length) {
-      for (const tool of tools) {
-        const text = descriptionFor(tool, preset.descriptions);
-        if (text !== undefined) descriptions.set(tool.name, text);
-      }
-    }
-    const roots = branches(messages, descriptions);
+    const roots = branches(messages, declarationOverride(tools, preset));
     return { profile, roots, tools };
   }
   function costs(ctx: ExtensionContext, profile: Profile, preset?: Preset) {

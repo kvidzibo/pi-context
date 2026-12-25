@@ -1,11 +1,28 @@
 import { getCurrentSystemMessage, getSystemMessageText } from "@earendil-works/pi-ai";
-import { convertToLlm, estimateTokens, type ContextUsage, type SessionContext } from "@earendil-works/pi-coding-agent";
+import { convertToLlm, estimateTokens, type ContextUsage, type SessionContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { Item, Navigation, Panel } from "./preview.ts";
 
 const format = (n: number) => n.toLocaleString("en-US");
 const firstLine = (text: string) => text.trimStart().slice(0, 120).split("\n", 1)[0];
 type LiveItem = Item & { liveTokens: number };
 const bySize = (a: LiveItem, b: LiveItem) => b.liveTokens - a.liveTokens;
+
+// Compaction can remove the first reply from the live projection. The branch
+// retains it. Never substitute a later request when the first has no usage.
+export function firstRequestUsage(branch: SessionEntry[]) {
+  for (const entry of branch) {
+    if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+    const usage = entry.message.usage;
+    if (usage) {
+      const { input, cacheRead, cacheWrite } = usage;
+      const total = input + cacheRead + cacheWrite;
+      if (total > 0 && [input, cacheRead, cacheWrite, total].every(n => Number.isSafeInteger(n) && n >= 0)) {
+        return `First request · ${format(total)} input tokens (incl. ${format(cacheRead)} cache read · ${format(cacheWrite)} cache write)`;
+      }
+    }
+    return "First request · Input usage unavailable";
+  }
+}
 
 // Use only the active, edited projection. No transcript copy is kept between menu visits.
 export function liveSources(messages: SessionContext["messages"]) {

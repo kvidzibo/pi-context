@@ -8,9 +8,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { bundledTexts, parseBundledRules } from "../src/instructions.ts";
 import { expandPreset, loadBundles, portablePreset } from "../src/bundles.ts";
 import { DefaultResourceLoader, getDocsPath, SettingsManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { loadPreferences, savePreferences, validPresets, type Preset } from "../src/preferences.ts";
+import { defaultPreset, loadPreferences, savePreferences, validPresets, type Preset } from "../src/preferences.ts";
 import { readCatalog, saveCatalog } from "../src/catalog.ts";
-import { customize, stored } from "../src/links.ts";
+import { customize, editedLink, linkedSettings, overrideLabel, resolveLink, stored } from "../src/links.ts";
 import { extensionsPanel } from "../src/extensions.ts";
 import { currentLoadout, reloadExtensions } from "../src/reload.ts";
 import { branches, filterStartup } from "../src/startup.ts";
@@ -29,6 +29,88 @@ test("launch tool selection is a nonempty list of distinct core tool names", () 
   const p = { ...preset(), launchTools: ["bash", "read"] };
   assert.ok(validPresets([p]));
   assert.deepEqual(expandPreset(portablePreset(p, "/agent").preset, "/agent").launchTools, p.launchTools);
+});
+
+test("compact parameters are enabled only in bundled Minimal and survive local saves and portable round trips", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-compact-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const bundles = loadBundles(dir, []);
+  assert.deepEqual(bundles.filter(b => Object.hasOwn(b.preset, "compactParameters")).map(b => b.id), ["minimal"]);
+  assert.equal(bundles.find(b => b.id === "minimal")!.preset.compactParameters, true);
+  const off: Preset = { ...preset(), name: "Full", models: [], rules: [], agents: "original" };
+  const on: Preset = { ...off, name: "Compact", compactParameters: true };
+  assert.ok(!Object.hasOwn(defaultPreset(), "compactParameters"));
+  await savePreferences(path, [], undefined, { previous: [], next: [off, on] });
+  assert.deepEqual((await loadPreferences(path)).presets, [off, on]);
+  for (const p of [off, on]) {
+    const { preset: data, omitted } = portablePreset(p, dir);
+    assert.deepEqual(omitted, []);
+    assert.deepEqual(expandPreset(JSON.parse(JSON.stringify(data)), "/other"), p);
+  }
+});
+
+test("linked presets inherit compact parameters, persist boolean overrides and reset to the bundle", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-compact-link-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const bundles = loadBundles(dir, []);
+  const bases = ["minimal", "worker"].map(id => bundles.find(b => b.id === id)!);
+  const copies = bases.map(({ id, preset }) => customize(preset, id, `My ${id}`));
+  const inherited = copies.map(linkedSettings);
+  await savePreferences(path, [], undefined, { previous: [], next: inherited });
+  const { presets: [minimal, worker] } = await readCatalog(path, dir);
+  assert.equal(minimal.compactParameters, true);
+  assert.ok(!Object.hasOwn(worker, "compactParameters"));
+  const drafts = [{ ...minimal }, { ...worker, compactParameters: true as const }];
+  delete drafts[0].compactParameters;
+  const overrides = drafts.map((draft, i) => editedLink(draft, bases[i].preset));
+  for (const [i, value] of [false, true].entries()) {
+    const [override] = overrides[i].link.overrides;
+    assert.deepEqual(overrides[i].link.overrides, [{ kind: "compactParameters", value }]);
+    assert.equal(overrideLabel(override), "Compact tool parameters");
+  }
+  await savePreferences(path, [], undefined, { previous: inherited, next: overrides });
+  assert.deepEqual((await loadPreferences(path)).presets, overrides);
+  const { presets: [full, compact] } = await readCatalog(path, dir);
+  assert.ok(!Object.hasOwn(full, "compactParameters"));
+  assert.ok(!Object.hasOwn(portablePreset(full, dir).preset, "compactParameters"));
+  assert.equal(compact.compactParameters, true);
+  const reset = [full, compact].map((p, i) => {
+    const local = structuredClone(linkedSettings(p));
+    local.link.overrides.splice(0, 1);
+    const base = bases[i].preset;
+    const { preset } = resolveLink(local, base);
+    assert.equal(Object.hasOwn(preset, "compactParameters"), i === 0);
+    assert.deepEqual(editedLink({ ...preset, link: p.link }, base), local);
+    return local;
+  });
+  await savePreferences(path, [], undefined, { previous: overrides, next: reset });
+  assert.deepEqual((await loadPreferences(path)).presets, inherited);
+});
+
+test("compact parameters reject noncanonical preset and nonboolean override values", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-compact-invalid-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const p = { ...defaultPreset(), name: "Custom" };
+  const data = portablePreset(p, dir).preset;
+  const linked = { name: p.name, models: [], link: { bundle: "minimal", approved: [], overrides: [] } };
+  const rejectStored = async (preset: unknown) => {
+    await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+    const saved = await loadPreferences(path);
+    assert.equal(saved.presets, undefined);
+    assert.deepEqual(saved.invalidPresets, [preset]);
+  };
+  for (const value of [false, null, "true", 1, {}]) {
+    assert.equal(validPresets([{ ...p, compactParameters: value }]), false);
+    assert.throws(() => expandPreset({ ...data, compactParameters: value } as typeof data, dir), /Invalid bundled preset/);
+  }
+  await rejectStored({ ...p, compactParameters: false });
+  await rejectStored({ ...linked, compactParameters: true });
+  for (const override of [{}, ...[null, "true", 1, {}].map(value => ({ value }))]) {
+    await rejectStored({ ...linked, link: { ...linked.link, overrides: [{ kind: "compactParameters", ...override }] } });
+  }
 });
 
 test("extension allowlists validate separately from deny entries and provider-only launches", () => {

@@ -87,6 +87,7 @@
     "environment/workspace-boundaries"
   ],
   "codemode": { "maxOutputTokens": 3000 },
+  "compactParameters": true,
   "descriptions": [
     {
       "name": "read",

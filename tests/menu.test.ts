@@ -1059,6 +1059,69 @@ test("Override marks the preset, startup table, included tools and their groups,
   assert.doesNotMatch(tools, /(?:plain|excluded) +Override/);
 });
 
+test("Compact tool parameters toggle updates the projection and request without changing the snapshot", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-compact-toggle-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const local = { name: "Local", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [local] }));
+  const app = setup(dir);
+  const { name, description, parameters } = createReadToolDefinition(dir);
+  const tool = { name, description, parameters };
+  app.tools.push({ ...tool, sourceInfo: { path: "builtin:read" } });
+  await app.emit("session_start");
+  const system = { role: "system", content: "", toolsAdded: [tool] };
+  const run = async () => (await app.emit("context_with_system", { messages: [system] })).messages[0].toolsAdded[0];
+  const toggle = async () => {
+    app.previewKeys("\r", ...fromEnd(1), "\x13");
+    await app.command();
+    return (await loadPreferences(path)).presets![0];
+  };
+  assert.deepEqual(await toggle(), { ...local, compactParameters: true });
+  assert.match(app.menus.join("\n"), /Compact tool parameters +On/);
+  const compact = await run();
+  assert.equal(compact.parameters.properties.limit.description, "Max lines.");
+  assert.deepEqual(app.entries.find(e => e.type === "context-startup")!.data, [system]);
+  const chars = JSON.stringify(compact).length + app.ctx.getSystemPrompt().length;
+  assert.ok(app.menus.some(menu => menu.includes("≈ " + Math.ceil(chars / 4) + " tokens")));
+  assert.deepEqual(await toggle(), local);
+  assert.deepEqual(await run(), tool);
+});
+
+test("Presets and Live distinguish branch-first input from startup estimates and current usage", async () => {
+  const app = setup();
+  const session = SessionManager.inMemory();
+  app.ctx.sessionManager = session;
+  await app.emit("session_start");
+  await app.command();
+  assert.doesNotMatch(app.menus[0], /First request/);
+  const root = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
+  const reply = (input: number, cacheRead = 0, cacheWrite = 0) => session.appendMessage({
+    role: "assistant", timestamp: 2, api: "openai-responses", provider: "test", model: "test", stopReason: "stop",
+    content: [{ type: "text", text: "ok" }],
+    usage: { input, cacheRead, cacheWrite, output: 75, totalTokens: input + cacheRead + cacheWrite + 75,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+  });
+  reply(300, 1200, 50);
+  const kept = session.appendMessage({ role: "user", content: "more", timestamp: 3 });
+  reply(4000);
+  session.appendCompaction("summary", kept, 4075);
+  await app.command();
+  await app.command("live");
+  for (const view of app.menus.slice(-2)) {
+    assert.match(view, /First request · 1,550 input tokens \(incl. 1,200 cache read · 50 cache write\)/);
+  }
+  session.branch(root);
+  reply(0);
+  reply(5000);
+  await app.command();
+  assert.match(app.menus.at(-1)!, /First request · Input usage unavailable/);
+  session.branch(root);
+  reply(2110);
+  await app.command();
+  assert.match(app.menus.at(-1)!, /First request · 2,110 input tokens \(incl. 0 cache read · 0 cache write\)/);
+});
+
 test("edit a preset tool description, project its cost and override only matching request declarations", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-description-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -1070,7 +1133,7 @@ test("edit a preset tool description, project its cost and override only matchin
   const app = setup(dir);
   app.tools.push(tool);
   await app.emit("session_start");
-  const open = ["\r", ...fromEnd(1), "\x1b[B", "e"];
+  const open = ["\r", ...fromEnd(2), "\x1b[B", "e"];
   app.previewKeys(...open, "\x1bOR", "\x13", "JS", "\r", "only", "\x1b[13;5u", "p", "\x13");
   await app.command();
   const text = "JS\nonly";

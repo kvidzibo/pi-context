@@ -55,7 +55,7 @@ export async function startupContext(pi: Registry, ctx: ExtensionCommandContext,
     note: "Unredacted startup projection for this session, not a provider request. Extension hooks are not replayed.",
     preset: preset?.name ?? "Default", model: modelKey(ctx.model), cwd: ctx.cwd,
     warnings: [profile.rulesError, profile.agentsError].filter(Boolean),
-    messages: applyDescriptions(filtered, tools, preset?.descriptions ?? []),
+    messages: applyDescriptions(filtered, tools, preset),
     extensions, codemode: preset?.codemode, launchExtensions: preset?.launchExtensions,
   };
 }
