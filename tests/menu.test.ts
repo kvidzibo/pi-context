@@ -1472,7 +1472,7 @@ test("bottom bar ignores invalid fields and does not apply a failed save", async
 
 test("Pi's auto-compact toggle repaints the meter both idle and during a turn", t => {
   t.mock.timers.enable({ apis: ["setInterval"] });
-  const { ctx, statuses, settings } = setup();
+  const { ctx, statuses, settings, sessionEntries } = setup();
   const footer = createFooter("unused", () => settings);
   t.after(() => footer.shutdown());
   let reads = 0;
@@ -1492,10 +1492,14 @@ test("Pi's auto-compact toggle repaints the meter both idle and during a turn", 
   footer.update(ctx);
   assert.equal(status(), "━━━━━━······ 140k / 272k ( 51.5%)");
   ctx.isIdle = () => false;
+  sessionEntries.push({ type: "message", data: "tool call" });
   settings.compaction.enabled = true;
   t.mock.timers.tick(500);
   assert.equal(status(), "━━━━━━━····· 140k / 256k ( 54.8%)");
-  assert.equal(reads, 2, "a settings-only refresh does not rebuild context");
+  assert.equal(reads, 2, "a settings-only refresh does not rebuild partial context");
+  ctx.isIdle = () => true;
+  t.mock.timers.tick(1000);
+  assert.equal(reads, 3, "the pending leaf refreshes once when idle");
 });
 
 test("idle bash output refreshes the footer once without a model turn", async t => {
