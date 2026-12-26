@@ -171,7 +171,7 @@ test("extension section previews count once at startup and never enter the reque
   app.tools.push({ name: "bash", description: "Run", sourceInfo: { path: "builtin:bash" }, exposure: "hidden" });
   const content = "Delegate via <session-dir>/cli";
   const projected = base + "\n\n<child_cli>\n" + content + "\n</child_cli>";
-  app.events.on("pi-context:startup-v1", data => {
+  app.events.on("system-prompt:preview-v1", data => {
     const { selectedTools, reply } = data as { selectedTools: string[]; reply: (entry: unknown) => void };
     if (selectedTools.includes("bash")) reply({ path: "/extensions/pi-child/index.ts", section: "child_cli", content });
     queueMicrotask(() => reply({ path: "/async.ts", section: "late", content: "Too late" }));
@@ -214,7 +214,7 @@ test("structured overrides bypass previews even before the first request", async
   const app = setup();
   const forced = "Forced instructions";
   app.ctx.getSystemPromptOptions = () => ({ cwd: tmpdir(), forceSystemPrompt: forced });
-  app.events.on("pi-context:startup-v1", data => (data as { reply(value: unknown): void }).reply({
+  app.events.on("system-prompt:preview-v1", data => (data as { reply(value: unknown): void }).reply({
     path: "/demo.ts", section: "hint", content: "Not in a forced prompt",
   }));
   await app.emit("session_start", { reason: "startup" });
@@ -230,7 +230,7 @@ test("preview ownership and deduplication survive headings and ambiguous project
     const base = prefix + "\n\n<cwd>\n/project\n</cwd>";
     const prompt = base + "\n\n<hint>\nUse the CLI\n</hint>";
     app.ctx.getSystemPrompt = () => prompt;
-    app.events.on("pi-context:startup-v1", data => (data as { reply(value: unknown): void }).reply({
+    app.events.on("system-prompt:preview-v1", data => (data as { reply(value: unknown): void }).reply({
       path: "/demo.ts", section: "hint", content: "Use the CLI",
     }));
     await app.emit("session_start", { reason: "startup" });
@@ -255,7 +255,7 @@ test("preview providers respect extension filters and leave nested source exampl
   app.ctx.getSystemPrompt = () => base + "\n\n<extra>\nEarlier hook\n</extra>";
   for (const value of [{ path: skip, section: "extra", content: "Disabled" },
     { path: keep, section: "hint", content: "Enabled" }, { path: keep, section: "project_context", content: "Reserved" }]) {
-    app.events.on("pi-context:startup-v1", data => (data as { reply(value: unknown): void }).reply(value));
+    app.events.on("system-prompt:preview-v1", data => (data as { reply(value: unknown): void }).reply(value));
   }
   await app.emit("session_start", { reason: "startup" });
   await app.emit("resources_discover");

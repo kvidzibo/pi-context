@@ -37,7 +37,7 @@ const reserved = new Set(["preamble", "tools", "rules", "docs", "addendum", "pro
 // sockets, consume budgets or otherwise change the session.
 function previewPrompt(pi: Registry, base: string, selectedTools: string[], allowed?: (path: string) => boolean) {
   const previews = new Map<string, PreviewSection>();
-  pi.events.emit("pi-context:startup-v1", {
+  pi.events.emit("system-prompt:preview-v1", {
     selectedTools: Object.freeze(selectedTools),
     reply(value: PreviewSection) {
       if (typeof value?.path !== "string" || !value.path || typeof value.section !== "string" ||

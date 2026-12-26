@@ -93,7 +93,7 @@ test("CLI exports startup YAML with only trusted, preset-enabled extensions", as
   await writeFile(join(cwd, "AGENTS.md"), "Example project instructions.");
   await writeFile(join(user, "lookup.ts"), `export default pi => {
     console.log("extension noise");
-    pi.events.on("pi-context:startup-v1", ({ selectedTools, reply }) => {
+    pi.events.on("system-prompt:preview-v1", ({ selectedTools, reply }) => {
       if (selectedTools.includes("lookup")) reply({ path: ${JSON.stringify(join(user, "lookup.ts"))},
         section: "lookup_hint", content: "Use lookup for records" });
     });
