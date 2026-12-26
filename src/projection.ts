@@ -36,7 +36,8 @@ const reserved = new Set(["preamble", "tools", "rules", "docs", "addendum", "pro
 
 // Ask only for declarative previews. Replaying before_agent_start can open
 // sockets, consume budgets or otherwise change the session.
-function previewPrompt(pi: Registry, base: string, selectedTools: string[], customPrompt: boolean, allowed?: (path: string) => boolean) {
+function previewPrompt(pi: Registry, base: string, selectedTools: string[], customPrompt: boolean,
+  retained: string[], allowed?: (path: string) => boolean) {
   const previews = new Map<string, PreviewSection>();
   const guidelines = new Map<string, string>();
   const removed = new Set<string>();
@@ -83,8 +84,12 @@ function previewPrompt(pi: Registry, base: string, selectedTools: string[], cust
     }
     prompt += base.slice(cursor);
   }
-  // An earlier hook's exact bullet may already be in the saved rules.
-  // Keep its position if enabled, or remove it for a disabled preset.
+  // Remove earlier hooks' disabled bullets only if no other source keeps
+  // the rule. Pi collapses identical bullets before rendering.
+  if (removed.size) {
+    for (const rule of retained) removed.delete("- " + rule.trim());
+    for (const line of guidelines.keys()) removed.delete(line);
+  }
   if (guidelines.size || removed.size) prompt = projectGuidelines(prompt, [...guidelines.keys()], removed);
   const preview: PromptPreview = { base: prompt, sections: [], guidelines };
   for (const { path, section, content } of previews.values()) {
@@ -111,7 +116,8 @@ export function projectedStartup(pi: Registry, ctx: PromptContext, agentDir: str
   // A forced prompt is opaque and can already include unwrapped guidance.
   const { prompt, preview } = forced || options?.forceSystemPrompt !== undefined
     ? { prompt: text, preview: undefined }
-    : previewPrompt(pi, text, selectedTools, customPrompt(text, options), allowed);
+    : previewPrompt(pi, text, selectedTools, customPrompt(text, options),
+      [...profile.bullets, ...(options?.promptGuidelines ?? []), ...selected.flatMap(t => t.promptGuidelines ?? [])], allowed);
   const tools = selected.filter(t => t.exposure !== "hidden");
   const messages: StartupMessage[] = [{ role: "system", content: prompt,
     toolsAdded: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) }, ...startupMessages(ctx, snapshot)];

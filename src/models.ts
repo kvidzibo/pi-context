@@ -65,9 +65,9 @@ export function customPrompt(text: string, options?: { customPrompt?: string }) 
 export function projectGuidelines(text: string, add: string[], remove = new Set<string>()) {
   return text.replace(/(<\/tools>\n\n<rules>\n)([\s\S]*?)(\n<\/rules>\n\n<docs>)/,
     (_, start, body: string, end) => {
-      const lines = body.split("\n").filter(line => !remove.has(line));
       const defaults = ["- Be concise in your responses", "- Show file paths clearly when working with files"];
-      const tail = lines.slice(-2).join("\n") === defaults.join("\n") ? lines.splice(-2) : [];
+      const lines = body.split("\n").filter(line => !remove.has(line) || defaults.includes(line));
+      const tail = body.endsWith(defaults.join("\n")) ? lines.splice(-2) : [];
       const seen = new Set(lines);
       for (const line of add) {
         if (!seen.has(line)) lines.push(line);

@@ -27,7 +27,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   const renderers = new Map<string, any>();
   const settings: ReturnType<ExtensionAPI["getSettings"]> = { quietStartup: false };
   const commands: { name: string; source: string }[] = [];
-  const tools: { name: string; description: string; sourceInfo: { path: string }; exposure?: string }[] = [];
+  const tools: { name: string; description: string; sourceInfo: { path: string }; exposure?: string; promptGuidelines?: string[] }[] = [];
   const entries: Array<{ type: string; data: any }> = [...previous];
   const menus: string[] = [];
   let action = 0;
@@ -244,6 +244,30 @@ test("Startup counts an extension guideline or custom section once, including ea
       assert.ok(app.menus[1].includes(tokens), app.menus[1]);
     }
   }
+});
+
+test("disabling a guideline provider keeps identical preset and tool rules", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-context-shared-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "skip.ts");
+  const preset = { name: "Lean", models: ["test/model"], disabled: [], agents: "original", rules: [],
+    bundledRules: ["development/smallest-correct-change"], disabledExtensions: [path] };
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  const app = setup(dir);
+  const rule = "Make the smallest correct change. Preserve unrelated work.";
+  const base = "<tools>\n</tools>\n\n<rules>\n- Tool guidance\n</rules>\n\n<docs>\n</docs>";
+  app.ctx.getSystemPrompt = () => base;
+  app.tools.push({ name: "test", description: "Test", sourceInfo: { path: "/test.ts" }, exposure: "hidden",
+    promptGuidelines: ["Tool guidance"] });
+  app.events.on("system-prompt:preview-v1", data => (data as { reply(value: unknown): void }).reply({
+    path, promptGuidelines: ["Tool guidance", rule],
+  }));
+  await app.emit("session_start", { reason: "startup" });
+  await app.emit("resources_discover");
+  const expected = base.replace("</rules>", "- " + rule + "\n</rules>");
+  const table = app.savedText();
+  assert.ok(table.includes("≈ " + Math.ceil(expected.length / 4) + " tokens"), table);
+  assert.doesNotMatch(table, /skip/);
 });
 
 test("structured overrides bypass previews even before the first request", async () => {
