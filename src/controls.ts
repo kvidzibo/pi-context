@@ -231,12 +231,8 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     return projection(ctx, await currentProfile(ctx, agentDir, preset, base), preset);
   }
   function projection(ctx: ExtensionContext, profile: Profile, preset?: Preset) {
-    const { messages, tools, owners } = projectedStartup(pi, ctx, agentDir, profile, preset, sources());
-    const roots = branches(messages, declarationOverride(tools, preset));
-    for (const node of roots[0]?.children ?? []) {
-      const owner = owners.get(node.source);
-      if (owner) node.previewPath = owner;
-    }
+    const { messages, tools, preview } = projectedStartup(pi, ctx, agentDir, profile, preset, sources());
+    const roots = branches(messages, declarationOverride(tools, preset), preview);
     return { profile, roots, tools };
   }
   function costs(ctx: ExtensionContext, profile: Profile, preset?: Preset) {

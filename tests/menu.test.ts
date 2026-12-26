@@ -210,6 +210,40 @@ test("extension section previews count once at startup and never enter the reque
   assert.ok(app.menus[index + 1].includes("≈ " + Math.ceil(forced.length / 4) + " tokens"));
 });
 
+test("structured overrides bypass previews even before the first request", async () => {
+  const app = setup();
+  const forced = "Forced instructions";
+  app.ctx.getSystemPromptOptions = () => ({ cwd: tmpdir(), forceSystemPrompt: forced });
+  app.events.on("pi-context:startup-v1", data => (data as { reply(value: unknown): void }).reply({
+    path: "/demo.ts", section: "hint", content: "Not in a forced prompt",
+  }));
+  await app.emit("session_start", { reason: "startup" });
+  await app.emit("resources_discover");
+  const table = app.savedText();
+  assert.ok(table.includes("≈ " + Math.ceil(forced.length / 4) + " tokens"), table);
+  assert.doesNotMatch(table, /demo/);
+});
+
+test("preview ownership and deduplication survive headings and ambiguous project fences", async () => {
+  for (const prefix of ["Custom\n\n# Style\nBe brief", "<project_context>\n```\n</project_context>"]) {
+    const app = setup();
+    const base = prefix + "\n\n<cwd>\n/project\n</cwd>";
+    const prompt = base + "\n\n<hint>\nUse the CLI\n</hint>";
+    app.ctx.getSystemPrompt = () => prompt;
+    app.events.on("pi-context:startup-v1", data => (data as { reply(value: unknown): void }).reply({
+      path: "/demo.ts", section: "hint", content: "Use the CLI",
+    }));
+    await app.emit("session_start", { reason: "startup" });
+    await app.emit("resources_discover");
+    const table = app.savedText();
+    assert.ok(table.includes("≈ " + Math.ceil(prompt.length / 4) + " tokens"), table);
+    assert.match(table, /demo/);
+    app.previewKeys("\t", "\r");
+    await app.command();
+    assert.match(app.menus[2], /demo · hint/);
+  }
+});
+
 test("preview providers respect extension filters and leave nested source examples alone", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-context-previews-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

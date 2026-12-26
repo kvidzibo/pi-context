@@ -1,12 +1,12 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { applyDescriptions } from "./descriptions.ts";
 import { extensionInventory } from "./extensions.ts";
-import { currentProfile, provisionalPrompt } from "./models.ts";
+import { currentProfile, provisionalPrompt, type PromptContext } from "./models.ts";
 import type { Preset } from "./preferences.ts";
 import type { Profile } from "./profile.ts";
 import { extensionAllowed, real } from "./reload.ts";
 import { coreTool } from "./tree.ts";
-import { filterStartup, textBranch, type StartupMessage } from "./startup.ts";
+import { filterStartup, textBranch, type PromptPreview, type StartupMessage } from "./startup.ts";
 
 export const modelKey = (model: ExtensionContext["model"]) => model ? model.provider + "/" + model.id : "";
 
@@ -49,12 +49,15 @@ function previewPrompt(pi: Registry, base: string, selectedTools: string[], allo
 
   // A handler earlier in the chain may already have supplied its section
   // in the saved base. Match only top-level wrappers, not examples in files.
-  const owners = new Map<string, string>();
   let prompt = base;
   if ([...previews.keys()].some(name => base.includes("<" + name + ">"))) {
-    let cursor = 0;
-    prompt = "";
-    for (const child of textBranch(base).children) {
+    // Pi puts custom sections after cwd. Earlier Markdown headings and
+    // unterminated fences must not swallow those structured sections.
+    const marker = "\n</cwd>";
+    const cwd = base.lastIndexOf(marker);
+    let cursor = cwd < 0 ? 0 : cwd + marker.length;
+    prompt = base.slice(0, cursor);
+    for (const child of textBranch(base.slice(cursor)).children) {
       const start = base.indexOf(child.raw, cursor);
       const end = start + child.raw.length;
       if (child.source.startsWith("section:") && previews.has(child.source.slice(8))) {
@@ -64,15 +67,17 @@ function previewPrompt(pi: Registry, base: string, selectedTools: string[], allo
     }
     prompt += base.slice(cursor);
   }
+  const preview: PromptPreview = { base: prompt, sections: [] };
   for (const { path, section, content } of previews.values()) {
     if (allowed && !allowed(real(path))) continue;
-    owners.set("section:" + section, path);
-    prompt += (prompt ? "\n\n" : "") + `<${section}>\n${content}\n</${section}>`;
+    const raw = `<${section}>\n${content}\n</${section}>`;
+    preview.sections.push({ path, raw });
+    prompt += (prompt ? "\n\n" : "") + raw;
   }
-  return { prompt, owners };
+  return { prompt, preview: preview.sections.length ? preview : undefined };
 }
 
-export function projectedStartup(pi: Registry, ctx: ExtensionContext, agentDir: string, profile: Profile,
+export function projectedStartup(pi: Registry, ctx: PromptContext, agentDir: string, profile: Profile,
   preset: Preset | undefined, { base, forced, snapshot, omitted = [] }: SessionSources) {
   const active = pi.getActiveTools();
   const names = new Set(active);
@@ -82,14 +87,16 @@ export function projectedStartup(pi: Registry, ctx: ExtensionContext, agentDir: 
   // Hidden tools can still be called via Codemode and affect prompt guidance.
   const included = new Set(selected.map(t => t.name));
   const selectedTools = [...active, ...omitted.map(t => t.name)].filter(name => included.has(name));
-  const text = provisionalPrompt(ctx, agentDir, profile, base);
+  const options = ctx.getSystemPromptOptions?.();
+  const text = provisionalPrompt(ctx, agentDir, profile, base, options);
   // A forced prompt is opaque and can already include unwrapped guidance.
-  const { prompt, owners } = forced ? { prompt: text, owners: new Map<string, string>() }
+  const { prompt, preview } = forced || options?.forceSystemPrompt !== undefined
+    ? { prompt: text, preview: undefined }
     : previewPrompt(pi, text, selectedTools, allowed);
   const tools = selected.filter(t => t.exposure !== "hidden");
   const messages: StartupMessage[] = [{ role: "system", content: prompt,
     toolsAdded: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) }, ...startupMessages(ctx, snapshot)];
-  return { messages, tools, owners };
+  return { messages, tools, preview };
 }
 
 export async function startupContext(pi: Registry, ctx: ExtensionCommandContext, agentDir: string, preset?: Preset,
