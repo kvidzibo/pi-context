@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import {
-  createAgentSessionFromServices, createAgentSessionServices, DefaultPackageManager, getAgentDir, SessionManager, SettingsManager,
+  createAgentSessionFromServices, createAgentSessionServices, createEventBus, DefaultPackageManager, getAgentDir, SessionManager, SettingsManager,
   type ExtensionCommandContext, type InlineExtension, type LoadExtensionsResult,
 } from "@earendil-works/pi-coding-agent";
 import { requestText } from "./capture.ts";
@@ -88,8 +88,9 @@ export async function exportContext(args: string[], extensionFactories: InlineEx
   const allowed = extensionAllowed(preset);
   const additionalExtensionPaths = extensions.filter(r => r.enabled && r.metadata.scope === "user" &&
     (allowed(real(r.path)) || isContext(real(r.path)))).map(r => r.path);
+  const events = createEventBus();
   const services = await createAgentSessionServices({ cwd, agentDir, settingsManager,
-    resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths, extensionFactories } });
+    resourceLoaderOptions: { eventBus: events, noExtensions: true, additionalExtensionPaths, extensionFactories } });
   const { modelRuntime, resourceLoader } = services;
   try {
     const selected = ref && modelRuntime.getModel(ref[1], ref[2]);
@@ -109,7 +110,7 @@ export async function exportContext(args: string[], extensionFactories: InlineEx
       await session.bindExtensions({ mode: "print", onError: e => warnings.push(`${e.extensionPath}: ${e.error}`) });
       const ctx = session.extensionRunner.createCommandContext();
       await waitForMcp(loaded, ctx, warnings);
-      const data = await startupContext(loaded.runtime, ctx, agentDir, preset);
+      const data = await startupContext({ ...loaded.runtime, events }, ctx, agentDir, preset);
       data.warnings.push(...warnings);
       const yaml = requestText(data, "Normalized YAML");
       if (!output) return yaml;

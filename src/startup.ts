@@ -12,12 +12,14 @@ export interface StartupMessage {
   sections?: Record<string, string | null>;
   toolsAdded?: StartupTool[];
 }
+export interface PromptPreview { base: string; sections: { path: string; raw: string }[] }
 export interface Branch {
   id: string;
   label: string;
   raw: string;
   /** Projected declaration; raw and exclusion identity always retain the original. */
   override?: { description: string; chars: number; parameters?: unknown };
+  previewPath?: string;
   source: string;
   exclusion: Exclusion;
   children: Branch[];
@@ -54,8 +56,8 @@ function fenceEnds(lines: string[]): Map<number, { end: number; closed: boolean 
 }
 
 /** Source-preserving reading tree. No YAML is ever converted back into instructions. */
-export function textBranch(raw: string, source = "prompt", label = "system", depth = 0): Branch {
-  const lines = raw.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+export function textBranch(raw: string, source = "prompt", label = "system", depth = 0, preview?: PromptPreview): Branch {
+  const lines = (preview?.base ?? raw).match(/[^\n]*\n|[^\n]+$/g) ?? [];
   const fences = fenceEnds(lines);
   // Missing terminators make source tags ambiguous (including literal opening
   // tags that would change wrapper balance). A seemingly closed fence can also
@@ -127,7 +129,16 @@ export function textBranch(raw: string, source = "prompt", label = "system", dep
     }
     i = end;
   }
-  if (ambiguous) label = "Unsplit context (ambiguous source delimiters)";
+  if (ambiguous && !preview) label = "Unsplit context (ambiguous source delimiters)";
+  // Explicit preview boundaries are known even if a heading or malformed
+  // fence in the base would otherwise absorb the following sections.
+  if (preview) {
+    if (ambiguous) children.push(textBranch(preview.base));
+    for (const { path, raw } of preview.sections) {
+      const section = textBranch(raw).children[0];
+      if (section) children.push({ ...section, previewPath: path });
+    }
+  }
   const root: Branch = children.length === 1 && children[0].raw === raw && children[0].source === source
     ? { ...children[0], label }
     : { id: "", label, raw, source, exclusion: { source, text: raw, occurrence: 0, count: 1 }, children };
@@ -187,14 +198,14 @@ function customTrees(messages: StartupMessage[]): Map<StartupMessage, Branch> {
   return roots;
 }
 
-export function branches(messages: StartupMessage[], override?: (tool: StartupTool) => StartupTool): Branch[] {
+export function branches(messages: StartupMessage[], override?: (tool: StartupTool) => StartupTool, preview?: PromptPreview): Branch[] {
   const result: Branch[] = [];
   const custom = customTrees(messages);
   for (const message of messages) {
     if (message.role === "user") break;
     if (message.role !== "system" && message.role !== "custom") continue;
     const text = promptParts(message).join("\n\n");
-    if (text) result.push(custom.get(message) ?? textBranch(text, "prompt", "system:"));
+    if (text) result.push(custom.get(message) ?? textBranch(text, "prompt", "system:", 0, preview));
     for (const tool of message.toolsAdded ?? []) {
       const raw = JSON.stringify(tool);
       const exclusion = { source: `tool:${tool.name}`, text: raw, occurrence: 0, count: 1 };

@@ -199,6 +199,24 @@ On a named preset, press **a** for the following actions:
 
 **Ask model to edit source files** sends disabled text back as quoted evidence in a confirmed user request. Confirming closes the menu and discards unsaved changes. It asks the model to verify sources, edit authoritative files rather than generated outputs, regenerate and validate, and ask about ambiguous origins. The extension itself does not edit instruction files. Reload or a new session may be necessary after those edits.
 
+#### Extension prompt previews
+
+Loaded extensions can preview custom system sections before the first request. For example, pi-child 0.42.0+ appears under **Prompt context** and as **pi-child · child_cli** in Startup. Its CLI path is a placeholder until the first run. Previews count toward estimates and appear in YAML exports, never in requests or captured snapshots. Exclusions still require exact text: a placeholder won't match a real session path. To omit an extension, disable it under **Extensions**.
+
+Any extension can request a preview on Pi’s event bus. To contribute a section, listen from your extension entry point:
+
+```js
+import { fileURLToPath } from "node:url";
+
+pi.events.on("system-prompt:preview-v1", ({ selectedTools, reply }) => {
+  if (selectedTools.includes("bash")) {
+    reply({ path: fileURLToPath(import.meta.url), section: "my_cli", content: guidance() });
+  }
+});
+```
+
+Reply synchronously with a unique section name and its unwrapped text. Use the same guidance as your `before_agent_start` hook, without starting services or changing state. The event can fire repeatedly for different presets. `selectedTools` includes active tools hidden from declarations. Pi-context filters replies by extension path and doesn't replay request hooks. Use **Capture** for the actual request.
+
 ### Tool description overrides
 
 In a local preset’s **Startup** tab, **Compact tool parameters** shortens parameter descriptions on outgoing Read, Bash, Edit and Write declarations. Only bundled Minimal enables it by default. Linked copies inherit the setting unless overridden. A tool must match Pi’s built-in source and a known stock schema exactly; custom or changed schemas pass through. The toggle is independent of top-level description edits and never changes field types, required fields or validation.

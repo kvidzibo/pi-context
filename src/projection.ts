@@ -1,18 +1,19 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { applyDescriptions } from "./descriptions.ts";
 import { extensionInventory } from "./extensions.ts";
-import { currentProfile, provisionalPrompt } from "./models.ts";
+import { currentProfile, provisionalPrompt, type PromptContext } from "./models.ts";
 import type { Preset } from "./preferences.ts";
 import type { Profile } from "./profile.ts";
 import { extensionAllowed, real } from "./reload.ts";
 import { coreTool } from "./tree.ts";
-import { filterStartup, type StartupMessage } from "./startup.ts";
+import { filterStartup, textBranch, type PromptPreview, type StartupMessage } from "./startup.ts";
 
 export const modelKey = (model: ExtensionContext["model"]) => model ? model.provider + "/" + model.id : "";
 
-type Registry = Pick<ExtensionAPI, "getActiveTools" | "getAllTools" | "getCommands">;
+type Registry = Pick<ExtensionAPI, "getActiveTools" | "getAllTools" | "getCommands" | "events">;
 interface SessionSources {
   base?: string;
+  forced?: boolean;
   snapshot?: StartupMessage[];
   omitted?: ToolInfo[];
 }
@@ -29,16 +30,73 @@ function startupMessages(ctx: ExtensionContext, snapshot?: StartupMessage[]): St
   return messages;
 }
 
-export function projectedStartup(pi: Registry, ctx: ExtensionContext, agentDir: string, profile: Profile,
-  preset: Preset | undefined, { base, snapshot, omitted = [] }: SessionSources) {
-  const prompt = provisionalPrompt(ctx, agentDir, profile, base);
-  const names = new Set(pi.getActiveTools());
+interface PreviewSection { path: string; section: string; content: string }
+const reserved = new Set(["preamble", "tools", "rules", "docs", "addendum", "project_context", "skills", "model", "cwd", "model_rules"]);
+
+// Ask only for declarative previews. Replaying before_agent_start can open
+// sockets, consume budgets or otherwise change the session.
+function previewPrompt(pi: Registry, base: string, selectedTools: string[], allowed?: (path: string) => boolean) {
+  const previews = new Map<string, PreviewSection>();
+  pi.events.emit("system-prompt:preview-v1", {
+    selectedTools: Object.freeze(selectedTools),
+    reply(value: PreviewSection) {
+      if (typeof value?.path !== "string" || !value.path || typeof value.section !== "string" ||
+          !/^[\w.-]+$/.test(value.section) || reserved.has(value.section) ||
+          typeof value.content !== "string" || !value.content.trim()) return;
+      previews.set(value.section, value);
+    },
+  });
+
+  // A handler earlier in the chain may already have supplied its section
+  // in the saved base. Match only top-level wrappers, not examples in files.
+  let prompt = base;
+  if ([...previews.keys()].some(name => base.includes("<" + name + ">"))) {
+    // Pi puts custom sections after cwd. Earlier Markdown headings and
+    // unterminated fences must not swallow those structured sections.
+    const marker = "\n</cwd>";
+    const cwd = base.lastIndexOf(marker);
+    let cursor = cwd < 0 ? 0 : cwd + marker.length;
+    prompt = base.slice(0, cursor);
+    for (const child of textBranch(base.slice(cursor)).children) {
+      const start = base.indexOf(child.raw, cursor);
+      const end = start + child.raw.length;
+      if (child.source.startsWith("section:") && previews.has(child.source.slice(8))) {
+        prompt += base.slice(cursor, start).replace(/\n\n$/, "");
+      } else prompt += base.slice(cursor, end);
+      cursor = end;
+    }
+    prompt += base.slice(cursor);
+  }
+  const preview: PromptPreview = { base: prompt, sections: [] };
+  for (const { path, section, content } of previews.values()) {
+    if (allowed && !allowed(real(path))) continue;
+    const raw = `<${section}>\n${content}\n</${section}>`;
+    preview.sections.push({ path, raw });
+    prompt += (prompt ? "\n\n" : "") + raw;
+  }
+  return { prompt, preview: preview.sections.length ? preview : undefined };
+}
+
+export function projectedStartup(pi: Registry, ctx: PromptContext, agentDir: string, profile: Profile,
+  preset: Preset | undefined, { base, forced, snapshot, omitted = [] }: SessionSources) {
+  const active = pi.getActiveTools();
+  const names = new Set(active);
   const allowed = preset?.allowedExtensions || preset?.disabledExtensions.length ? extensionAllowed(preset) : undefined;
-  const tools = [...pi.getAllTools().filter(t => names.has(t.name)), ...omitted]
-    .filter(t => t.exposure !== "hidden" && (!allowed || coreTool(t.name, t.sourceInfo) || allowed(real(t.sourceInfo.path))));
+  const selected = [...pi.getAllTools().filter(t => names.has(t.name)), ...omitted]
+    .filter(t => !allowed || coreTool(t.name, t.sourceInfo) || allowed(real(t.sourceInfo.path)));
+  // Hidden tools can still be called via Codemode and affect prompt guidance.
+  const included = new Set(selected.map(t => t.name));
+  const selectedTools = [...active, ...omitted.map(t => t.name)].filter(name => included.has(name));
+  const options = ctx.getSystemPromptOptions?.();
+  const text = provisionalPrompt(ctx, agentDir, profile, base, options);
+  // A forced prompt is opaque and can already include unwrapped guidance.
+  const { prompt, preview } = forced || options?.forceSystemPrompt !== undefined
+    ? { prompt: text, preview: undefined }
+    : previewPrompt(pi, text, selectedTools, allowed);
+  const tools = selected.filter(t => t.exposure !== "hidden");
   const messages: StartupMessage[] = [{ role: "system", content: prompt,
     toolsAdded: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) }, ...startupMessages(ctx, snapshot)];
-  return { messages, tools };
+  return { messages, tools, preview };
 }
 
 export async function startupContext(pi: Registry, ctx: ExtensionCommandContext, agentDir: string, preset?: Preset,

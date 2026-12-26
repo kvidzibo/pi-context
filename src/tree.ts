@@ -14,6 +14,7 @@ export function coreTool(name: string, source: SourceInfo) {
 }
 
 function title(node: Branch): string {
+  if (node.previewPath) return extensionName(node.previewPath) + " · " + node.label.replace(/:$/, "");
   const quoted = /^(text|heading|file|tool|message): (".*")$/.exec(node.label);
   if (quoted) {
     const text: string = JSON.parse(quoted[2]);

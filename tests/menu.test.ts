@@ -27,7 +27,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   const renderers = new Map<string, any>();
   const settings: ReturnType<ExtensionAPI["getSettings"]> = { quietStartup: false };
   const commands: { name: string; source: string }[] = [];
-  const tools: { name: string; description: string; sourceInfo: { path: string } }[] = [];
+  const tools: { name: string; description: string; sourceInfo: { path: string }; exposure?: string }[] = [];
   const entries: Array<{ type: string; data: any }> = [...previous];
   const menus: string[] = [];
   let action = 0;
@@ -162,6 +162,108 @@ test("one interactive startup entry uses the assigned preset and late tool regis
   assert.match(table, /Prompt context +≈ 0/);
   assert.match(table, /reload extensions/);
   assert.doesNotMatch(table, /skip|private|secret|Startup rules/);
+});
+
+test("extension section previews count once at startup and never enter the request or snapshot", async () => {
+  const app = setup();
+  const base = "Base\n\n<tools>\n- bash: Run\n</tools>";
+  app.ctx.getSystemPrompt = () => base;
+  app.tools.push({ name: "bash", description: "Run", sourceInfo: { path: "builtin:bash" }, exposure: "hidden" });
+  const content = "Delegate via <session-dir>/cli";
+  const projected = base + "\n\n<child_cli>\n" + content + "\n</child_cli>";
+  app.events.on("system-prompt:preview-v1", data => {
+    const { selectedTools, reply } = data as { selectedTools: string[]; reply: (entry: unknown) => void };
+    if (selectedTools.includes("bash")) reply({ path: "/extensions/pi-child/index.ts", section: "child_cli", content });
+    queueMicrotask(() => reply({ path: "/async.ts", section: "late", content: "Too late" }));
+  });
+  await app.emit("session_start", { reason: "startup" });
+  await app.emit("resources_discover");
+  const table = app.savedText();
+  assert.match(table, /pi-child/);
+  assert.doesNotMatch(table, /Delegate|session-dir|async/);
+  const tokens = "≈ " + Math.ceil(projected.length / 4) + " tokens";
+  assert.ok(table.includes(tokens), table);
+  app.previewKeys("\t");
+  await app.command();
+  assert.match(app.menus[1], /pi-child · child_cli/);
+  assert.ok(app.menus[1].includes(tokens), app.menus[1]);
+
+  // The extension can run before pi-context. Its earlier contribution must
+  // not be appended twice, and the snapshot must keep the real path.
+  const actual = projected.replace("<session-dir>", "/tmp/session");
+  const systemPromptOptions = { sections: { child_cli: content.replace("<session-dir>", "/tmp/session") } };
+  await app.emit("before_agent_start", { systemPrompt: actual, systemPromptOptions });
+  const messages = [{ role: "system", content: actual }, { role: "user", content: "Go" }];
+  assert.deepEqual((await app.emit("context_with_system", { messages })).messages, messages);
+  assert.deepEqual(app.entries.find(e => e.type === "context-startup")!.data, messages.slice(0, 1));
+  const next = app.menus.length;
+  app.previewKeys("\t");
+  await app.command();
+  const startup = app.menus[next + 1];
+  assert.ok(startup.includes(tokens), startup);
+
+  const forced = "Custom\n\n" + content;
+  await app.emit("before_agent_start", { systemPrompt: forced, systemPromptOptions: { forceSystemPrompt: forced } });
+  const index = app.menus.length;
+  app.previewKeys("\t");
+  await app.command();
+  assert.ok(app.menus[index + 1].includes("≈ " + Math.ceil(forced.length / 4) + " tokens"));
+});
+
+test("structured overrides bypass previews even before the first request", async () => {
+  const app = setup();
+  const forced = "Forced instructions";
+  app.ctx.getSystemPromptOptions = () => ({ cwd: tmpdir(), forceSystemPrompt: forced });
+  app.events.on("system-prompt:preview-v1", data => (data as { reply(value: unknown): void }).reply({
+    path: "/demo.ts", section: "hint", content: "Not in a forced prompt",
+  }));
+  await app.emit("session_start", { reason: "startup" });
+  await app.emit("resources_discover");
+  const table = app.savedText();
+  assert.ok(table.includes("≈ " + Math.ceil(forced.length / 4) + " tokens"), table);
+  assert.doesNotMatch(table, /demo/);
+});
+
+test("preview ownership and deduplication survive headings and ambiguous project fences", async () => {
+  for (const prefix of ["Custom\n\n# Style\nBe brief", "<project_context>\n```\n</project_context>"]) {
+    const app = setup();
+    const base = prefix + "\n\n<cwd>\n/project\n</cwd>";
+    const prompt = base + "\n\n<hint>\nUse the CLI\n</hint>";
+    app.ctx.getSystemPrompt = () => prompt;
+    app.events.on("system-prompt:preview-v1", data => (data as { reply(value: unknown): void }).reply({
+      path: "/demo.ts", section: "hint", content: "Use the CLI",
+    }));
+    await app.emit("session_start", { reason: "startup" });
+    await app.emit("resources_discover");
+    const table = app.savedText();
+    assert.ok(table.includes("≈ " + Math.ceil(prompt.length / 4) + " tokens"), table);
+    assert.match(table, /demo/);
+    app.previewKeys("\t", "\r");
+    await app.command();
+    assert.match(app.menus[2], /demo · hint/);
+  }
+});
+
+test("preview providers respect extension filters and leave nested source examples alone", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-context-previews-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const app = setup(dir);
+  const skip = join(dir, "skip.ts"), keep = join(dir, "keep.ts");
+  const preset = { name: "Lean", models: ["test/model"], disabled: [], agents: "original", rules: [], disabledExtensions: [skip] };
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  const base = "Base\n\n<project_context>\n<extra>\nExample\n</extra>\n</project_context>";
+  app.ctx.getSystemPrompt = () => base + "\n\n<extra>\nEarlier hook\n</extra>";
+  for (const value of [{ path: skip, section: "extra", content: "Disabled" },
+    { path: keep, section: "hint", content: "Enabled" }, { path: keep, section: "project_context", content: "Reserved" }]) {
+    app.events.on("system-prompt:preview-v1", data => (data as { reply(value: unknown): void }).reply(value));
+  }
+  await app.emit("session_start", { reason: "startup" });
+  await app.emit("resources_discover");
+  const expected = base + "\n\n<hint>\nEnabled\n</hint>";
+  const table = app.savedText();
+  assert.ok(table.includes("≈ " + Math.ceil(expected.length / 4) + " tokens"), table);
+  assert.match(table, /keep/);
+  assert.doesNotMatch(table, /skip/);
 });
 
 test("the first render includes newly discovered skills, then freezes the table and ignores old markers", async () => {

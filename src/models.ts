@@ -46,7 +46,7 @@ const errors = (p: Profile) => [
 
 // Lifecycle events have only a rendered prompt; commands also expose the
 // structured inputs. Use Pi's file boundary for status recounts on reload.
-type PromptContext = ExtensionContext & Partial<Pick<ExtensionCommandContext, "getSystemPromptOptions">>;
+export type PromptContext = ExtensionContext & Partial<Pick<ExtensionCommandContext, "getSystemPromptOptions">>;
 const globalOpen = (agentDir: string) => `<project_instructions path="${globalPath(agentDir)}">\n`;
 
 export function currentProfile(ctx: PromptContext, agentDir: string, preset?: Preset, base?: string) {
@@ -58,9 +58,9 @@ export function currentProfile(ctx: PromptContext, agentDir: string, preset?: Pr
 
 // Before the first request Pi exposes base prompt inputs but not the prompt
 // builder. Project only known changes onto the rendered copy; never replay hooks.
-export function provisionalPrompt(ctx: PromptContext, agentDir: string, profile: Profile, base?: string) {
+export function provisionalPrompt(ctx: PromptContext, agentDir: string, profile: Profile, base?: string,
+  options = ctx.getSystemPromptOptions?.()) {
   let text = base ?? ctx.getSystemPrompt();
-  const options = ctx.getSystemPromptOptions?.();
   if (options?.forceSystemPrompt !== undefined) return options.forceSystemPrompt;
   if (profile.bullets.length) {
     const custom = options ? options.customPrompt : text.includes("\n<cwd>\n") && !text.includes("</tools>\n\n<rules>");
