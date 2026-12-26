@@ -312,7 +312,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       items.push({ id: "preset:" + p.name, label: p.name, badge: p.name === active ? "active" : undefined,
         preset: bundled ? "template" : !i ? undefined : {
           branch: info ? (list[i + 1]?.link?.bundle === info.local.link.bundle ? "├" : "└") : undefined,
-          note: info?.overrides ?? "Independent",
+          note: info?.overrides ?? "Independent", updates: info?.pending.length,
         },
         override: overridden.size ? {} : undefined, enterLabel: bundled ? "create linked copy" : i ? "edit preset" : "open startup",
         hint: bundled ? "Read-only template. Your copy follows updates except for settings you override."

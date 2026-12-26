@@ -158,13 +158,20 @@ export function renderList(list: List): { lines: string[]; height: number; split
     if (!preset) return name;
     const tight = left < 64;
     const branch = preset.branch ? muted((tight ? "" : "  ") + preset.branch + "─ ") : "";
-    // Truncate long names before dropping the link count or active marker.
+    // Keep pending updates and active status visible before the override count.
     const available = room - visibleWidth(branch);
-    const active = item.badge === "active" ? good("  ✓ Active") : "";
-    let note = muted(" · " + preset.note);
     const reserve = Math.min(6, visibleWidth(name));
-    if (visibleWidth(note + active) + reserve > available) note = "";
-    const suffix = note + active;
+    let active = item.badge === "active" ? good("  ✓ Active") : "";
+    let updates = "";
+    if (preset.updates) {
+      const count = preset.updates;
+      updates = warn(`  ⚠ ${count} update${count === 1 ? "" : "s"}`);
+      if (visibleWidth(updates + active) + reserve > available) updates = warn(" ⚠ " + count);
+      if (active && visibleWidth(updates + active) + reserve > available) active = good(" ✓");
+    }
+    let note = muted(" · " + preset.note);
+    if (visibleWidth(note + updates + active) + reserve > available) note = "";
+    const suffix = note + updates + active;
     return branch + fit(name, available - visibleWidth(suffix)) + suffix;
   }
 
@@ -214,9 +221,13 @@ export function renderList(list: List): { lines: string[]; height: number; split
     let reserve = live ? Math.max(1, width - visibleWidth(value) - 1) : item.chars === undefined ? undefined : 10;
     if (item.preset) {
       if (item.override) {
-        const badge = good(left >= 94 ? "Tool override  " : "Tool edit ");
-        if (item.chars !== undefined && visibleWidth(badge + value) > width - 11) value = tokens(item.chars);
-        value = badge + value;
+        // Leave room for a linked name, compact update count and active check.
+        const pending = item.preset !== "template" && item.preset.updates;
+        const budget = width - (pending ? 16 : 11);
+        let badge = left >= 94 ? "Tool override  " : "Tool edit ";
+        if (item.chars !== undefined && visibleWidth(badge + value) > budget) value = tokens(item.chars);
+        if (pending && visibleWidth(badge + value) > budget) badge = "Tool ";
+        value = good(badge) + value;
       }
       label = presetLabel(item, label, width - visibleWidth(value) - 1);
     } else if (item.override) {
