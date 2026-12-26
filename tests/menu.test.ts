@@ -607,7 +607,7 @@ test("a saved Worker copy applies only to the named launch, keeping project cont
   assert.match(rules, /Run affected tests during development, full suite before delivery\./);
   assert.match(rules, /Verify in runtime with representative data\./);
   assert.match(rules, /Never expose credentials/);
-  assert.doesNotMatch(rules, /push the feature branch|After committing|separate feature worktrees|spawn .*recon/);
+  assert.doesNotMatch(rules, /Shared repos:|Review loop:|separate feature worktrees|spawn .*recon/);
   const input = { code: "return 1" };
   await child.emit("tool_call", { toolName: "codemode", input });
   assert.equal(input.code, '// @options: {"max_output_tokens":3000}\nreturn 1');
@@ -797,7 +797,12 @@ test("legacy Minimal assignments use a distinct linked copy and migrate only on 
   const options = { contextFiles: [{ path: join(dir, "AGENTS.md"), content: "private" }], promptGuidelines: [] };
   await resumed.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: options });
   assert.deepEqual(options.contextFiles, []);
-  assert.match(options.promptGuidelines.join("\n"), /push the feature branch/);
+  const rules = options.promptGuidelines.join("\n");
+  assert.match(rules, /Review loop: Run pi-review/);
+  assert.match(rules, /Local-only repos: After review loop, merge into main\./);
+  assert.match(rules, /Shared repos: After review loop, push \(no force\) and create or update the PR\./);
+  assert.match(rules, /Don't monitor PRs or CI unless requested\./);
+  assert.doesNotMatch(rules, /Commit only task changes|Build and deploy production only from main/);
   assert.match(options.promptGuidelines.join("\n"), /Prefer UI icons.*Reuse existing ones or match their style/);
   assert.doesNotMatch(options.promptGuidelines.join("\n"), /Implement if authorized|offer Pinote tasks/);
   const messages = [{ role: "system", content: "<rules>\n- Show file paths clearly when working with files\n- Keep\n</rules>",
@@ -991,7 +996,7 @@ test("Customize saves only overrides, assigns by name and resets a single inheri
     if (choices.includes("View")) return "Customize";
     if (choices.includes("Discard changes")) return "Discard changes";
     assert.deepEqual(choices, ["Cancel", "Customize"]);
-    assert.match(prompt, /follow package updates[\s\S]*Global AGENTS.md: off[\s\S]*Launch tools: [^\n]+[\s\S]*push the feature branch/);
+    assert.match(prompt, /follow package updates[\s\S]*Global AGENTS.md: off[\s\S]*Launch tools: [^\n]+[\s\S]*After review loop, push/);
     return ++confirmations === 1 ? "Cancel" : "Customize";
   };
   app.previewKeys(down, "a");
@@ -1019,7 +1024,7 @@ test("Customize saves only overrides, assigns by name and resets a single inheri
     return options.promptGuidelines.join("\n");
   }
   assert.doesNotMatch(await instructions(), /smallest correct change/);
-  assert.match(await instructions(), /push the feature branch/);
+  assert.match(await instructions(), /After review loop, push/);
   resumed.ctx.ui.select = async (_prompt, choices) => choices.includes("Reset to inherited") ? "Reset to inherited" : choices[0];
   resumed.previewKeys("a", save);
   await resumed.command();
@@ -1047,7 +1052,7 @@ test("linked automation updates stay out of requests until reviewed and saved", 
     assert.match(app.notices.join("\n"), /3 instruction updates held back/);
     app.ctx.ui.select = async (prompt, choices) => {
       if (choices.includes("Review updates")) return "Review updates";
-      assert.match(prompt, /push the feature branch/);
+      assert.match(prompt, /After review loop, push/);
       return answer;
     };
     app.previewKeys("a", "\x13");
@@ -1056,7 +1061,7 @@ test("linked automation updates stay out of requests until reviewed and saved", 
     await resumed.emit("session_start");
     const options = { contextFiles: [], promptGuidelines: [] };
     await resumed.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: options });
-    assert.equal(options.promptGuidelines.join("\n").includes("push the feature branch"), answer === "Enable updates");
+    assert.equal(options.promptGuidelines.join("\n").includes("After review loop, push"), answer === "Enable updates");
     assert.equal(resumed.notices.some(message => message.includes("held back")), answer === "Cancel");
   }
 });
