@@ -56,6 +56,27 @@ export function currentProfile(ctx: PromptContext, agentDir: string, preset?: Pr
   return loadProfile(agentDir, ctx.model, !!global, preset);
 }
 
+export function customPrompt(text: string, options?: { customPrompt?: string }) {
+  return options ? !!options.customPrompt : text.includes("\n<cwd>\n") && !text.includes("</tools>\n\n<rules>");
+}
+
+// Pi puts custom bullets before its two closing defaults. Match only the
+// standard rules block, never examples in later files or custom sections.
+export function projectGuidelines(text: string, add: string[], remove = new Set<string>()) {
+  return text.replace(/(<\/tools>\n\n<rules>\n)([\s\S]*?)(\n<\/rules>\n\n<docs>)/,
+    (_, start, body: string, end) => {
+      const defaults = ["- Be concise in your responses", "- Show file paths clearly when working with files"];
+      const lines = body.split("\n").filter(line => !remove.has(line) || defaults.includes(line));
+      const tail = body.endsWith(defaults.join("\n")) ? lines.splice(-2) : [];
+      const seen = new Set(lines);
+      for (const line of add) {
+        if (!seen.has(line)) lines.push(line);
+        seen.add(line);
+      }
+      return start + [...lines, ...tail.filter(line => !seen.has(line))].join("\n") + end;
+    });
+}
+
 // Before the first request Pi exposes base prompt inputs but not the prompt
 // builder. Project only known changes onto the rendered copy; never replay hooks.
 export function provisionalPrompt(ctx: PromptContext, agentDir: string, profile: Profile, base?: string,
@@ -63,19 +84,11 @@ export function provisionalPrompt(ctx: PromptContext, agentDir: string, profile:
   let text = base ?? ctx.getSystemPrompt();
   if (options?.forceSystemPrompt !== undefined) return options.forceSystemPrompt;
   if (profile.bullets.length) {
-    const custom = options ? options.customPrompt : text.includes("\n<cwd>\n") && !text.includes("</tools>\n\n<rules>");
-    if (custom) {
+    if (customPrompt(text, options)) {
       const section = "<model_rules>\n" + bullets(profile) + "\n</model_rules>";
       if (!text.includes(section)) text += "\n\n" + section;
     } else {
-      text = text.replace(/(<\/tools>\n\n<rules>\n)([\s\S]*?)(\n<\/rules>\n\n<docs>)/,
-        (_, start, body: string, end) => {
-          const lines = body.split("\n");
-          const defaults = ["- Be concise in your responses", "- Show file paths clearly when working with files"];
-          const tail = body.endsWith(defaults.join("\n")) ? lines.splice(-2) : [];
-          lines.push(...bullets(profile).split("\n"), ...tail);
-          return start + [...new Set(lines)].join("\n") + end;
-        });
+      text = projectGuidelines(text, bullets(profile).split("\n"));
     }
   }
   if (profile.replacement || profile.omitGlobal) {

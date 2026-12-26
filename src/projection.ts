@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { applyDescriptions } from "./descriptions.ts";
 import { extensionInventory } from "./extensions.ts";
-import { currentProfile, provisionalPrompt, type PromptContext } from "./models.ts";
+import { currentProfile, customPrompt, projectGuidelines, provisionalPrompt, type PromptContext } from "./models.ts";
 import type { Preset } from "./preferences.ts";
 import type { Profile } from "./profile.ts";
 import { extensionAllowed, real } from "./reload.ts";
@@ -31,16 +31,33 @@ function startupMessages(ctx: ExtensionContext, snapshot?: StartupMessage[]): St
 }
 
 interface PreviewSection { path: string; section: string; content: string }
+interface PreviewRules { path: string; promptGuidelines: string[] }
 const reserved = new Set(["preamble", "tools", "rules", "docs", "addendum", "project_context", "skills", "model", "cwd", "model_rules"]);
 
 // Ask only for declarative previews. Replaying before_agent_start can open
 // sockets, consume budgets or otherwise change the session.
-function previewPrompt(pi: Registry, base: string, selectedTools: string[], allowed?: (path: string) => boolean) {
+function previewPrompt(pi: Registry, base: string, selectedTools: string[], customPrompt: boolean,
+  retained: string[], allowed?: (path: string) => boolean) {
   const previews = new Map<string, PreviewSection>();
+  const guidelines = new Map<string, string>();
+  const removed = new Set<string>();
   pi.events.emit("system-prompt:preview-v1", {
     selectedTools: Object.freeze(selectedTools),
-    reply(value: PreviewSection) {
-      if (typeof value?.path !== "string" || !value.path || typeof value.section !== "string" ||
+    customPrompt,
+    reply(value: PreviewSection | PreviewRules) {
+      if (typeof value?.path !== "string" || !value.path) return;
+      if ("promptGuidelines" in value) {
+        if (customPrompt || !Array.isArray(value.promptGuidelines)) return;
+        const enabled = !allowed || allowed(real(value.path));
+        for (const rule of value.promptGuidelines) {
+          if (typeof rule !== "string" || !rule.trim() || /[\r\n]/.test(rule)) continue;
+          const line = "- " + rule.trim();
+          if (enabled) guidelines.set(line, value.path);
+          else removed.add(line);
+        }
+        return;
+      }
+      if (typeof value.section !== "string" ||
           !/^[\w.-]+$/.test(value.section) || reserved.has(value.section) ||
           typeof value.content !== "string" || !value.content.trim()) return;
       previews.set(value.section, value);
@@ -67,14 +84,21 @@ function previewPrompt(pi: Registry, base: string, selectedTools: string[], allo
     }
     prompt += base.slice(cursor);
   }
-  const preview: PromptPreview = { base: prompt, sections: [] };
+  // Remove earlier hooks' disabled bullets only if no other source keeps
+  // the rule. Pi collapses identical bullets before rendering.
+  if (removed.size) {
+    for (const rule of retained) removed.delete("- " + rule.trim());
+    for (const line of guidelines.keys()) removed.delete(line);
+  }
+  if (guidelines.size || removed.size) prompt = projectGuidelines(prompt, [...guidelines.keys()], removed);
+  const preview: PromptPreview = { base: prompt, sections: [], guidelines };
   for (const { path, section, content } of previews.values()) {
     if (allowed && !allowed(real(path))) continue;
     const raw = `<${section}>\n${content}\n</${section}>`;
     preview.sections.push({ path, raw });
     prompt += (prompt ? "\n\n" : "") + raw;
   }
-  return { prompt, preview: preview.sections.length ? preview : undefined };
+  return { prompt, preview: preview.sections.length || guidelines.size ? preview : undefined };
 }
 
 export function projectedStartup(pi: Registry, ctx: PromptContext, agentDir: string, profile: Profile,
@@ -92,7 +116,8 @@ export function projectedStartup(pi: Registry, ctx: PromptContext, agentDir: str
   // A forced prompt is opaque and can already include unwrapped guidance.
   const { prompt, preview } = forced || options?.forceSystemPrompt !== undefined
     ? { prompt: text, preview: undefined }
-    : previewPrompt(pi, text, selectedTools, allowed);
+    : previewPrompt(pi, text, selectedTools, customPrompt(text, options),
+      [...profile.bullets, ...(options?.promptGuidelines ?? []), ...selected.flatMap(t => t.promptGuidelines ?? [])], allowed);
   const tools = selected.filter(t => t.exposure !== "hidden");
   const messages: StartupMessage[] = [{ role: "system", content: prompt,
     toolsAdded: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) }, ...startupMessages(ctx, snapshot)];

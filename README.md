@@ -201,21 +201,22 @@ On a named preset, press **a** for the following actions:
 
 #### Extension prompt previews
 
-Loaded extensions can preview custom system sections before the first request. For example, pi-child 0.42.0+ appears under **Prompt context** and as **pi-child · child_cli** in Startup. Its CLI path is a placeholder until the first run. Previews count toward estimates and appear in YAML exports, never in requests or captured snapshots. Exclusions still require exact text: a placeholder won't match a real session path. To omit an extension, disable it under **Extensions**.
+Loaded extensions can preview rule bullets and custom system sections before the first request. For example, pi-child 0.42.0+ appears under **Prompt context** and as **pi-child · child_cli** in Startup. Its CLI path is a placeholder until the first run. Previews count toward estimates and appear in YAML exports, never in requests or captured snapshots. Exclusions still require exact text: a placeholder won't match a real session path. To omit an extension, disable it under **Extensions**.
 
-Any extension can request a preview on Pi’s event bus. To contribute a section, listen from your extension entry point:
+Any extension can request a preview on Pi’s event bus. To contribute a rule that becomes a section under a custom prompt, listen from your extension entry point:
 
 ```js
 import { fileURLToPath } from "node:url";
 
-pi.events.on("system-prompt:preview-v1", ({ selectedTools, reply }) => {
-  if (selectedTools.includes("bash")) {
-    reply({ path: fileURLToPath(import.meta.url), section: "my_cli", content: guidance() });
-  }
+pi.events.on("system-prompt:preview-v1", ({ selectedTools, customPrompt, reply }) => {
+  if (!selectedTools.includes("bash")) return;
+  const path = fileURLToPath(import.meta.url);
+  if (customPrompt) reply({ path, section: "my_cli", content: guidance() });
+  else reply({ path, promptGuidelines: [guidance()] });
 });
 ```
 
-Reply synchronously with a unique section name and its unwrapped text. Use the same guidance as your `before_agent_start` hook, without starting services or changing state. The event can fire repeatedly for different presets. `selectedTools` includes active tools hidden from declarations. Pi-context filters replies by extension path and doesn't replay request hooks. Use **Capture** for the actual request.
+Reply synchronously with single-line `promptGuidelines` (without bullets) or a unique section name and its unwrapped text. `customPrompt` is a boolean; Pi omits guidelines for custom prompts. Forced prompts skip preview entirely. Use the same guidance as your `before_agent_start` hook, without starting services or changing state. The event can fire repeatedly for different presets. `selectedTools` includes active tools hidden from declarations. Pi-context filters replies by extension path and doesn't replay request hooks. Use **Capture** for the actual request.
 
 ### Tool description overrides
 

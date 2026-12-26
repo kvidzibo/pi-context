@@ -6,7 +6,9 @@ import { emptyToolSummary, exclusionKey, overrideCost, type Branch } from "./sta
 
 export function extensionName(path: string) {
   const file = basename(path);
-  return /^index\.[cm]?[jt]s$/.test(file) ? basename(dirname(path)) : file.replace(/\.[cm]?[jt]s$/, "");
+  if (!/^index\.[cm]?[jt]s$/.test(file)) return file.replace(/\.[cm]?[jt]s$/, "");
+  const parent = dirname(path);
+  return basename(parent) === "src" ? basename(dirname(parent)) : basename(parent);
 }
 
 export function coreTool(name: string, source: SourceInfo) {
@@ -14,7 +16,8 @@ export function coreTool(name: string, source: SourceInfo) {
 }
 
 function title(node: Branch): string {
-  if (node.previewPath) return extensionName(node.previewPath) + " · " + node.label.replace(/:$/, "");
+  if (node.previewPath) return extensionName(node.previewPath) + " · " +
+    (node.source === "section:rules" ? node.raw.trim().slice(2) : node.label.replace(/:$/, ""));
   const quoted = /^(text|heading|file|tool|message): (".*")$/.exec(node.label);
   if (quoted) {
     const text: string = JSON.parse(quoted[2]);

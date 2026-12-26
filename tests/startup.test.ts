@@ -2,6 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { branches, filterStartup, flatten } from "../src/startup.ts";
 
+test("guideline previews preserve the warning and scope of an ambiguous prompt", () => {
+  const base = "<rules>\n- Review\n</rules>\n\n<project_context>\n```\n</project_context>";
+  const messages = [{ role: "system", content: base }];
+  const preview = { base, sections: [], guidelines: new Map([["- Review", "/review.ts"]]) };
+  assert.deepEqual(branches(messages, undefined, preview), branches(messages));
+});
+
 test("startup tree boundaries and filtering keep code examples opaque", () => {
   const examples = [
     { code: "```markdown\n# Example heading, not a real section\nexample text\n```\n", wrapped: false },

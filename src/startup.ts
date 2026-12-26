@@ -12,7 +12,11 @@ export interface StartupMessage {
   sections?: Record<string, string | null>;
   toolsAdded?: StartupTool[];
 }
-export interface PromptPreview { base: string; sections: { path: string; raw: string }[] }
+export interface PromptPreview {
+  base: string;
+  sections: { path: string; raw: string }[];
+  guidelines: Map<string, string>;
+}
 export interface Branch {
   id: string;
   label: string;
@@ -129,11 +133,16 @@ export function textBranch(raw: string, source = "prompt", label = "system", dep
     }
     i = end;
   }
-  if (ambiguous && !preview) label = "Unsplit context (ambiguous source delimiters)";
+  if (ambiguous && !preview?.sections.length) label = "Unsplit context (ambiguous source delimiters)";
   // Explicit preview boundaries are known even if a heading or malformed
   // fence in the base would otherwise absorb the following sections.
   if (preview) {
-    if (ambiguous) children.push(textBranch(preview.base));
+    if (ambiguous && preview.sections.length) children.push(textBranch(preview.base));
+    const rules = children.find(child => child.source === "section:rules");
+    for (const rule of rules?.children ?? []) {
+      const path = preview.guidelines.get(rule.raw.trimEnd());
+      if (path) rule.previewPath = path;
+    }
     for (const { path, raw } of preview.sections) {
       const section = textBranch(raw).children[0];
       if (section) children.push({ ...section, previewPath: path });

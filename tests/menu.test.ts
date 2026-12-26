@@ -27,7 +27,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   const renderers = new Map<string, any>();
   const settings: ReturnType<ExtensionAPI["getSettings"]> = { quietStartup: false };
   const commands: { name: string; source: string }[] = [];
-  const tools: { name: string; description: string; sourceInfo: { path: string }; exposure?: string }[] = [];
+  const tools: { name: string; description: string; sourceInfo: { path: string }; exposure?: string; promptGuidelines?: string[] }[] = [];
   const entries: Array<{ type: string; data: any }> = [...previous];
   const menus: string[] = [];
   let action = 0;
@@ -208,6 +208,66 @@ test("extension section previews count once at startup and never enter the reque
   app.previewKeys("\t");
   await app.command();
   assert.ok(app.menus[index + 1].includes("≈ " + Math.ceil(forced.length / 4) + " tokens"));
+});
+
+test("Startup counts an extension guideline or custom section once, including earlier hooks", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-context-guidelines-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "pi-review/src/index.ts");
+  const rule = "Review: node 'client' '<session-dir>/cli'";
+  const defaults = "- Be concise in your responses\n- Show file paths clearly when working with files";
+  for (const custom of [false, true]) {
+    const base = (custom ? "Custom" : "<tools>\n</tools>\n\n<rules>\n- Keep\n" + defaults + "\n</rules>\n\n<docs>\n</docs>") +
+      "\n\n<cwd>\n/project\n</cwd>";
+    const projected = custom ? base + "\n\n<pi_review>\n" + rule + "\n</pi_review>" :
+      base.replace(defaults, "- " + rule + "\n" + defaults);
+    for (const disabled of [false, true]) {
+      const preset = { name: "Lean", models: ["test/model"], disabled: [], agents: "original", rules: [],
+        disabledExtensions: disabled ? [path] : [] };
+      await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+      const app = setup(dir);
+      app.ctx.getSystemPrompt = () => disabled ? projected : base;
+      app.ctx.getSystemPromptOptions = () => ({ cwd: dir, customPrompt: custom ? "Custom" : undefined });
+      app.events.on("system-prompt:preview-v1", data => {
+        const { customPrompt, reply } = data as { customPrompt: boolean; reply(value: unknown): void };
+        reply(customPrompt ? { path, section: "pi_review", content: rule } : { path, promptGuidelines: [rule, rule] });
+      });
+      await app.emit("session_start", { reason: "startup" });
+      await app.emit("resources_discover");
+      const tokens = "≈ " + Math.ceil((disabled ? base : projected).length / 4) + " tokens";
+      const table = app.savedText();
+      assert.equal(table.includes("pi-review"), !disabled, table);
+      assert.ok(table.includes(tokens), table);
+      await app.emit("before_agent_start", { systemPrompt: projected, systemPromptOptions: {} });
+      app.previewKeys("\t");
+      await app.command();
+      assert.ok(app.menus[1].includes(tokens), app.menus[1]);
+    }
+  }
+});
+
+test("disabling a guideline provider keeps identical preset and tool rules", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-context-shared-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "skip.ts");
+  const preset = { name: "Lean", models: ["test/model"], disabled: [], agents: "original", rules: [],
+    bundledRules: ["development/smallest-correct-change"], disabledExtensions: [path] };
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  const app = setup(dir);
+  const rule = "Make the smallest correct change. Preserve unrelated work.";
+  const base = "<tools>\n</tools>\n\n<rules>\n- Tool guidance\n</rules>\n\n<docs>\n</docs>";
+  app.ctx.getSystemPrompt = () => base;
+  app.tools.push({ name: "test", description: "Test", sourceInfo: { path: "/test.ts" }, exposure: "hidden",
+    promptGuidelines: ["Tool guidance"] });
+  app.events.on("system-prompt:preview-v1", data => (data as { reply(value: unknown): void }).reply({
+    path, promptGuidelines: ["Tool guidance", rule],
+  }));
+  await app.emit("session_start", { reason: "startup" });
+  await app.emit("resources_discover");
+  const expected = base.replace("</rules>", "- " + rule + "\n</rules>");
+  const table = app.savedText();
+  assert.ok(table.includes("≈ " + Math.ceil(expected.length / 4) + " tokens"), table);
+  assert.doesNotMatch(table, /skip/);
 });
 
 test("structured overrides bypass previews even before the first request", async () => {
