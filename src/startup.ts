@@ -18,6 +18,7 @@ export interface Branch {
   raw: string;
   /** Projected declaration; raw and exclusion identity always retain the original. */
   override?: { description: string; chars: number; parameters?: unknown };
+  previewPath?: string;
   source: string;
   exclusion: Exclusion;
   children: Branch[];

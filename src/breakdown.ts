@@ -36,7 +36,8 @@ export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclu
   function visit(node: Branch, label: string): number {
     if (off.size && (off.has(exclusionKey(node.exclusion)) || emptyToolSummary(node, off))) return 0;
     if (label === BASE) {
-      if (node.source.startsWith("file:")) {
+      if (node.previewPath) label = extensionName(node.previewPath);
+      else if (node.source.startsWith("file:")) {
         const path = node.source.slice(5);
         label = dirname(path) === agentDir ? "Global " + basename(replacement ?? path) : "Project instructions";
       } else if (node.source === "section:skills") label = "Skills";

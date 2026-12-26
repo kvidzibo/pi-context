@@ -93,6 +93,10 @@ test("CLI exports startup YAML with only trusted, preset-enabled extensions", as
   await writeFile(join(cwd, "AGENTS.md"), "Example project instructions.");
   await writeFile(join(user, "lookup.ts"), `export default pi => {
     console.log("extension noise");
+    pi.events.on("pi-context:startup-v1", ({ selectedTools, reply }) => {
+      if (selectedTools.includes("lookup")) reply({ path: ${JSON.stringify(join(user, "lookup.ts"))},
+        section: "lookup_hint", content: "Use lookup for records" });
+    });
     pi.on("session_start", () => pi.sendMessage({ customType: "note", content: "Startup note", display: false }));
     pi.registerTool({ name: "lookup", label: "Lookup", description: "Find records",
       parameters: { type: "object", properties: {} }, execute: async () => ({ content: [], details: {} }) });
@@ -133,6 +137,8 @@ test("CLI exports startup YAML with only trusted, preset-enabled extensions", as
   const sections = spec.messages[0].content.sections;
   assert.ok(sections.some((section: { tag: string }) => section.tag === "rules"));
   assert.match(JSON.stringify(sections), /Example project instructions/);
+  assert.deepEqual(sections.find((s: { tag: string }) => s.tag === "lookup_hint"),
+    { tag: "lookup_hint", content: "Use lookup for records\n" });
   assert.equal(spec.messages[1].content, "Startup note");
   assert.ok(spec.messages[0].toolsAdded.some((tool: { name: string }) => tool.name === "lookup"));
   assert.ok(spec.messages[0].toolsAdded.some((tool: { name: string }) => tool.name === "mcp__local__query"), JSON.stringify(spec.warnings));

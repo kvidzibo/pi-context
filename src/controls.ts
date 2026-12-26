@@ -224,15 +224,19 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   pi.registerEntryRenderer<{ report: string }>("context-analysis", (entry, _options, theme) =>
     new Text(theme.fg("dim", (entry.data?.report ?? "").split("\n").map(terminalSafe).join("\n")), 1, 0));
 
-  const sources = () => ({ base, snapshot, omitted: loadout.omitted });
+  const sources = () => ({ base, forced: forcedOriginal !== undefined, snapshot, omitted: loadout.omitted });
   // All alternatives use the same live project, prompt and tool inventory.
   // Never compare an old session snapshot against a new preset projection.
   async function project(ctx: ExtensionContext, preset?: Preset) {
     return projection(ctx, await currentProfile(ctx, agentDir, preset, base), preset);
   }
   function projection(ctx: ExtensionContext, profile: Profile, preset?: Preset) {
-    const { messages, tools } = projectedStartup(pi, ctx, agentDir, profile, preset, sources());
+    const { messages, tools, owners } = projectedStartup(pi, ctx, agentDir, profile, preset, sources());
     const roots = branches(messages, declarationOverride(tools, preset));
+    for (const node of roots[0]?.children ?? []) {
+      const owner = owners.get(node.source);
+      if (owner) node.previewPath = owner;
+    }
     return { profile, roots, tools };
   }
   function costs(ctx: ExtensionContext, profile: Profile, preset?: Preset) {
