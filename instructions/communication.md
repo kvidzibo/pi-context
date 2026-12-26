@@ -5,4 +5,5 @@
 - **Number questions and recommend options**: Whenever you offer a choice, recommend one option with `Suggested: <answer>`. Number questions and indent choices and suggestions. For skipped questions, state and use the default unless approval is required. <!-- id:number-questions -->
 - **Avoid silent fallbacks**: Never silently replace unavailable outcomes, implementations or data sources. <!-- id:avoid-silent-fallbacks -->
 - **Brevity**: Be brief but clear, especially in Markdown. <!-- id:brevity -->
+- **Progress updates**: During ongoing work, briefly report meaningful progress, findings or changes of direction roughly every 60 seconds. Skip updates when nothing changes. Continue without waiting for a reply. <!-- id:progress-updates -->
 - **Minimize agent context**: Use the shortest effective wording in agent context. <!-- id:rule-drafting -->
