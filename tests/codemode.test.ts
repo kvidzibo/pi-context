@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
 import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { startupControls } from "../src/controls.ts";
+import { withLaunchEnv } from "./launch-env.ts";
 
 test("Pi executes the preset limit, preserves first-line options and rejects misplaced directives", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-codemode-runtime-"));
@@ -19,7 +20,7 @@ test("Pi executes the preset limit, preserves first-line options and rejects mis
   const resourceLoader = new DefaultResourceLoader({ cwd: dir, agentDir: dir, settingsManager,
     noExtensions: true, noSkills: true, noContextFiles: true, additionalExtensionPaths: ["builtin:codemode"],
     extensionFactories: [{ name: "codemode", builtin: true, factory: createCodemodeExtension() },
-      pi => { startupControls(pi, path, dir); }],
+      pi => withLaunchEnv({}, () => { startupControls(pi, path, dir); })],
   });
   await resourceLoader.reload();
   const { session } = await createAgentSession({ cwd: dir, agentDir: dir, settingsManager, modelRuntime, model,

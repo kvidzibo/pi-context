@@ -13,13 +13,15 @@ import { branches, filterStartup, flatten } from "../src/startup.ts";
 import { launchToolNames, loadPreferences, savePreferences } from "../src/preferences.ts";
 import { currentLoadout } from "../src/reload.ts";
 import { analyse, removalRequest } from "../src/provenance.ts";
+import { withLaunchEnv } from "./launch-env.ts";
 
 initTheme("dark");
 const textTerminal = { images: null, trueColor: true, hyperlinks: true };
 test.beforeEach(() => setCapabilities(textTerminal));
 const theme = { fg: (_: string, s: string) => s, bg: (_: string, s: string) => s, bold: (s: string) => s };
 
-function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`), previous: any[] = []) {
+function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`), previous: any[] = [],
+  launch?: { PI_CONTEXT_PRESET: string; PI_CONTEXT_FINGERPRINT?: string }) {
   const handlers = new Map<string, Array<(event: any, ctx: any) => unknown>>();
   let command!: (args: string, ctx: ExtensionCommandContext) => Promise<void>;
   const renderers = new Map<string, any>();
@@ -41,10 +43,8 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   const previewKeys: string[] = [];
   const requests: string[] = [];
   let confirm = true;
-  const oldAgentDir = process.env.PI_CODING_AGENT_DIR;
-  process.env.PI_CODING_AGENT_DIR = agentDir;
   const events = createEventBus();
-  contextInspector({
+  withLaunchEnv({ PI_CODING_AGENT_DIR: agentDir, ...launch }, () => contextInspector({
     events,
     on(name: string, handler: (event: any, ctx: any) => unknown) { handlers.set(name, [...(handlers.get(name) ?? []), handler]); },
     getActiveTools: () => tools.map(tool => tool.name), getAllTools: () => tools, getCommands: () => commands,
@@ -56,8 +56,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     registerCommand(name: string, spec: { handler: typeof command }) { assert.equal(name, "pi-context"); command = spec.handler; },
     registerEntryRenderer(type: string, value: any) { renderers.set(type, value); },
     appendEntry(type: string, data: { paths: string[] }) { entries.push({ type, data }); },
-  } as unknown as ExtensionAPI);
-  if (oldAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = oldAgentDir;
+  } as unknown as ExtensionAPI));
   const ctx = {
     mode: "tui", cwd: tmpdir(), model: { provider: "test", id: "model" },
     isIdle: () => true,
@@ -490,14 +489,7 @@ test("a saved Worker copy applies only to the named launch, keeping project cont
   await app.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: parent });
   assert.deepEqual(parent, options());
 
-  const previous = process.env;
-  let child;
-  try {
-    process.env = { ...previous, PI_CONTEXT_PRESET: "Child", PI_CONTEXT_FINGERPRINT: plan.fingerprint };
-    child = setup(dir);
-  } finally {
-    process.env = previous;
-  }
+  const child = setup(dir, [], { PI_CONTEXT_PRESET: "Child", PI_CONTEXT_FINGERPRINT: plan.fingerprint });
   const names = ["codemode", "read", "bash", "edit", "write"];
   child.tools.push(...names.map(name => ({ name, description: "full", sourceInfo: { path: "builtin:" + name } })));
   await child.emit("session_start");
@@ -542,15 +534,7 @@ test("named launches override only the worker, leaving model selection and catal
   const presets = [preset, { ...preset, name: "Worker", models: [] }];
   const original = JSON.stringify({ version: 1, disabled: [], presets });
   await writeFile(path, original);
-  const previous = process.env;
-  let app;
-  try {
-    process.env = { ...previous, PI_CONTEXT_PRESET: "Worker" };
-    delete process.env.PI_CONTEXT_FINGERPRINT;
-    app = setup(dir);
-  } finally {
-    process.env = previous;
-  }
+  const app = setup(dir, [], { PI_CONTEXT_PRESET: "Worker" });
   await app.emit("session_start");
   const parent = await app.launch("Default");
   assert.ok(parent);
