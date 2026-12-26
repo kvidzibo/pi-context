@@ -1117,11 +1117,14 @@ test("linked automation updates stay out of requests until reviewed and saved", 
     };
     app.previewKeys("a", "\x13");
     await app.command();
+    assert.match(app.menus[0], /Mine .*⚠ 3 updates.*✓ Active/);
     const resumed = setup(dir);
     await resumed.emit("session_start");
     const options = { contextFiles: [], promptGuidelines: [] };
     await resumed.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: options });
     assert.equal(options.promptGuidelines.join("\n").includes("After review loop, push"), answer === "Enable updates");
+    await resumed.command();
+    assert.equal(resumed.menus[0].includes("⚠ 3 updates"), answer === "Cancel");
     assert.equal(resumed.notices.some(message => message.includes("held back")), answer === "Cancel");
   }
 });

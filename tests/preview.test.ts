@@ -79,6 +79,25 @@ test("linked presets retain counts and active status before long names", async (
   }
 });
 
+test("pending preset updates remain visible with long names and tool edits", async () => {
+  const menu = await layoutMenu({ tab: "Presets", selected: {} }, {
+    title: "Presets", summary: "", items: [
+      { id: "preset:one", label: "One", chars: 3200, value: "-10%",
+        preset: { branch: "├", note: "0 overrides", updates: 1 }, source: "", raw: "" },
+      { id: "preset:two", label: "Two " + "界".repeat(50), badge: "active", override: {}, chars: 54500, value: "-25%",
+        preset: { branch: "└", note: "2 overrides", updates: 2 }, source: "", raw: "" },
+    ],
+  });
+  for (const width of [36, 40, 48, 64, 88, 104]) {
+    const lines = menu.render(width).map(stripVTControlCharacters);
+    assert.ok(lines.every(line => visibleWidth(line) <= width));
+    const one = lines.find(line => line.includes("├─"))!;
+    const two = lines.find(line => line.includes("└─"))!;
+    assert.match(one, width >= 48 ? /One.*⚠ 1 update / : /⚠ 1 /);
+    assert.match(two, width >= 64 ? /Two .*⚠ 2 updates +✓ Active.*Tool (?:override|edit)/ : /Two .*⚠ 2 +✓.*Tool/);
+  }
+});
+
 test("model assignments align preset names with the heading", async () => {
   const model = "provider/model-界-long-4-5";
   const menu = await layoutMenu({ tab: "Presets", selected: {}, split: false }, {
