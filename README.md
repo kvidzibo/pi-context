@@ -246,13 +246,15 @@ For rules with variants, **Enter** or **Space** cycles through the choices and b
 | Development → Draft creation | From scratch · Reuse when appropriate |
 | Communication → Decision autonomy | Ask first · Decide reversible details |
 | Git → Feature worktrees | Always · Non-trivial changes |
-| Git → Independent review | Before commit · After commit · Before push |
+| Git → Independent review | Before commit · Review loop · Before push |
 | Git → Local merge | Explicit approval · Automatic after review |
 | Git → Push and PR | Explicit approval · Automatic after review |
 | Git → Versioning | Suggest bump · Ask before bumping · Automatic when needed |
 | Worker → Report results | Implementation · Light tasks |
 
-Enabling the Git group from Off does not enable automation. Only the automatic choices prompt for confirmation when selected. Choose **Turn rule off** in that prompt to skip automation, or **Cancel** to keep the current choice. Existing presets keep their previous instructions and approvals: for example, **Bundled · Minimal** still uses **After commit**, automatic local merges, pushes and version bumps, but requires explicit PR merge approval. In the bundled Markdown, `id:@rule` preserves the old toggle's saved ID for that choice.
+Enabling the Git group from Off does not enable automation. Only the automatic choices prompt for confirmation when selected. Choose **Turn rule off** in that prompt to skip automation, or **Cancel** to keep the current choice. In the bundled Markdown, `id:@rule` preserves the saved ID for that choice.
+
+**Review loop** replaces **After commit** under the same ID. [Pi Review](https://github.com/kvidzibo/pi-review) reviews committed changes. Fix blocking findings, verify and commit the fixes even when `rereview` is false. Repeat only when required and stop if blocked. **Bundled · Minimal** uses this loop before automatic local merges and pushes. Merging PRs still requires explicit approval. Linked copies need **Review updates** to re-enable the changed automation.
 
 **Protect the default branch** now only prohibits direct pushes. Bundled Minimal and presets with the old combined rule keep both direct-push protection and **Explicit approval**. If you cycle back to the original policy before saving, an existing exclusion for the combined rule or section takes precedence over temporary exclusions. Saving a changed policy makes the rules independent. Turning **Merge PRs** off adds no merge instruction; it does not remove restrictions from other sources.
 

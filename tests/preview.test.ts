@@ -271,7 +271,7 @@ test("rule previews bold only the selected option in the footer, side pane and r
   const source = join("/long/path".repeat(6), "instructions", "git.md");
   const push = git.children!.find(item => item.id === nav.selected.Instructions)!;
   push.source = source;
-  for (const rows of [24, 21]) {
+  for (const rows of [24, 16]) {
     const menu = await layoutMenu({ ...nav, split: undefined }, panel, style, rows);
     const view = menu.render(130).map(stripVTControlCharacters);
     const beside = rows === 24;
@@ -296,7 +296,7 @@ test("rule previews bold only the selected option in the footer, side pane and r
   menu.handleInput!("v");
   const reader = menu.render(80).map(line => stripVTControlCharacters(line).trim()).join("");
   assert.ok(reader.includes("Source:") && reader.includes(source), reader);
-  assert.match(reader, /2\. Once review passes/);
+  assert.match(reader, /2\. Shared repos: After review loop, push/);
 
   nav.selected.Instructions = "rule:git/versioning";
   const short = await layoutMenu({ ...nav, split: false }, panel, style, 14);

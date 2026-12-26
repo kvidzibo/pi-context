@@ -155,7 +155,7 @@ test("New and resumed Managers create requested tasks instead of proposing them 
     assert.match(prompt, /Automatically merge.*independent review.*required CI checks/);
     assert.match(prompt, /Never push directly/);
     assert.match(prompt, /Never accept or mark tasks Done/);
-    assert.doesNotMatch(prompt, /coding assistant running inside pi|After committing|Never merge PRs/);
+    assert.doesNotMatch(prompt, /coding assistant running inside pi|Review loop:|Never merge PRs/);
   }
 });
 

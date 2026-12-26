@@ -641,7 +641,7 @@ test("old branch protection and Minimal keep explicit approval; cycling Off leav
   const review = async () => (await git()).children!.find(row => row.id === "rule:git/independent-review")!;
   await (await review()).enter!();
   assert.ok((await currentProfile(ctx, dir, draft)).bullets.includes(combined));
-  for (const value of ["After commit", "Before push", "off"]) {
+  for (const value of ["Review loop", "Before push", "off"]) {
     await (await review()).enter!();
     assert.equal((await review()).value, value);
   }
@@ -689,15 +689,15 @@ test("excluding an identical personal bullet never converts split Git policies i
   assert.match(filtered.content, /- Never push directly to the default branch\.\n- Never merge PRs unless explicitly approved by the user\./);
 });
 
-test("former toggles retain their original instructions and cycle through alternatives", async t => {
+test("saved toggle IDs select the current instructions and cycle through alternatives", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-old-toggles-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const ctx = { getSystemPromptOptions: () => ({}) } as unknown as ExtensionCommandContext;
   for (const [id, label, original, alternative] of [
     ["development/draft-from-scratch", "From scratch", "Draft from scratch unless explicitly told to use existing drafts.", "reuse"],
     ["communication/decide-reversible-details", "Decide reversible details", "Decide reversible details yourself. Ask before changing scope or intended outcomes, taking destructive actions or causing external side effects unless explicitly authorized.", "ask"],
-    ["git/separate-feature-worktrees", "Always", "Use separate feature worktrees under `/tmp`. Commit only task changes.", "non-trivial"],
-    ["git/independent-review", "After commit", "After committing, get independent review.", "before-push"],
+    ["git/separate-feature-worktrees", "Always", "Use separate feature worktrees under `/tmp`.", "non-trivial"],
+    ["git/independent-review", "Review loop", "Review loop: Run pi-review on committed changes, fix blocking findings, verify and commit fixes. Repeat only if required. Stop if blocked.", "before-push"],
   ]) {
     const draft = { ...preset(), bundledRules: [id] };
     const row = async () => (await modelPanel(ctx, dir, draft)).items
@@ -741,8 +741,8 @@ test("enabling Git uses conservative choices; only automatic variants require co
   await (await row("merge-prs")).enter!();
   assert.equal((await row("merge-prs")).value, "Explicit approval");
   for (const [id, match] of [
-    ["automatic-local-merge", /merge into main/],
-    ["automatic-push-and-pr", /automatically push/],
+    ["automatic-local-merge", /After review loop, merge into main/],
+    ["automatic-push-and-pr", /After review loop, push/],
     ["merge-prs", /Automatically merge.*independent review.*required CI/],
     ["versioning", /Bump versions when needed/],
   ] as const) {
