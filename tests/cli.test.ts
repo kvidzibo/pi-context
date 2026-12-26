@@ -96,6 +96,7 @@ test("CLI exports startup YAML with only trusted, preset-enabled extensions", as
     pi.events.on("system-prompt:preview-v1", ({ selectedTools, reply }) => {
       if (selectedTools.includes("lookup")) reply({ path: ${JSON.stringify(join(user, "lookup.ts"))},
         section: "lookup_hint", content: "Use lookup for records" });
+      reply({ path: ${JSON.stringify(join(user, "lookup.ts"))}, promptGuidelines: ["Check lookup results"] });
     });
     pi.on("session_start", () => pi.sendMessage({ customType: "note", content: "Startup note", display: false }));
     pi.registerTool({ name: "lookup", label: "Lookup", description: "Find records",
@@ -135,7 +136,8 @@ test("CLI exports startup YAML with only trusted, preset-enabled extensions", as
   assert.equal(spec.cwd, cwd);
   assert.equal(spec.messages[0].role, "system");
   const sections = spec.messages[0].content.sections;
-  assert.ok(sections.some((section: { tag: string }) => section.tag === "rules"));
+  const rules = sections.find((section: { tag: string }) => section.tag === "rules");
+  assert.ok(rules.content[0].items.includes("Check lookup results"));
   assert.match(JSON.stringify(sections), /Example project instructions/);
   assert.deepEqual(sections.find((s: { tag: string }) => s.tag === "lookup_hint"),
     { tag: "lookup_hint", content: "Use lookup for records\n" });
