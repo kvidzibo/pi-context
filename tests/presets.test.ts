@@ -31,6 +31,14 @@ test("launch tool selection is a nonempty list of distinct core tool names", () 
   assert.deepEqual(expandPreset(portablePreset(p, "/agent").preset, "/agent").launchTools, p.launchTools);
 });
 
+test("only bundled Minimal requests periodic progress updates", () => {
+  const id = "communication/progress-updates";
+  const enabled = loadBundles("/agent", []).filter(b => b.preset.bundledRules?.includes(id));
+  assert.deepEqual(enabled.map(b => b.id), ["minimal"]);
+  const [rule] = bundledTexts([id]);
+  assert.match(rule, /roughly every 60 seconds\. Skip updates when nothing changes\. Continue without waiting for a reply\./);
+});
+
 test("compact parameters are enabled only in bundled Minimal and survive local saves and portable round trips", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-compact-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
