@@ -1,9 +1,9 @@
 - **Feature worktrees**: <!-- id:separate-feature-worktrees -->
-  1. **Always**: Use separate feature worktrees under `/tmp`. <!-- id:@rule -->
-  2. **Non-trivial changes**: Use separate feature worktrees under `/tmp` for non-trivial changes only. <!-- id:non-trivial -->
+  1. **Always**: Use separate feature worktrees. <!-- id:@rule -->
+  2. **Non-trivial changes**: Use separate feature worktrees for non-trivial changes only. <!-- id:non-trivial -->
 - **Independent review**: <!-- id:independent-review -->
   1. **Before commit**: Get independent review of changes before committing. <!-- id:before-commit -->
-  2. **Review loop**: Review loop: Run pi-review on committed changes, fix blocking findings, verify and commit fixes. Repeat only if required. Stop if blocked. <!-- id:@rule -->
+  2. **Review loop**: Review loop: Get independent review of committed changes. Fix blocking findings, verify and commit fixes. Repeat only if required. Stop if blocked. <!-- id:@rule -->
   3. **Before push**: Get independent review of outgoing commits before pushing. <!-- id:before-push -->
 - **Local merge**: <!-- id:automatic-local-merge -->
   1. **Explicit approval**: Local-only repos: After review loop and explicit user approval, merge into main. <!-- id:approval -->

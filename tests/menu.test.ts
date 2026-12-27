@@ -858,9 +858,11 @@ test("legacy Minimal assignments use a distinct linked copy and migrate only on 
   await resumed.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: options });
   assert.deepEqual(options.contextFiles, []);
   const rules = options.promptGuidelines.join("\n");
-  assert.match(rules, /Review loop: Run pi-review/);
-  assert.match(rules, /Local-only repos: After review loop, merge into main\./);
-  assert.match(rules, /Shared repos: After review loop, push \(no force\) and create or update the PR\./);
+  assert.match(rules, /Review loop: Get independent review of committed changes/);
+  assert.match(rules, /Local-only repos: After review loop and explicit user approval, merge into main\./);
+  assert.match(rules, /Shared repos: After review loop and explicit user approval, push \(no force\) and create or update the PR\./);
+  assert.match(rules, /Get approval before needed version bumps/);
+  assert.doesNotMatch(rules, /pi-review|worktrees|Android|wireless ADB|android-local/);
   assert.match(rules, /Keep drafts, previews, mockups and prototypes local\./);
   assert.match(rules, /Don't monitor PRs or CI unless requested\./);
   assert.doesNotMatch(rules, /Commit only task changes|Build and deploy production only from main/);
@@ -1057,7 +1059,8 @@ test("Customize saves only overrides, assigns by name and resets a single inheri
     if (choices.includes("View")) return "Customize";
     if (choices.includes("Discard changes")) return "Discard changes";
     assert.deepEqual(choices, ["Cancel", "Customize"]);
-    assert.match(prompt, /follow package updates[\s\S]*Global AGENTS.md: off[\s\S]*Launch tools: [^\n]+[\s\S]*After review loop, push/);
+    assert.match(prompt, /follow package updates[\s\S]*Global AGENTS.md: off[\s\S]*Launch tools: [^\n]+/);
+    assert.doesNotMatch(prompt, /After review loop, push|After review loop, merge|Bump versions when needed/);
     return ++confirmations === 1 ? "Cancel" : "Customize";
   };
   app.previewKeys(down, "a");
@@ -1085,7 +1088,7 @@ test("Customize saves only overrides, assigns by name and resets a single inheri
     return options.promptGuidelines.join("\n");
   }
   assert.doesNotMatch(await instructions(), /smallest correct change/);
-  assert.match(await instructions(), /After review loop, push/);
+  assert.match(await instructions(), /After review loop and explicit user approval, push/);
   resumed.ctx.ui.select = async (_prompt, choices) => choices.includes("Reset to inherited") ? "Reset to inherited" : choices[0];
   resumed.previewKeys("a", save);
   await resumed.command();
@@ -1105,7 +1108,9 @@ test("linked automation updates stay out of requests until reviewed and saved", 
   const dir = await mkdtemp(join(tmpdir(), "pi-review-link-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "context-settings.json");
-  const local = { name: "Mine", models: ["test/model"], link: { bundle: "minimal", approved: [], overrides: [] } };
+  const overrides = ["git/automatic-local-merge", "git/automatic-push-and-pr", "git/versioning"]
+    .map(id => ({ kind: "rule", id, value: id }));
+  const local = { name: "Mine", models: ["test/model"], link: { bundle: "minimal", approved: [], overrides } };
   for (const answer of ["Cancel", "Keep off", "Enable updates"]) {
     await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [local] }));
     const app = setup(dir);

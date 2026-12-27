@@ -13,7 +13,7 @@
 - Verify the requested outcome in the intended runtime with representative data. Fix regressions and report verification gaps.
 
 ## Git
-- Use separate feature worktrees under `/tmp`. Commit only task changes.
+- Use separate feature worktrees. Commit only task changes.
 - After committing, get independent review. Fix findings and re-review substantive fixes.
 - Local-only repos: after review, merge into main. Build and deploy production only from main.
 - Once review passes, automatically push the feature branch (no force) and create or update its PR in shared repos with a clear remote and base branch.

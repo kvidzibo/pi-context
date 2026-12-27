@@ -9,6 +9,9 @@ import { loadProfile } from "../src/profile.ts";
 import { loadPreferences, savePreferences } from "../src/preferences.ts";
 
 const minimal = () => loadBundles("/agent", [])[0].preset;
+const automatic = () => ({ ...minimal(), bundledRules: [
+  "git/independent-review", "git/automatic-local-merge", "git/automatic-push-and-pr", "git/versioning",
+] });
 
 test("linked edits follow other bundle changes without freezing lists or losing negative overrides", () => {
   const base = minimal();
@@ -136,10 +139,8 @@ test("matching upstream changes cannot silently unpin local edits on a later sav
 });
 
 test("non-automatic variants need no consent and do not authorize a later switch to automation", () => {
-  const base = minimal();
-  const manual = { ...base, bundledRules: [
-    "git/automatic-local-merge/approval", "git/automatic-push-and-pr/approval", "git/versioning/approval",
-  ] };
+  const base = automatic();
+  const manual = minimal();
   assert.deepEqual(automation(manual), []);
   const local = editedLink(customize(manual, "minimal", "Mine"), manual);
   assert.deepEqual(resolveLink(local, base).pending, automation(base));
@@ -149,7 +150,7 @@ test("non-automatic variants need no consent and do not authorize a later switch
   assert.deepEqual(saved.link.approved, []);
   const { preset, pending } = resolveLink(saved, base);
   assert.deepEqual(pending, []);
-  assert.deepEqual(preset.bundledRules!.filter(id => manual.bundledRules.includes(id)), manual.bundledRules);
+  assert.deepEqual(preset.bundledRules, manual.bundledRules);
   saved.link.overrides = [];
   assert.deepEqual(resolveLink(saved, base).pending, automation(base));
 });
@@ -166,7 +167,7 @@ test("Manager holds back automatic PR merging without consent", () => {
 });
 
 test("new automation stays pending across unrelated edits; other new rules are inherited", () => {
-  const base = minimal();
+  const base = automatic();
   const before = { ...base, bundledRules: ["git/versioning"] };
   const local = editedLink(customize(before, "minimal", "Mine"), before);
   const { preset, pending } = resolveLink(local, base);

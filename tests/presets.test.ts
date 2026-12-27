@@ -700,8 +700,8 @@ test("saved toggle IDs select the current instructions and cycle through alterna
   for (const [id, label, original, alternative] of [
     ["development/draft-from-scratch", "From scratch", "Draft from scratch unless explicitly told to use existing drafts.", "reuse"],
     ["communication/decide-reversible-details", "Decide reversible details", "Decide reversible details yourself. Ask before changing scope or intended outcomes, taking destructive actions or causing external side effects unless explicitly authorized.", "ask"],
-    ["git/separate-feature-worktrees", "Always", "Use separate feature worktrees under `/tmp`.", "non-trivial"],
-    ["git/independent-review", "Review loop", "Review loop: Run pi-review on committed changes, fix blocking findings, verify and commit fixes. Repeat only if required. Stop if blocked.", "before-push"],
+    ["git/separate-feature-worktrees", "Always", "Use separate feature worktrees.", "non-trivial"],
+    ["git/independent-review", "Review loop", "Review loop: Get independent review of committed changes. Fix blocking findings, verify and commit fixes. Repeat only if required. Stop if blocked.", "before-push"],
   ]) {
     const draft = { ...preset(), bundledRules: [id] };
     const row = async () => (await modelPanel(ctx, dir, draft)).items
@@ -782,7 +782,7 @@ test("enabling Git uses conservative choices; only automatic variants require co
 test("bundled global profiles match the reviewed policy snapshots", async () => {
   for (const [file, blob] of [
     ["delegation.md", "fd7c82024dc00b3f994988314bbd573dc1dc72d4"],
-    ["gpt-6.3-astra.md", "dd85402fcf512828a4df3071b02832d6ab91e309"],
+    ["gpt-6.3-astra.md", "00a0f8a2c8afb673193dd4063a5ac2f881ac955e"],
   ]) {
     const content = (await readFile(new URL("../instructions/global/" + file, import.meta.url), "utf8")).replaceAll("\r\n", "\n");
     const header = "blob " + Buffer.byteLength(content) + "\0";
