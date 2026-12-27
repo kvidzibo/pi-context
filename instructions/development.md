@@ -1,7 +1,7 @@
 - **Smallest correct change**: <!-- id:smallest-correct-change -->
   1. **Full**: Make the smallest correct change. Preserve unrelated work. <!-- id:@rule -->
   2. **Short**: Make the smallest correct change. <!-- id:short -->
-- **Inspect the implementation**: Inspect current implementation, not just docs or mockups, before proposals, drafts or changes. <!-- id:inspect-the-implementation -->
+- **Inspect the implementation**: Inspect the current implementation before proposals, drafts or changes. Verify assumptions against actual sources <!-- id:inspect-the-implementation -->
 - **Inspect the existing UI**: For existing UI, first view relevant screens in an isolated run. If impossible, inspect current screenshots. <!-- id:inspect-the-existing-ui -->
 - **Draft creation**: <!-- id:draft-from-scratch -->
   1. **From scratch**: Draft from scratch unless explicitly told to use existing drafts. <!-- id:@rule -->
