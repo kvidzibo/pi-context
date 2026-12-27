@@ -95,6 +95,7 @@
     "development/prefer-icons",
     "verification/verify-in-the-intended-runtime",
     "verification/never-weaken-tests",
+    "verification/wait-safely",
     "environment/workspace-boundaries",
     "environment/protect-concurrent-work",
     "security/protect-secrets",

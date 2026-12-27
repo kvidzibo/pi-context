@@ -753,7 +753,8 @@ test("a saved Worker copy applies only to the named launch, keeping project cont
   assert.match(rules, /Never weaken assertions/);
   assert.match(rules, /Prefer UI icons.*Reuse existing ones or match their style/);
   assert.match(rules, /untrusted files/);
-  assert.match(rules, /Run the full suite before delivery\. Show only failures and summaries\. Avoid redundant reruns\./);
+  assert.match(rules, /Run affected tests while iterating and after fixes; the full suite once, before delivery\. Show only failures and summaries\./);
+  assert.match(rules, /Wait by PID, never `pgrep -f`/);
   assert.match(rules, /Verify in runtime with representative data\./);
   assert.match(rules, /Never expose credentials/);
   assert.doesNotMatch(rules, /Shared repos:|Review loop:|separate feature worktrees|spawn .*recon/);

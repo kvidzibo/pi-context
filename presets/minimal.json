@@ -73,6 +73,7 @@
     "verification/complete-substantial-tasks",
     "verification/work-around-blockers",
     "verification/verify-in-the-intended-runtime",
+    "verification/wait-safely",
     "git/separate-feature-worktrees",
     "git/independent-review",
     "git/automatic-local-merge",
