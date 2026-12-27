@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { BeforeAgentStartEvent, ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { bundledProfileText, globalProfiles, instructionLibrary, knownRules, savedRuleIds, selectedRules, type BundledRule } from "./instructions.ts";
 import { defaultPreset, type Preset } from "./preferences.ts";
 import { terminalSafe } from "./capture.ts";
@@ -13,12 +13,12 @@ import { flatten, type Branch } from "./startup.ts";
 const globalPath = (agentDir: string) => join(agentDir, "AGENTS.md");
 
 export function modelRules(pi: ExtensionAPI, agentDir: string, active: () => Preset | undefined,
-  basePrompt?: (prompt: string) => void) {
+  basePrompt?: (event: BeforeAgentStartEvent) => void) {
   let reported: string | undefined;
   pi.on("before_agent_start", async (event, ctx) => {
     // During migration the standalone extension still owns this hook.
     if (pi.getCommands().some(command => command.source === "extension" && command.name === "pi-model-rules")) return;
-    basePrompt?.(event.systemPrompt);
+    basePrompt?.(event);
     const preset = active();
     if (!preset) return;
     const options = event.systemPromptOptions;

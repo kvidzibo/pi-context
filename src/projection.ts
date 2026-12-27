@@ -1,4 +1,4 @@
-import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, ToolInfo } from "@earendil-works/pi-coding-agent";
+import type { BeforeAgentStartEvent, ExtensionAPI, ExtensionCommandContext, ExtensionContext, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { coreTool, reserved } from "./sources.ts";
 import { applyDescriptions } from "./descriptions.ts";
 import { extensionInventory } from "./extensions.ts";
@@ -35,13 +35,12 @@ interface PreviewRules { path: string; promptGuidelines: string[] }
 
 // Ask only for declarative previews. Replaying before_agent_start can open
 // sockets, consume budgets or otherwise change the session.
-function previewPrompt(pi: Registry, base: string, selectedTools: string[], customPrompt: boolean,
-  retained: string[], allowed?: (path: string) => boolean) {
+function contributions(pi: Registry, selectedTools: string[], customPrompt: boolean, allowed?: (path: string) => boolean) {
   const previews = new Map<string, PreviewSection>();
   const guidelines = new Map<string, string>();
   const removed = new Set<string>();
   pi.events.emit("system-prompt:preview-v1", {
-    selectedTools: Object.freeze(selectedTools),
+    selectedTools: Object.freeze([...selectedTools]),
     customPrompt,
     reply(value: PreviewSection | PreviewRules) {
       if (typeof value?.path !== "string" || !value.path) return;
@@ -63,6 +62,42 @@ function previewPrompt(pi: Registry, base: string, selectedTools: string[], cust
     },
   });
 
+  return { previews, guidelines, removed };
+}
+
+const wrapper = (name: string, content: string) => `<${name}>\n${content}\n</${name}>`;
+
+// Identify earlier providers while their original tool selection still applies.
+// Remove their contributions only from our saved copy: a future preview may
+// legitimately be silent. Never search the preamble or project files for them.
+export function projectionBase(pi: Registry, event: BeforeAgentStartEvent) {
+  const { systemPrompt: base, systemPromptOptions: options } = event;
+  const sections = Object.entries(options.sections ?? {}).filter(([, content]) => content);
+  if (options.forceSystemPrompt !== undefined || (!sections.length && !options.promptGuidelines?.length)) return base;
+  const tools = options.selectedTools ?? pi.getActiveTools();
+  const { previews, guidelines } = contributions(pi, tools, customPrompt(base, options));
+  let prompt = base;
+  const suffix = sections.map(([name, content]) => "\n\n" + wrapper(name, content)).join("");
+  if (suffix && base.endsWith(suffix)) {
+    prompt = base.slice(0, -suffix.length);
+    for (const [name, content] of sections) {
+      if (!previews.has(name)) prompt += "\n\n" + wrapper(name, content);
+    }
+  }
+  if (guidelines.size) {
+    // Don't withdraw a bullet shared with another hook or a tool.
+    const lines = (options.promptGuidelines ?? []).map(rule => "- " + rule.trim());
+    const removed = new Set(lines.filter((line, index) =>
+      guidelines.has(line) && lines.indexOf(line) === index && lines.lastIndexOf(line) === index));
+    for (const rule of tools.flatMap(name => options.toolGuidelines?.[name] ?? [])) removed.delete("- " + rule.trim());
+    if (removed.size) prompt = projectGuidelines(prompt, [], removed);
+  }
+  return prompt;
+}
+
+function previewPrompt(pi: Registry, base: string, selectedTools: string[], custom: boolean,
+  retained: string[], allowed?: (path: string) => boolean, preamble?: string) {
+  const { previews, guidelines, removed } = contributions(pi, selectedTools, custom, allowed);
   // A handler earlier in the chain may already have supplied its section
   // in the saved base. Match only top-level wrappers, not examples in files.
   let prompt = base;
@@ -91,9 +126,13 @@ function previewPrompt(pi: Registry, base: string, selectedTools: string[], cust
   }
   if (guidelines.size || removed.size) prompt = projectGuidelines(prompt, [...guidelines.keys()], removed);
   const preview: PromptPreview = { base: prompt, sections: [], guidelines };
+  if (preamble && prompt.startsWith(preamble + "\n\n")) {
+    preview.base = preamble;
+    preview.sections.push({ raw: prompt.slice(preamble.length + 2) });
+  }
   for (const { path, section, content } of previews.values()) {
     if (allowed && !allowed(real(path))) continue;
-    const raw = `<${section}>\n${content}\n</${section}>`;
+    const raw = wrapper(section, content);
     preview.sections.push({ path, raw });
     prompt += (prompt ? "\n\n" : "") + raw;
   }
@@ -120,12 +159,12 @@ export function projectedStartup(pi: Registry, ctx: PromptContext, agentDir: str
   for (const name of effective.keys()) names.add(name);
   const selectedTools = [...names].filter(name => effective.has(name));
   const options = ctx.getSystemPromptOptions?.();
-  const text = provisionalPrompt(ctx, agentDir, profile, base, options);
+  const text = forced && base !== undefined ? base : provisionalPrompt(ctx, agentDir, profile, base, options);
   // A forced prompt is opaque and can already include unwrapped guidance.
   const { prompt, preview } = forced || options?.forceSystemPrompt !== undefined
     ? { prompt: text, preview: undefined }
     : previewPrompt(pi, text, selectedTools, customPrompt(text, options),
-      [...profile.bullets, ...(options?.promptGuidelines ?? []), ...selected.flatMap(t => t.promptGuidelines ?? [])], allowed);
+      [...profile.bullets, ...(options?.promptGuidelines ?? []), ...selected.flatMap(t => t.promptGuidelines ?? [])], allowed, options?.customPrompt);
   const tools = selected.filter(t => t.exposure !== "hidden");
   const messages: StartupMessage[] = [{ role: "system", content: prompt,
     toolsAdded: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) }, ...startupMessages(ctx, snapshot)];
@@ -135,9 +174,9 @@ export function projectedStartup(pi: Registry, ctx: PromptContext, agentDir: str
 export async function startupContext(pi: Registry, ctx: ExtensionCommandContext, agentDir: string, preset?: Preset,
   sources: SessionSources = {}) {
   const profile = await currentProfile(ctx, agentDir, preset, sources.base);
-  const { messages, tools } = projectedStartup(pi, ctx, agentDir, profile, preset, sources);
+  const { messages, tools, preview } = projectedStartup(pi, ctx, agentDir, profile, preset, sources);
   // Match request order: exclusions refer to original declarations, not overrides.
-  const filtered = filterStartup(messages, preset?.disabled ?? []);
+  const filtered = filterStartup(messages, preset?.disabled ?? [], undefined, preview);
   const declared = new Set(filtered[0].toolsAdded?.map(tool => tool.name));
   const extensions = await extensionInventory(pi, ctx.cwd, agentDir,
     tools.filter(tool => declared.has(tool.name)), preset);

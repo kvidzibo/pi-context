@@ -8,6 +8,7 @@ import contextInspector from "../src/index.ts";
 import { createFooter } from "../src/footer.ts";
 import { instructionLibrary } from "../src/instructions.ts";
 import { parse } from "yaml";
+import { normalize } from "../src/normalize.ts";
 import { stripVTControlCharacters } from "node:util";
 import { Container, deleteKittyImage, getKeybindings, setCapabilities, ScrollView, stripTerminalSequences, TuiAltScreen, TuiMainScreen, visibleWidth, VStack, type Component, type Terminal, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { branches, filterStartup, flatten } from "../src/startup.ts";
@@ -163,6 +164,91 @@ test("one interactive startup entry uses the assigned preset and late tool regis
   assert.match(table, /Prompt context +≈ 0/);
   assert.match(table, /reload extensions/);
   assert.doesNotMatch(table, /skip|private|secret|Startup rules/);
+});
+
+async function exportedStartup(app: ReturnType<typeof setup>, output: string, name?: string) {
+  await app.command(name ? "export " + name : "export");
+  const notice = app.notices.at(-1)!;
+  const file = (await readdir(output)).find(file => notice.includes(file));
+  assert.ok(file && /-startup-.*\.normalized\.yml$/.test(file), notice);
+  const view = parse(await readFile(join(output, file), "utf8"));
+  assert.equal(view.format, "pi-context-normalized-v1");
+  assert.equal(view.request.preset, name ?? "Default");
+  return view.request;
+}
+
+test("earlier conditional guidance follows tool selection without replaying hooks or removing examples", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-context-conditional-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const app = setup(dir);
+  const output = join(dir, "output");
+  const tool = { name: "bash", description: "Run", sourceInfo: { path: "builtin:bash" }, exposure: "hidden" };
+  const content = "Use the CLI";
+  const hint = "<hint>\n" + content + "\n</hint>";
+  const customPrompt = "Example:\n" + hint;
+  const base = customPrompt + "\n\n<cwd>\n/project\n</cwd>";
+  app.ctx.getSystemPrompt = () => base;
+  app.ctx.getSystemPromptOptions = () => ({ cwd: "/project", customPrompt });
+  app.events.on("system-prompt:preview-v1", data => {
+    const { selectedTools, reply } = data as { selectedTools: string[]; reply(value: unknown): void };
+    if (selectedTools.includes("bash")) reply({ path: "/demo.ts", section: "hint", content });
+  });
+  app.tools.push(tool);
+  await app.emit("session_start");
+  app.folder(output);
+  app.choose(2);
+  await app.command();
+  const options = { selectedTools: ["bash"], customPrompt, sections: { hint: content } };
+  await app.emit("before_agent_start", { systemPrompt: base + "\n\n" + hint, systemPromptOptions: options });
+  assert.deepEqual(options.sections, { hint: content });
+  assert.ok(!Object.isFrozen(options.selectedTools));
+  for (const on of [true, false, true]) {
+    app.tools.length = 0;
+    if (on) app.tools.push(tool);
+    const expected = on ? base + "\n\n" + hint : base;
+    const index = app.menus.length;
+    app.previewKeys("\t");
+    await app.command();
+    assert.ok(app.menus[index + 1].includes("≈ " + Math.ceil(expected.length / 4) + " tokens"));
+    assert.deepEqual((await exportedStartup(app, output)).messages[0].content, normalize(expected));
+  }
+  assert.deepEqual(app.requests, []);
+});
+
+test("forced Startup restores only the system message in either order and keeps private details out of exports", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-context-forced-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const forced = "Drop\nForced instructions";
+  const system = { role: "system", content: "", sections: { preamble: "Structured original" }, timestamp: 2 };
+  const custom = { role: "custom", customType: "note", content: "Original note", details: "Private", timestamp: 1 };
+  const user = { role: "user", content: "Private history" };
+  const disabled = [branches([{ role: "system", content: forced }])[0].children[0].exclusion];
+  const preset = { name: "Lean", models: ["test/model"], rules: [], agents: "original", disabledExtensions: [], disabled };
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  for (const prefix of [[custom, system], [system, custom]]) {
+    const app = setup(dir);
+    await app.emit("session_start");
+    const systemPromptOptions = { forceSystemPrompt: forced };
+    await app.emit("before_agent_start", { systemPrompt: forced, systemPromptOptions });
+    assert.equal(systemPromptOptions.forceSystemPrompt, "Forced instructions");
+    const messages = [...prefix, user, custom];
+    assert.deepEqual((await app.emit("context_with_system", { messages })).messages, messages);
+    const snapshot = app.entries.find(entry => entry.type === "context-startup")!;
+    assert.deepEqual(snapshot.data, prefix.map(entry => entry === custom ? custom : { role: "system", content: forced, timestamp: 2 }));
+    const resumed = setup(dir, [snapshot]);
+    resumed.ctx.getSystemPromptOptions = () => ({ cwd: dir, forceSystemPrompt: forced });
+    await resumed.emit("session_start", { reason: "resume" });
+    for (const session of [app, resumed]) {
+      const output = join(dir, "output");
+      session.folder(output);
+      session.choose(2);
+      await session.command();
+      assert.deepEqual((await exportedStartup(session, output)).messages, [
+        { role: "system", content: forced, toolsAdded: [] },
+        { role: "custom", customType: "note", content: "Original note", timestamp: 1 },
+      ]);
+    }
+  }
 });
 
 test("extension section previews count once at startup and never enter the request or snapshot", async () => {
@@ -2267,16 +2353,7 @@ test("export projects a saved preset without changing the active preset, capture
   await app.command("export Short");
   assert.match(app.notices.at(-1)!, /Unknown preset/);
   assert.deepEqual(await readdir(output), []);
-  async function exported(name?: string) {
-    await app.command(name ? "export " + name : "export");
-    const notice = app.notices.at(-1)!;
-    const file = (await readdir(output)).find(file => notice.includes(file));
-    assert.ok(file && /-startup-.*\.normalized\.yml$/.test(file), notice);
-    const view = parse(await readFile(join(output, file), "utf8"));
-    assert.equal(view.format, "pi-context-normalized-v1");
-    assert.equal(view.request.preset, name ?? "Default");
-    return view.request;
-  }
+  const exported = (name?: string) => exportedStartup(app, output, name);
   const payload = await exported("Short lookup");
   assert.equal(payload.model, "test/model");
   assert.equal(payload.cwd, app.ctx.cwd);

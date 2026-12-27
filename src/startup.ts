@@ -14,7 +14,7 @@ export interface StartupMessage {
 }
 export interface PromptPreview {
   base: string;
-  sections: { path: string; raw: string }[];
+  sections: { path?: string; raw: string }[];
   guidelines: Map<string, string>;
 }
 export interface Branch {
@@ -66,8 +66,12 @@ export function textBranch(raw: string): Branch {
   return root;
 }
 
-function parseBranch(raw: string, source = "prompt", label = "system", depth = 0, preview?: PromptPreview): Branch {
-  const lines = (preview?.base ?? raw).match(/[^\n]*\n|[^\n]+$/g) ?? [];
+function branch(raw: string, source: string, label: string, children: Branch[] = []): Branch {
+  return { id: "", label, raw, source, exclusion: { source, text: raw, occurrence: 0, count: 1 }, children };
+}
+
+function parseBranch(raw: string, source = "prompt", label = "system", depth = 0): Branch {
+  const lines = raw.match(/[^\n]*\n|[^\n]+$/g) ?? [];
   const fences = fenceEnds(lines);
   // Missing terminators make source tags ambiguous (including literal opening
   // tags that would change wrapper balance). A seemingly closed fence can also
@@ -136,31 +140,17 @@ function parseBranch(raw: string, source = "prompt", label = "system", depth = 0
         child = parseBranch(body, childSource, name, depth + 1);
         child.raw = text;
         child.label = name;
-      } else child = { id: "", label: name, raw: text, source: childSource, exclusion: { source: childSource, text, occurrence: 0, count: 1 }, children: [] };
+      } else child = branch(text, childSource, name);
       children.push(child);
     }
     i = end;
   }
-  if (ambiguous && !preview?.sections.length) label = "Unsplit context (ambiguous source delimiters)";
-  // Explicit preview boundaries are known even if a heading or malformed
-  // fence in the base would otherwise absorb the following sections.
-  if (preview) {
-    if (ambiguous && preview.sections.length) children.push(parseBranch(preview.base));
-    const rules = children.find(child => child.source === "section:rules");
-    for (const rule of rules?.children ?? []) {
-      const path = preview.guidelines.get(rule.raw.trimEnd());
-      if (path) rule.previewPath = path;
-    }
-    for (const { path, raw } of preview.sections) {
-      const section = parseBranch(raw).children[0];
-      if (section) children.push({ ...section, previewPath: path });
-    }
-  }
+  if (ambiguous) label = "Unsplit context (ambiguous source delimiters)";
   // Only roots can fold an identical child. Nested bodies gain their wrapper
   // or heading above, so even a lone child needs its own selectable range.
   return depth === 0 && children.length === 1 && children[0].raw === raw && children[0].source === source
     ? { ...children[0], label }
-    : { id: "", label, raw, source, exclusion: { source, text: raw, occurrence: 0, count: 1 }, children };
+    : branch(raw, source, label, children);
 }
 
 // Parsed children begin on a line boundary, never in the suffix of a heading.
@@ -215,7 +205,46 @@ function assignExclusions(roots: Branch[]) {
 function promptParts(message: StartupMessage): string[] {
   const content = typeof message.content === "string" ? message.content : Array.isArray(message.content)
     ? message.content.filter((block) => block.type === "text").map((block) => block.text as string).join("\n") : "";
-  return [content, ...Object.values(message.sections ?? {}).filter((text): text is string => text !== null)].filter(Boolean);
+  const sections = Object.entries(message.sections ?? {}).filter((entry): entry is [string, string] => !!entry[1]);
+  // Projection sees Pi's rendered base through cwd, with a separate custom
+  // preamble. Keep that same grouping (including stock preamble line endings).
+  const cwd = sections.findIndex(([name]) => name === "cwd");
+  const start = sections[0]?.[0] === "preamble" && !message.sections?.tools ? 1 : 0;
+  const parts = sections.map(([, text]) => text);
+  if (cwd > start) parts.splice(start, cwd + 1 - start, parts.slice(start, cwd + 1).join("\n\n"));
+  return content ? [content, ...parts] : parts;
+}
+
+function previewParts(preview: PromptPreview) {
+  return [{ raw: preview.base, path: undefined }, ...preview.sections].filter(part => part.raw);
+}
+
+// A heading or malformed fence cannot consume the next known section.
+// Plain (including forced) text stays whole.
+function systemBranch(message: StartupMessage, preview?: PromptPreview) {
+  const parts = preview ? previewParts(preview) : promptParts(message).map(raw => ({ raw, path: undefined }));
+  const raw = parts.map(part => part.raw).join("\n\n");
+  const root = parts.length > 1 ? branch(raw, "prompt", "system:") : parseBranch(raw, "prompt", "system:");
+  if (parts.length > 1) {
+    for (const part of parts) {
+      // Keep a lone heading selectable, and ambiguous ranges unsplit.
+      const parsed = parseBranch(part.raw, "prompt", "system:", 1);
+      for (const child of parsed.children.length ? parsed.children : [parsed]) {
+        if (part.path) child.previewPath = part.path;
+        root.children.push(child);
+      }
+    }
+  } else if (parts[0]?.path) {
+    for (const child of root.children) child.previewPath = parts[0].path;
+  }
+  if (preview?.guidelines.size) {
+    const rules = root.children.find(child => child.source === "section:rules");
+    for (const rule of rules?.children ?? []) {
+      const path = preview.guidelines.get(rule.raw.trimEnd());
+      if (path) rule.previewPath = path;
+    }
+  }
+  return root;
 }
 
 function startupTrees(messages: StartupMessage[], preview?: PromptPreview, startup?: StartupMessage[]) {
@@ -226,11 +255,10 @@ function startupTrees(messages: StartupMessage[], preview?: PromptPreview, start
     if (message.role !== "system" && message.role !== "custom") continue;
     if (message.role === "custom" && startup && !startup.some(initial => initial.role === "custom" &&
       initial.customType === message.customType && initial.timestamp === message.timestamp)) continue;
-    const raw = promptParts(message).join("\n\n");
     const type = message.customType ?? "custom";
     const root = message.role === "system"
-      ? parseBranch(raw, "prompt", "system:", 0, index === 0 ? preview : undefined)
-      : parseBranch(raw, `message:${type}`, `message: ${quote(type)}`);
+      ? systemBranch(message, index === 0 ? preview : undefined)
+      : parseBranch(promptParts(message).join("\n\n"), `message:${type}`, `message: ${quote(type)}`);
     roots[index] = root;
     // Pi appends plain content, but a section patch replaces earlier guidance
     // by name, even when it precedes the first user message.
@@ -279,14 +307,18 @@ export function emptyToolSummary(node: Branch, off: Set<string>) {
 }
 
 /** Apply exact startup matches and system patches, never user/assistant/tool-result content. */
-export function filterStartup<T extends StartupMessage>(messages: T[], disabled: Exclusion[], startup?: StartupMessage[]): T[] {
+export function filterStartup<T extends StartupMessage>(messages: T[], disabled: Exclusion[], startup?: StartupMessage[], preview?: PromptPreview): T[] {
   if (!disabled.length) return messages;
   const keys = new Set(disabled.map(exclusionKey));
-  const roots = startupTrees(messages, undefined, startup);
+  const roots = startupTrees(messages, preview, startup);
   return messages.flatMap((message, index) => {
     // Later system patches reapply exclusions independently of the startup prefix.
-    const root = roots[index] ?? (message.role === "system" ? textBranch(promptParts(message).join("\n\n")) : undefined);
-    if (!root) return message;
+    let root = roots[index];
+    if (!root) {
+      if (message.role !== "system") return message;
+      root = systemBranch(message);
+      assignExclusions([root]);
+    }
     const ranges: [number, number][] = [];
     function visit(node: Branch, start: number) {
       if (keys.has(exclusionKey(node.exclusion)) || emptyToolSummary(node, keys)) {
@@ -311,7 +343,9 @@ export function filterStartup<T extends StartupMessage>(messages: T[], disabled:
       return output + text.slice(cursor);
     };
     let content = message.content;
-    if (typeof content === "string") content = filter(content);
+    if (typeof content === "string") content = index === 0 && preview
+      ? previewParts(preview).map(part => filter(part.raw)).filter(Boolean).join("\n\n")
+      : filter(content);
     else if (Array.isArray(content)) {
       const textBlocks = content.filter((block) => block.type === "text");
       if (textBlocks.map((block) => block.text).join("\n")) {
