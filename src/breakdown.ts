@@ -4,14 +4,15 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { terminalSafe } from "./capture.ts";
 import { overrideBadge } from "./layout.ts";
 import type { Exclusion } from "./preferences.ts";
-import { emptyToolSummary, exclusionKey, overrideCost, type Branch } from "./startup.ts";
+import { emptyToolSummary, exclusionKey, flatten, overrideCost, type Branch } from "./startup.ts";
 import { coreTool, startupSources, type Sources } from "./sources.ts";
 import { extensionName } from "./tree.ts";
 
 interface Row { label: string; tokens: number; tools?: number; override?: { delta: number }; pinned?: boolean }
 interface Cost { label: string; chars: number; tools?: number; overrideChars?: number }
 const BASE = "Base prompt & rules";
-const MODEL_RULES = "Model rules";
+// Extension names cannot contain control characters, so this key is never shared.
+const MODEL_RULES = "\0model_rules";
 const LIMIT = 8;
 export interface Breakdown { preset: string; extensions: Row[]; prompt: Row[]; pending: boolean }
 
@@ -19,6 +20,8 @@ export interface Breakdown { preset: string; extensions: Row[]; prompt: Row[]; p
 // Never use prompt text, headings, messages or tool schemas as session entry labels.
 export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclusion[], agentDir: string, replacement?: string, sources?: Sources, fileRules: string[] = []) {
   const ruleLines = new Set(fileRules.map(rule => "- " + rule));
+  // Custom prompts get a separate section; their own <rules> are not from rule files.
+  const ruleSection = flatten(roots).some(node => node.source === "section:model_rules") ? "section:model_rules" : "section:rules";
   const owners = startupSources(roots, sources);
   const off = new Set(disabled.map(exclusionKey));
   const byName = new Map(tools.map(tool => [tool.name, tool]));
@@ -37,7 +40,7 @@ export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclu
         const path = node.source.slice(5);
         label = dirname(path) === agentDir ? "Global " + basename(replacement ?? path) : "Project instructions";
       } else if (node.source === "section:skills") label = "Skills";
-      else if ((node.source === "section:rules" || node.source === "section:model_rules") && ruleLines.has(node.raw.trimEnd())) label = MODEL_RULES;
+      else if (node.source === ruleSection && ruleLines.has(node.raw.trimEnd())) label = MODEL_RULES;
     }
     const own = node.raw.length - node.children.reduce((sum, child) => sum + child.raw.length, 0);
     if (own) {
@@ -76,7 +79,8 @@ export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclu
   const spare = Math.ceil(chars / 4) - costs.reduce((sum, row) => sum + Math.floor(row.chars / 4), 0);
   const roundUp = new Set(costs.sort((a, b) => b.chars % 4 - a.chars % 4).slice(0, spare));
   const sorted = (rows: Map<string, Cost>): Row[] => [...rows.values()].sort((a, b) => b.chars - a.chars)
-    .map(row => ({ label: row.label, tools: row.tools, pinned: row === prompt.get(MODEL_RULES) || undefined, tokens: Math.floor(row.chars / 4) + Number(roundUp.has(row)),
+    .map(row => ({ ...(row.label === MODEL_RULES ? { label: "Model rules", pinned: true } : { label: row.label }), tools: row.tools,
+      tokens: Math.floor(row.chars / 4) + Number(roundUp.has(row)),
       override: row.overrideChars === undefined ? undefined : overrideCost(row.chars, row.chars - row.overrideChars) }));
   return { chars, instructions, declarations, messages, overridden, extensions: sorted(extensions), prompt: sorted(prompt) };
 }

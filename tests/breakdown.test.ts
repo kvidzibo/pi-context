@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { stripVTControlCharacters } from "node:util";
-import { createBashToolDefinition, createEditToolDefinition, createReadToolDefinition, createWriteToolDefinition, type ToolInfo } from "@earendil-works/pi-coding-agent";
+import { createBashToolDefinition, createEventBus, createEditToolDefinition, createReadToolDefinition, createWriteToolDefinition, type ToolInfo } from "@earendil-works/pi-coding-agent";
 import { applyDescriptions } from "../src/descriptions.ts";
-import { defaultPreset } from "../src/preferences.ts";
+import { defaultPreset, type Exclusion } from "../src/preferences.ts";
+import { contextSources } from "../src/sources.ts";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { renderBreakdown, startupCosts, type Breakdown } from "../src/breakdown.ts";
 import { branches, flatten } from "../src/startup.ts";
@@ -44,6 +45,22 @@ test("rule file bullets get their own row in standard and custom prompts without
     const off = flatten(roots).find(node => node.source === "section:" + section && node.raw === "- From file\n")!;
     assert.ok(!startupCosts(roots, [], [off.exclusion], "/agent", undefined, undefined, ["From file"]).prompt.some(r => r.label === "Model rules"));
   }
+});
+
+test("custom prompt rules and extensions named Model rules are not counted as rule files", () => {
+  const roots = branches([{ role: "system", content: "<rules>\n- Same\n</rules>\n\n<model_rules>\n- Same\n</model_rules>" },
+    { role: "custom", customType: "demo", content: "Extension message" }]);
+  const events = createEventBus();
+  events.on("context:sources-v1", data => (data as { reply(value: unknown): void }).reply({
+    id: "demo", name: "Model rules", path: "/demo.ts", messages: { demo: "Message" },
+  }));
+  const sources = contextSources(events);
+  const rows = (disabled: Exclusion[] = []) => startupCosts(roots, [], disabled, "/agent", undefined, sources, ["Same"])
+    .prompt.filter(row => row.label === "Model rules");
+  assert.deepEqual(rows().map(row => !!row.pinned).sort(), [false, true]);
+  assert.ok(rows().find(row => row.pinned)!.tokens <= 2);
+  const section = flatten(roots).find(node => node.source === "section:model_rules")!;
+  assert.deepEqual(rows([section.exclusion]).map(row => !!row.pinned), [false]);
 });
 
 test("model rules stay visible beyond the row limit", () => {
