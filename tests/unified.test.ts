@@ -47,6 +47,11 @@ test("model rules and replacement preview match injection, preserve project inst
   const report = await analyse([node.exclusion], { ...options, cwd: dir }, [], source);
   assert.equal((report[0].origins[0] as { path: string }).path, override);
   assert.equal(replacementSource(dir, p, branches([{ role: "system", content: prompt }])), undefined);
+  // An unterminated fence in a later file leaves one unsplit prompt, still holding the replacement.
+  const unsplit = branches([{ role: "system", content: preview.replace("\nStay\n", "\n```\nStay\n") }]);
+  assert.equal(flatten(unsplit).length, 1);
+  const whole = await analyse([unsplit[0].exclusion], { ...options, cwd: dir }, [], replacementSource(dir, p, unsplit));
+  assert.deepEqual(whole[0].origins.map(origin => "path" in origin && origin.path), [override]);
   const run = structuredClone(options);
   await start({ systemPromptOptions: run }, ctx);
   assert.equal(run.contextFiles[0].content, await readFile(override, "utf8"));

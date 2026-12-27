@@ -118,7 +118,9 @@ export function replacementSource(agentDir: string, profile: Profile, roots: Bra
   if (!file) return;
   const original = globalPath(agentDir);
   const wrapper = `<project_instructions path="${original}">\n${file.content}\n</project_instructions>`;
-  if (!flatten(roots).some(node => node.source === "file:" + original && node.raw === wrapper)) return;
+  // An ambiguous prompt has no file branches but can still contain the replacement.
+  if (!flatten(roots).some(node => node.source === "file:" + original ? node.raw === wrapper
+    : node.source === "prompt" && node.raw.includes(wrapper))) return;
   return { original, path: file.path, content: file.content };
 }
 

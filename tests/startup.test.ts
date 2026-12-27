@@ -179,20 +179,24 @@ test("fences opened on list marker lines stay opaque without disabling other exc
   for (const [first, indent, close] of [
     ["- ```md", "  ", "```"], ["* ~~~", "  ", "~~~~"], ["1. ```", "   ", "```"], ["10) ~~~md", "    ", "~~~"],
     ["  - ```", "    ", "```"], ["- 1. ```", "     ", "```"], ["-\t```", "\t", "```"], ["- ````", "  ", "````"], ["- ```", "", "```"],
+    ["- Parent\n    - ~~~sh", "      ", "~~~"], ["1. Parent\n\t- ```", "\t  ", "```"],
   ]) {
     const example = `${first}\n${indent}# Example\n${indent}<tag>\n${indent}${close}\n`;
     const body = `# Rules\n${example}# Next\nOmit\n`;
     const nodes = flatten(branches(wrap(body)));
     assert.deepEqual(nodes.filter(node => node.label.startsWith("heading:")).map(node => node.raw),
       [`# Rules\n${example}`, "# Next\nOmit\n"], first);
-    assert.ok(nodes.some(node => node.raw === example));
+    assert.ok(nodes.some(node => node.raw === example.replace(/^.*Parent\n/, "")), first);
     assert.deepEqual(filterStartup(wrap(body), [saved]), wrap(body.replace("Omit\n", "")));
     const view = JSON.stringify(normalize(wrap(body)[0].content + "\n\n<docs>\nRead\n</docs>"));
     assert.match(view, /"tag":"docs"/, first);
   }
   // Inline code is not a fence, so it cannot swallow the rest of the prompt.
-  const inline = "- ```npm test``` first\nOmit\n";
-  assert.deepEqual(filterStartup(wrap(inline), [saved]), wrap(inline.replace("Omit\n", "")));
+  // Neither is a marker in an indented example.
+  for (const line of ["- ```npm test``` first", "-\t\t~~~sh", "-     ```", "Text\n\n    - ```"]) {
+    const body = `${line}\n\n# Next\nOmit\n`;
+    assert.deepEqual(filterStartup(wrap(body), [saved]), wrap(body.replace("Omit\n", "")), line);
+  }
   const open = wrap("- ```\n  # Example\nOmit\n");
   assert.match(branches(open)[0].label, /ambiguous source delimiters/);
   assert.deepEqual(filterStartup(open, [saved]), open);

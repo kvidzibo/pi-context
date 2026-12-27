@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { stringify } from "yaml";
-import { openFence } from "./fence.ts";
+import { column, openFence } from "./fence.ts";
 import { normalize } from "./normalize.ts";
 import type { Exclusion } from "./preferences.ts";
 
@@ -46,13 +46,17 @@ function positions(text: string, part: string): number[] {
 function fenceEnds(lines: string[]): Map<number, { end: number; closed: boolean }> {
   const ends = new Map<number, { end: number; closed: boolean }>();
   for (let i = 0; i < lines.length; i++) {
-    const closes = openFence(lines[i]);
+    const closes = openFence(lines[i], true);
     if (!closes) continue;
+    // A deeply indented marker may be a plain example, so it must close before the indentation ends.
+    const indented = (line: string) => column(/^[ \t]*/.exec(line)![0]) > 3;
+    const nested = indented(lines[i]);
     let end = i + 1;
     let closed = false;
-    while (end < lines.length) {
+    while (end < lines.length && !(nested && lines[end].trim() && !indented(lines[end]))) {
       if (closes(lines[end++])) { closed = true; break; }
     }
+    if (nested && !closed) continue;
     ends.set(i, { end, closed });
     i = end - 1;
   }
