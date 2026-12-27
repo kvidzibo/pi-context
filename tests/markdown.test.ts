@@ -3,9 +3,25 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Lexer } from "marked";
 import { parse } from "yaml";
 import { saveRequest } from "../src/capture.ts";
 import { normalize } from "../src/normalize.ts";
+
+test("inline code in list rows needs only the final Markdown parse", (t) => {
+  const items = Array.from({ length: 250 }, (_, i) => `Check \`item-${i}\` in the report.`);
+  const lex = t.mock.method(Lexer, "lex");
+  assert.deepEqual(normalize(items.map(item => `- ${item}\n`).join("")), [{ items }]);
+  assert.equal(lex.mock.callCount(), 1);
+});
+
+test("inline code keeps embedded tags and JSON in the list but not past its wrapper", () => {
+  const source = '<wrapper>\n- Check `a`\n  {"key":"`b`"}\n  <tag>`c`</tag>\n- last `d`\n</wrapper>\n{"out":true}';
+  assert.deepEqual(normalize(source), { sections: [
+    { tag: "wrapper", content: [{ items: ['Check `a`\n{"key":"`b`"}\n<tag>`c`</tag>', 'last `d`'] }] },
+    { json: { out: true } },
+  ] });
+});
 
 const instructions = `# Generated agent instructions
 
