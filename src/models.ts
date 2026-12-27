@@ -8,7 +8,7 @@ import { defaultFolder, resolveRulesDir, saveFolder, type Folder } from "./confi
 import { loadProfile, type Profile } from "./profile.ts";
 import { matches } from "./rules.ts";
 import type { Item, Panel } from "./preview.ts";
-import { flatten, type Branch } from "./startup.ts";
+import { flatten, holdsFile, type Branch } from "./startup.ts";
 
 const globalPath = (agentDir: string) => join(agentDir, "AGENTS.md");
 
@@ -118,9 +118,7 @@ export function replacementSource(agentDir: string, profile: Profile, roots: Bra
   if (!file) return;
   const original = globalPath(agentDir);
   const wrapper = `<project_instructions path="${original}">\n${file.content}\n</project_instructions>`;
-  // An ambiguous prompt has no file branches but can still contain the replacement.
-  if (!flatten(roots).some(node => node.source === "file:" + original ? node.raw === wrapper
-    : node.source === "prompt" && node.raw.includes(wrapper))) return;
+  if (!holdsFile(flatten(roots), original, wrapper)) return;
   return { original, path: file.path, content: file.content };
 }
 

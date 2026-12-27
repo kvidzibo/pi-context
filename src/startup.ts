@@ -64,11 +64,10 @@ function fenceEnds(lines: string[]): Map<number, { end: number; closed: boolean 
 
 const unsplitLabel = "Unsplit context (ambiguous source delimiters)";
 
-/** Whether a non-file range holds this file wrapper itself, not a fenced quote of it. */
-export function holdsFile(text: string, path: string, wrapper: string) {
-  if (!text.includes(wrapper)) return false;
-  const root = textBranch(text);
-  return root.label === unsplitLabel || flatten([root]).some(node => node.source === "file:" + path && node.raw === wrapper);
+/** Whether parsed nodes hold this file wrapper itself, or an unsplit prompt containing it, not a quote of it. */
+export function holdsFile(nodes: Branch[], path: string, wrapper: string) {
+  return nodes.some(node => node.source === "file:" + path ? node.raw === wrapper
+    : node.source === "prompt" && node.label === unsplitLabel && node.raw.includes(wrapper));
 }
 
 /** Source-preserving reading tree. No YAML is ever converted back into instructions. */

@@ -7,7 +7,7 @@ export function column(indent: string, at = 0) {
  * `nested` also accepts list markers indented by four or more columns, which need a parent list to be fences. */
 export function openFence(line: string, nested = false): ((line: string) => boolean) | undefined {
   // Backticks in the info string make this inline code, not a fence.
-  const match = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}(?!.*`)|~{3,})/.exec(line);
+  const match = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}(?!`)(?!.*`)|~{3,})/.exec(line);
   if (!match) return;
   const [, prefix, marker] = match;
   // Text four or more columns past its container is an indented example, not a fence.

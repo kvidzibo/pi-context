@@ -52,6 +52,8 @@ test("model rules and replacement preview match injection, preserve project inst
   assert.equal(flatten(unsplit).length, 1);
   const whole = await analyse([unsplit[0].exclusion], { ...options, cwd: dir }, [], replacementSource(dir, p, unsplit));
   assert.deepEqual(whole[0].origins.map(origin => "path" in origin && origin.path), [override]);
+  const quoted = `Example\n~~~xml\n<project_instructions path="${path}">\n${await readFile(override, "utf8")}\n</project_instructions>\n~~~\n\n${prompt}`;
+  assert.equal(replacementSource(dir, p, branches([{ role: "system", content: quoted }])), undefined);
   const run = structuredClone(options);
   await start({ systemPromptOptions: run }, ctx);
   assert.equal(run.contextFiles[0].content, await readFile(override, "utf8"));

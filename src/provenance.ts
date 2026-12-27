@@ -1,7 +1,7 @@
 import { readFile, realpath } from "node:fs/promises";
 import type { BuildSystemPromptOptions, ToolInfo } from "@earendil-works/pi-coding-agent";
 import type { Exclusion } from "./preferences.ts";
-import { holdsFile } from "./startup.ts";
+import { flatten, holdsFile, textBranch } from "./startup.ts";
 
 /** Evidence, not guessed ownership. Read only files already supplied by Pi's resource metadata. */
 export async function analyse(disabled: Exclusion[], options: BuildSystemPromptOptions, tools: ToolInfo[],
@@ -14,12 +14,13 @@ export async function analyse(disabled: Exclusion[], options: BuildSystemPromptO
         : [{ status: "Tool registration unavailable; no file attribution inferred." }] };
     }
     const text = item.text.replace(/^<project_instructions[^>]*>\r?\n/, "").replace(/\r?\n<\/project_instructions>\s*$/, "");
+    // Matching text elsewhere is a coincidence. Only a whole prompt or context section can contain files.
+    const nodes = item.source === "prompt" || item.source === "section:project_context" ? flatten([textBranch(item.text)]) : undefined;
     const files = (options.contextFiles ?? []).flatMap(original => {
       const file = replacement?.original === original.path ? replacement : original;
-      // Matching text elsewhere is a coincidence. Only a whole prompt or context section can contain files.
-      if (item.source === "prompt" || item.source === "section:project_context") {
+      if (nodes) {
         const wrapper = `<project_instructions path="${original.path}">\n${file.content}\n</project_instructions>`;
-        return holdsFile(item.text, original.path, wrapper) ? [file] : [];
+        return holdsFile(nodes, original.path, wrapper) ? [file] : [];
       }
       if (item.source !== "file:" + original.path) return [];
       return file.content.includes(text.trim()) || (file.content.trim() && item.text.includes(file.content.trim())) ? [file] : [];
