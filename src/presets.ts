@@ -385,9 +385,6 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         panel.unsaved = dirty();
         if (draft.link) panel.banner = linkInfo(draftCatalog, draft)!.summary;
       }
-      if (nav.tab === "Instructions" && pi.getCommands().some(c => c.source === "extension" && c.name === "pi-model-rules")) {
-        panel.note = "Standalone pi-model-rules controls injection. Disable it and reload to use pi-context settings.";
-      }
       if (draft?.launchExtensions === "providers" && nav.tab === "Extensions") {
         panel.note = "Worker launches only load pi-context and the provider. Use --provider-extension for custom providers.";
       }

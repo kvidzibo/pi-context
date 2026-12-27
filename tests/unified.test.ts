@@ -26,10 +26,8 @@ test("model rules and replacement preview match injection, preserve project inst
   await writeFile(override, "# Project\n- New rule\n");
   await writeFile(join(dir, "model-rules", "gpt*.md"), "- First\n- Second");
   let start!: (event: any, ctx: any) => Promise<void>;
-  let legacy = false;
   const pi = {
     on: (_: string, fn: typeof start) => { start = fn; },
-    getCommands: () => legacy ? [{ name: "pi-model-rules", source: "extension" }] : [],
   } as unknown as ExtensionAPI;
   const preset = { name: "Automatic", rules: "auto" as const, agents: "auto", disabled: [], disabledExtensions: [], models: ["demo/gpt"] };
   modelRules(pi, dir, () => preset);
@@ -72,10 +70,6 @@ test("model rules and replacement preview match injection, preserve project inst
   const forced = { ...command, getSystemPromptOptions: () => ({ cwd: dir, forceSystemPrompt: "opaque" }) };
   assert.equal(provisionalPrompt(forced, dir, p), "opaque");
   assert.equal(provisionalPrompt({ ...event, getSystemPrompt: () => "opaque" }, dir, p), "opaque");
-  legacy = true;
-  const other = structuredClone(options);
-  await start({ systemPromptOptions: other }, ctx);
-  assert.deepEqual(other, options, "legacy hook applies the profile instead");
 });
 
 test("Startup exclusions agree with normalized export and Pi section messages across Markdown boundaries", async t => {

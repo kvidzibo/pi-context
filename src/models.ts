@@ -16,8 +16,6 @@ export function modelRules(pi: ExtensionAPI, agentDir: string, active: () => Pre
   basePrompt?: (event: BeforeAgentStartEvent) => void) {
   let reported: string | undefined;
   pi.on("before_agent_start", async (event, ctx) => {
-    // During migration the standalone extension still owns this hook.
-    if (pi.getCommands().some(command => command.source === "extension" && command.name === "pi-model-rules")) return;
     basePrompt?.(event);
     const preset = active();
     if (!preset) return;

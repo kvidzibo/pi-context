@@ -429,11 +429,10 @@ test("the first render includes newly discovered skills, then freezes the table 
   assert.doesNotMatch(app.savedText(), /Startup/);
 });
 
-test("startup table stays out of replacement sessions, quiet startup, non-TUI and legacy manager runs", async () => {
-  for (const reason of ["new", "reload", "fork", "resume", "quiet", "legacy", "rpc", "print", "json"]) {
+test("startup table stays out of replacement sessions, quiet startup and non-TUI runs", async () => {
+  for (const reason of ["new", "reload", "fork", "resume", "quiet", "rpc", "print", "json"]) {
     const app = setup();
     app.settings.quietStartup = reason === "quiet";
-    if (reason === "legacy") app.commands.push({ name: "pi-extensions", source: "extension" });
     if (["rpc", "print", "json"].includes(reason)) Object.assign(app.ctx, { mode: reason });
     await app.emit("session_start", { reason: ["new", "reload", "fork", "resume"].includes(reason) ? reason : "startup" });
     await app.emit("resources_discover", { reason: "startup" });
