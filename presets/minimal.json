@@ -61,6 +61,7 @@
     "development/smallest-correct-change/short",
     "development/inspect-the-implementation",
     "development/prefer-icons",
+    "development/consider-generic-solutions",
     "development/prefer-existing-patterns",
     "development/remove-unnecessary-code",
     "reasoning/compare-alternatives",
