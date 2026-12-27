@@ -381,6 +381,18 @@ Some providers, such as SDK bridges, expose no request payload. For those, captu
 
 At each turn's end, a display-only transcript entry lists saved paths. These entries never enter model context. Write errors are reported without blocking requests or claiming success.
 
+### Context change log
+
+To see when a model’s instructions or tools changed, read the numbered JSON files in `$PI_CODING_AGENT_DIR/context-log/` (normally `~/.pi/agent/context-log/`). Logging is automatic in every mode and starts with the first request after installing this version. Each model, preset and mode combination has its own folder. A file is added when a session’s first request differs from the latest file, or when its context changes later, whatever the cause: preset edits, rule files, the global AGENTS.md, extensions or Pi updates. A session already running with older context adds nothing until its own context changes.
+
+Each file has the time, model, preset, mode, session ID, working directory, the full `context`, and `changes`: the added and removed lines per prompt section or tool. `event` is `first` for a new combination, then `changed`. A changed part with no added or removed lines was reordered or differs only in blank lines. `part order` lists sections or tools that moved relative to each other. To list changes for one model:
+
+```bash
+jq -r 'select(.model == "provider/id" and .event == "changed") | [.time, .preset, .session, ([.changes[].part] | join(", "))] | @tsv' ~/.pi/agent/context-log/*/*.json | sort
+```
+
+The log reflects context after preset exclusions and description overrides. It leaves out conversation and extension messages, project instruction files outside the agent directory, working directories, six-character temporary-path suffixes that look random and launch time budgets, since these vary without the setup changing. A prompt forced by another extension is logged as is, including any project text it contains. If another extension rewrites the project instructions section, or a prompt containing them arrives as plain text, that part is omitted. Changes made by extensions loaded after pi-context are not visible.
+
 ### Output formats
 
 File names start with the local date and time, such as `20261128-184558-123-request-1a2b3c4d.normalized.yml`, so sorting by name follows local time.
@@ -395,6 +407,7 @@ Normalization is conservative, not a general document converter. Inline syntax, 
 
 - Files contain **unredacted** requests: prompts, tool output, secrets in context, and embedded images may be included. Files use mode `0600` and unique names. They are not automatically removed or size-limited; delete them when finished.
 - The startup snapshot and exclusions contain **unredacted** instructions and tool declarations. The snapshot is stored in session entries; presets and legacy exclusions contain the excluded text. Treat both as sensitive. Full captured requests are not retained in memory after saving; while capture is on, a copy of the current call's transcript is held until its request or the turn's end.
+- The context change log contains **unredacted** instruction and tool text. Files use mode `0600`. It is not size-limited; delete `context-log/` to reset it.
 - Exclusions are not a security boundary or a tool-execution permission system. They cannot erase prior requests, assistant recollections, provider-owned prompts, or text repeated in conversation. Compaction and other auxiliary model calls are outside the normal request hook.
 - The captured payload is the request body at this hook, not HTTP headers or proof of delivery. Later extensions can modify it; load this extension after request-transforming extensions for the closest view. SDK/provider transformations and remote prompt processing are outside its scope.
 - Retries appear separately only when the provider invokes the hook again. Separate delegate processes need their own loaded extension; this package does not aggregate them.

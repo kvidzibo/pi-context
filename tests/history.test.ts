@@ -1,0 +1,158 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { branches, filterStartup, flatten, type StartupMessage } from "../src/startup.ts";
+import { contextHistory as history, contextParts, type Origin } from "../src/history.ts";
+
+type Messages = Parameters<typeof contextParts>[0];
+const system = (sections: Record<string, string | null>, tools: string[] = []) => ({
+  role: "system", content: "", sections, timestamp: 1,
+  toolsAdded: tools.map(name => ({ name, description: "Run " + name, parameters: { type: "object" } })),
+}) as unknown as Messages[number];
+
+const contextHistory = (agentDir: string) => {
+  const record = history(agentDir);
+  return (messages: Messages, origin: Origin) => record(messages, origin, { files: [], filter: messages => messages });
+};
+
+async function setup(t: test.TestContext) {
+  const agentDir = await mkdtemp(join(tmpdir(), "pi-history-"));
+  t.after(() => rm(agentDir, { recursive: true, force: true }));
+  const directory = join(agentDir, "context-log");
+  const origin = { model: "test/a", preset: "Lean", mode: "tui", session: "one", cwd: "/work/a" };
+  const files = async () => (await readdir(directory, { recursive: true })).filter(name => name.includes(".")).sort();
+  // Ordered by model, then by change.
+  const log = async () => (await Promise.all((await files()).map(async name => JSON.parse(await readFile(join(directory, name), "utf8")))))
+    .sort((a, b) => a.model < b.model ? -1 : a.model > b.model ? 1 : 0);
+  return { agentDir, directory, origin, files, log };
+}
+
+test("logs changes and reverts across sessions, and patches within one", async t => {
+  const { agentDir, directory, origin, files, log } = await setup(t);
+  const a = system({ rules: "- Keep\n- Old" }, ["bash"]);
+  const b = system({ rules: "- Keep\n- New" }, ["bash"]);
+  const first = contextHistory(agentDir);
+  await first([a], origin);
+  await first([a], origin);
+  await contextHistory(agentDir)([a], { ...origin, session: "two", cwd: "/work/b" });
+  assert.equal((await log()).length, 1);
+  await contextHistory(agentDir)([b], { ...origin, session: "three" });
+  await first([a], origin);
+  assert.equal((await log()).length, 2, "an unchanged older session does not log a revert");
+  await contextHistory(agentDir)([a], { ...origin, session: "four" });
+  const session = contextHistory(agentDir);
+  await session([a], { ...origin, session: "five" });
+  await session([a, system({ rules: null, extra: "Hi" }, ["read"])], { ...origin, session: "five" });
+  await session([a], { ...origin, model: "test/b", session: "five" });
+  const entries = await log();
+  assert.deepEqual(entries.map(e => [e.event, e.session, e.model]), [
+    ["first", "one", "test/a"], ["changed", "three", "test/a"], ["changed", "four", "test/a"],
+    ["changed", "five", "test/a"], ["first", "five", "test/b"]]);
+  assert.deepEqual(entries[1].changes, [{ part: "rules", added: ["- New"], removed: ["- Old"] }]);
+  assert.deepEqual(entries[3].changes.map((c: { part: string }) => c.part), ["rules", "extra", "tool:read"]);
+  assert.deepEqual(entries[1].context.rules, "- Keep\n- New");
+  assert.equal((await stat(join(directory, (await files())[0]))).mode & 0o777, 0o600);
+});
+
+test("ignores text that varies by project or launch, but keeps global instructions", async t => {
+  const { agentDir } = await setup(t);
+  const wrap = (path: string, content: string) => `<project_instructions path="${path}">\n${content}\n</project_instructions>`;
+  const global = { path: join(agentDir, "AGENTS.md"), content: `Global\n${wrap("/work/a/AGENTS.md", "Example")}\nAfter example` };
+  const context = (cwd: string, id: string, seconds: number, files: { path: string; content: string }[], exclude?: (raw: string) => boolean) => {
+    const messages = [system({ cwd: `<cwd>\n${cwd}\n</cwd>`, rules: `Run ${tmpdir()}/pi-child-${id}/cli. ${seconds}s left at start.`,
+      project_context: `<project_context>\nProject-specific instructions and guidelines:\n\n${files.map(f => wrap(f.path, f.content)).join("\n\n")}\n</project_context>` })];
+    const disabled = exclude ? flatten(branches(messages as StartupMessage[])).filter(node => exclude(node.raw)).slice(0, 1).map(node => node.exclusion) : [];
+    assert.equal(disabled.length, exclude ? 1 : 0);
+    return contextParts(messages, agentDir, { files, filter: list => filterStartup(list, disabled) })!;
+  };
+  // A project file can quote closing tags, or the global file itself.
+  const local = (cwd: string) => ({ path: cwd + "/AGENTS.md", content: `Local\n${wrap(global.path, global.content)}\nLocal tail` });
+  assert.deepEqual(context("/work/a", "aB3dE6", 600, [local("/work/a")]), context("/work/b", "Zz9yX8", 599, [local("/work/b")]));
+  assert.deepEqual(Object.keys(context("/work/a", "aB3dE6", 600, [local("/work/a")])), ["rules"]);
+  const both = [global, local("/work/a")];
+  const shared = context("/work/a", "aB3dE6", 600, both);
+  assert.equal(shared.project_context, context("/work/a", "aB3dE6", 600, [global]).project_context);
+  assert.match(shared.project_context, /Global[\s\S]*Example[\s\S]*After example/);
+  assert.doesNotMatch(shared.project_context, /Local/);
+  const section = context("/work/a", "aB3dE6", 600, both, raw => raw.startsWith("<project_context>"));
+  assert.deepEqual(Object.keys(section), ["rules"]);
+  const line = context("/work/a", "aB3dE6", 600, both, raw => raw === "After example\n");
+  assert.match(line.project_context, /Global[\s\S]*Example/);
+  assert.doesNotMatch(line.project_context, /After example|Local/);
+});
+
+test("parallel sessions log one change once", async t => {
+  const { agentDir, origin, files } = await setup(t);
+  for (const rules of ["One", "Two"]) {
+    await Promise.all(Array.from({ length: 8 }, (_, i) =>
+      contextHistory(agentDir)([system({ rules })], { ...origin, session: String(i) })));
+  }
+  assert.deepEqual((await files()).map(name => name.split(/[\\/]/)[1]), ["000001.json", "000002.json"], "no temporary files remain");
+});
+
+test("retries after a failure and records removal of the last part", async t => {
+  const { agentDir, directory, origin, log } = await setup(t);
+  const record = contextHistory(agentDir);
+  const rules = system({ rules: "Only" });
+  await writeFile(directory, "blocked");
+  await assert.rejects(record([rules], origin));
+  await rm(directory);
+  await record([rules], origin);
+  await record([rules, system({ rules: null })], origin);
+  await record([rules], origin);
+  assert.deepEqual((await log()).map(e => [e.event, e.changes]), [
+    ["first", [{ part: "rules", added: ["Only"], removed: [] }]],
+    ["changed", [{ part: "rules", added: [], removed: ["Only"] }]],
+    ["changed", [{ part: "rules", added: ["Only"], removed: [] }]]]);
+});
+
+test("an empty baseline counts as first, and unusual section names are kept", async t => {
+  const { agentDir, origin, log } = await setup(t);
+  await contextHistory(agentDir)([system({ rules: "" })], origin);
+  await contextHistory(agentDir)([system({ constructor: "One", ["__proto__"]: "Two" })], origin);
+  assert.deepEqual((await log()).map(e => [e.event, e.changes]), [["first", []], ["changed", [
+    { part: "constructor", added: ["One"], removed: [] }, { part: "__proto__", added: ["Two"], removed: [] }]]]);
+});
+
+test("follows the preset's filtering of the whole prompt and later patches", async t => {
+  const { agentDir } = await setup(t);
+  const files = [{ path: join(agentDir, "AGENTS.md"), content: "Global" }, { path: "/work/AGENTS.md", content: "Local" }];
+  const blocks = files.map(f => `<project_instructions path="${f.path}">\n${f.content}\n</project_instructions>`);
+  const context = (...list: string[]) => `<project_context>\nProject-specific instructions and guidelines:\n\n${list.join("\n\n")}\n</project_context>`;
+  const head = system({ rules: "<rules>\nOld\n</rules>", docs: "<docs>\nDocs\n</docs>", project_context: context(...blocks) });
+  const disabled = [branches([head as StartupMessage])[0].exclusion];
+  const source = { files, filter: <T extends StartupMessage>(messages: T[]) => filterStartup(messages, disabled) };
+  assert.deepEqual(contextParts([head], agentDir, source), {});
+  assert.deepEqual(contextParts([head, system({ rules: "<rules>\nNew\n</rules>" })], agentDir, source), { rules: "<rules>\nNew\n</rules>" });
+  // Rewritten sections could repeat project text anywhere.
+  for (const [list, loaded] of [[[...blocks, blocks[1]], files], [blocks, files.slice(0, 1)]] as const) {
+    assert.deepEqual(contextParts([system({ project_context: context(...list) })], agentDir,
+      { files: [...loaded], filter: messages => messages }), {});
+  }
+  const identity = { files, filter: <T extends StartupMessage>(messages: T[]) => messages };
+  const retitled = context(...blocks).replace("Project-specific instructions and guidelines:", "Local");
+  assert.deepEqual(contextParts([system({ project_context: retitled })], agentDir, identity), {});
+  const plain = { role: "system", content: context(...blocks), timestamp: 1 } as Messages[number];
+  assert.deepEqual(contextParts([plain], agentDir, { ...identity, files: [] }), {});
+  // An exclusion saved without project files doesn't match this request, so its rules were sent.
+  const saved = [branches([system({ project_context: context(blocks[0]) }) as StartupMessage])[0].exclusion];
+  assert.deepEqual(contextParts([system({ project_context: context(...blocks) })], agentDir,
+    { files, filter: messages => filterStartup(messages, saved) }),
+    contextParts([system({ project_context: context(blocks[0]) })], agentDir, { ...identity, files: files.slice(0, 1) }));
+  const line = flatten(branches([system({ project_context: context(...blocks) }) as StartupMessage])).find(node => node.raw === "Local\n")!;
+  assert.match(contextParts([system({ project_context: context(...blocks) })], agentDir,
+    { files, filter: messages => filterStartup(messages, [...saved, line.exclusion]) })!.project_context, /Global/);
+  for (const name of ["source", "202601"]) {
+    const rules = `Read ${tmpdir()}/build-${name}`;
+    assert.deepEqual(contextParts([system({ rules })], agentDir, identity), { rules });
+  }
+});
+
+test("reordering sections is a change", async t => {
+  const { agentDir, origin, log } = await setup(t);
+  await contextHistory(agentDir)([system({ a: "A", b: "B" })], origin);
+  await contextHistory(agentDir)([system({ b: "B", a: "A" })], origin);
+  assert.deepEqual((await log())[1].changes, [{ part: "part order", added: ["b", "a"], removed: ["a", "b"] }]);
+});
