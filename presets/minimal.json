@@ -58,7 +58,7 @@
     }
   ],
   "bundledRules": [
-    "development/smallest-correct-change",
+    "development/smallest-correct-change/short",
     "development/inspect-the-implementation",
     "development/prefer-icons",
     "development/prefer-existing-patterns",
@@ -68,9 +68,7 @@
     "reasoning/weigh-feedback",
     "reasoning/verify-current-information",
     "communication/use-local-file-links",
-    "communication/number-questions",
-    "communication/progress-updates",
-    "communication/rule-drafting",
+    "communication/number-questions/short",
     "verification/complete-substantial-tasks",
     "verification/work-around-blockers",
     "verification/verify-in-the-intended-runtime",
