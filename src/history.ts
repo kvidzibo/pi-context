@@ -23,6 +23,9 @@ const temporary = new RegExp(`(${escape(tmpdir() + sep)}[\\w.-]*-)(?![a-z]{6}|\\
 
 const isGlobal = (path: string, agentDir: string) => resolve(path).startsWith(resolve(agentDir) + sep);
 
+const hasFile = (text: string, matches: (path: string) => boolean) =>
+  [...text.matchAll(/<project_instructions path="([^"]+)">/g)].some(([, path]) => matches(path));
+
 // Files can quote these tags, so only Pi's exact rendering is split. A section
 // rewritten by another extension is dropped rather than guessed at.
 function globalInstructions(section: string, files: Source["files"], agentDir: string) {
@@ -44,15 +47,18 @@ export function contextParts(messages: Messages, agentDir: string, { files, forc
   const original = getCurrentSystemMessage(messages)?.sections?.project_context;
   if (sections.project_context && original) {
     const project_context = globalInstructions(original, files, agentDir);
-    // Exclusions can match the shorter text by accident: reapply them only if they changed the original.
-    sections.project_context = sections.project_context === original ? project_context
-      : filter([{ role: "system", content: "", sections: { project_context } }])[0].sections?.project_context ?? "";
+    const sent = sections.project_context;
+    // Exclusions can match the shorter text by accident. Reapply them only if they changed the
+    // original, and never let them drop global files that were sent.
+    const filtered = sent === original ? project_context
+      : filter([{ role: "system", content: "", sections: { project_context } }])[0].sections?.project_context;
+    sections.project_context = filtered || (hasFile(sent, path => isGlobal(path, agentDir)) ? project_context : "");
   }
-  // A prompt rendered as plain text can't be split reliably.
-  const rendered = files.some(({ path }) => !isGlobal(path, agentDir) && (system.content as string).includes(`<project_instructions path="${path}">`));
+  // Pi sends sections. A prompt rendered as plain text can't be split reliably.
+  const rendered = hasFile(system.content as string, path => !isGlobal(path, agentDir));
   const parts: [string, string][] = [];
   const add = (name: string, raw: string) => {
-    const text = raw.replace(temporary, "$1*").replace(/\b\d+s left\b/g, "*s left").trim();
+    const text = raw.replace(temporary, "$1*").replace(/\b\d+s left at start\b/g, "*s left at start").trim();
     if (text) parts.push([name, text]);
   };
   // Section names have no spaces, so these keys cannot collide.
@@ -61,7 +67,7 @@ export function contextParts(messages: Messages, agentDir: string, { files, forc
     if (text && name !== "cwd") add(name, text);
   }
   for (const { name, description, parameters } of system.toolsAdded ?? []) {
-    add(`tool:${name}`, `${description}\n${JSON.stringify(parameters, null, 2)}`);
+    parts.push([`tool:${name}`, `${description}\n${JSON.stringify(parameters, null, 2)}`]);
   }
   return Object.fromEntries(parts);
 }

@@ -391,7 +391,7 @@ Each file has the time, model, preset, mode, session ID, working directory, the 
 jq -r 'select(.model == "provider/id" and .event == "changed") | [.time, .preset, .session, ([.changes[].part] | join(", "))] | @tsv' ~/.pi/agent/context-log/*/*.json | sort
 ```
 
-The log reflects context after preset exclusions and description overrides. It leaves out conversation and extension messages, project instruction files outside the agent directory, working directories, random temporary-path suffixes and remaining time budgets, since these vary without the setup changing. A prompt forced by another extension is logged as is, including any project text it contains. If another extension rewrites the project instructions section, or a prompt containing them arrives as plain text, that part is omitted. Changes made by extensions loaded after pi-context are not visible.
+The log reflects context after preset exclusions and description overrides. It leaves out conversation and extension messages, project instruction files outside the agent directory, working directories, six-character temporary-path suffixes that look random and launch time budgets, since these vary without the setup changing. A prompt forced by another extension is logged as is, including any project text it contains. If another extension rewrites the project instructions section, or a prompt containing them arrives as plain text, that part is omitted. Changes made by extensions loaded after pi-context are not visible.
 
 ### Output formats
 

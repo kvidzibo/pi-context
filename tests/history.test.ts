@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { branches, filterStartup, type StartupMessage } from "../src/startup.ts";
+import { branches, filterStartup, flatten, type StartupMessage } from "../src/startup.ts";
 import { contextHistory as history, contextParts, type Origin } from "../src/history.ts";
 
 type Messages = Parameters<typeof contextParts>[0];
@@ -61,10 +61,9 @@ test("ignores text that varies by project or launch, but keeps global instructio
   const wrap = (path: string, content: string) => `<project_instructions path="${path}">\n${content}\n</project_instructions>`;
   const global = { path: join(agentDir, "AGENTS.md"), content: `Global\n${wrap("/work/a/AGENTS.md", "Example")}\nAfter example` };
   const context = (cwd: string, id: string, seconds: number, files: { path: string; content: string }[], exclude?: (raw: string) => boolean) => {
-    const messages = [system({ cwd: `<cwd>\n${cwd}\n</cwd>`, rules: `Run ${tmpdir()}/pi-child-${id}/cli. ${seconds}s left.`,
+    const messages = [system({ cwd: `<cwd>\n${cwd}\n</cwd>`, rules: `Run ${tmpdir()}/pi-child-${id}/cli. ${seconds}s left at start.`,
       project_context: `<project_context>\nProject-specific instructions and guidelines:\n\n${files.map(f => wrap(f.path, f.content)).join("\n\n")}\n</project_context>` })];
-    const flat = (nodes: ReturnType<typeof branches>): typeof nodes => nodes.flatMap(node => [node, ...flat(node.children)]);
-    const disabled = exclude ? flat(branches(messages as StartupMessage[])).filter(node => exclude(node.raw)).slice(0, 1).map(node => node.exclusion) : [];
+    const disabled = exclude ? flatten(branches(messages as StartupMessage[])).filter(node => exclude(node.raw)).slice(0, 1).map(node => node.exclusion) : [];
     assert.equal(disabled.length, exclude ? 1 : 0);
     return contextParts(messages, agentDir, { files, filter: list => filterStartup(list, disabled) })!;
   };
@@ -136,12 +135,15 @@ test("follows the preset's filtering of the whole prompt and later patches", asy
   const retitled = context(...blocks).replace("Project-specific instructions and guidelines:", "Local");
   assert.deepEqual(contextParts([system({ project_context: retitled })], agentDir, identity), {});
   const plain = { role: "system", content: context(...blocks), timestamp: 1 } as Messages[number];
-  assert.deepEqual(contextParts([plain], agentDir, identity), {});
+  assert.deepEqual(contextParts([plain], agentDir, { ...identity, files: [] }), {});
   // An exclusion saved without project files doesn't match this request, so its rules were sent.
   const saved = [branches([system({ project_context: context(blocks[0]) }) as StartupMessage])[0].exclusion];
   assert.deepEqual(contextParts([system({ project_context: context(...blocks) })], agentDir,
     { files, filter: messages => filterStartup(messages, saved) }),
     contextParts([system({ project_context: context(blocks[0]) })], agentDir, { ...identity, files: files.slice(0, 1) }));
+  const line = flatten(branches([system({ project_context: context(...blocks) }) as StartupMessage])).find(node => node.raw === "Local\n")!;
+  assert.match(contextParts([system({ project_context: context(...blocks) })], agentDir,
+    { files, filter: messages => filterStartup(messages, [...saved, line.exclusion]) })!.project_context, /Global/);
   for (const name of ["source", "202601"]) {
     const rules = `Read ${tmpdir()}/build-${name}`;
     assert.deepEqual(contextParts([system({ rules })], agentDir, identity), { rules });
