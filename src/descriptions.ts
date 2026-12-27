@@ -5,12 +5,12 @@ import type { StartupMessage, StartupTool } from "./startup.ts";
 import { compactParameters } from "./parameters.ts";
 import { real } from "./reload.ts";
 
-// Filtered launches register the resolved entry; older overrides may name
-// its user-install symlink. Never transfer an override to a different target.
+// Filtered launches register the resolved entry, normal sessions may use
+// its symlink. An override can be edited or reset in either session.
 function matches(tool: ToolInfo, entry: DescriptionOverride) {
   const path = tool.sourceInfo.path;
   return entry.name === tool.name && (entry.source === path ||
-    (isAbsolute(path) && isAbsolute(entry.source) && real(entry.source) === path));
+    (isAbsolute(path) && isAbsolute(entry.source) && real(entry.source) === real(path)));
 }
 
 export function descriptionFor(tool: ToolInfo, entries: DescriptionOverride[]) {

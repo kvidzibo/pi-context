@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { appendFile, cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { bundledTexts, parseBundledRules } from "../src/instructions.ts";
 import { expandPreset, loadBundles, portablePreset } from "../src/bundles.ts";
 import { createAgentSession, createEventBus, DefaultResourceLoader, getDocsPath, ModelRuntime, SessionManager, SettingsManager,
-  type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+  type ExtensionAPI, type ExtensionCommandContext, type ToolInfo } from "@earendil-works/pi-coding-agent";
 import { defaultPreset, loadPreferences, savePreferences, validPresets, type Preset } from "../src/preferences.ts";
 import { readCatalog, saveCatalog } from "../src/catalog.ts";
 import { customize, editedLink, linkedSettings, overrideLabel, resolveLink, stored } from "../src/links.ts";
@@ -16,7 +16,7 @@ import { extensionsPanel } from "../src/extensions.ts";
 import { currentLoadout, reloadExtensions } from "../src/reload.ts";
 import { branches, filterStartup } from "../src/startup.ts";
 import { startupCosts } from "../src/breakdown.ts";
-import { declarationOverride } from "../src/descriptions.ts";
+import { declarationOverride, descriptionFor, setDescription } from "../src/descriptions.ts";
 import { projectedStartup } from "../src/projection.ts";
 import { startupPanel } from "../src/tree.ts";
 import { currentProfile, modelPanel, modelRules, provisionalPrompt, replacementSource } from "../src/models.ts";
@@ -1004,6 +1004,24 @@ test("allowlisted built-ins survive project overrides only when enabled in both 
   assert.equal(started, false);
 });
 
+test("description edits and resets follow a stable installation across filtered and normal sessions", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-description-link-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const alias = join(dir, "alias.ts"), entry = join(dir, "installed.ts");
+  await writeFile(entry, "");
+  await symlink(entry, alias);
+  const tool = (path: string) => ({ name: "lookup", sourceInfo: { path } }) as ToolInfo;
+  const filtered = tool(await realpath(alias)), normal = tool(alias), draft = preset();
+  setDescription(draft, filtered, "First");
+  assert.equal(descriptionFor(normal, draft.descriptions!), "First");
+  setDescription(draft, normal, "Second");
+  assert.equal(draft.descriptions?.length, 1);
+  assert.equal(descriptionFor(filtered, draft.descriptions!), "Second");
+  setDescription(draft, filtered, "Third");
+  setDescription(draft, normal);
+  assert.equal(draft.descriptions, undefined);
+});
+
 test("reload projects the enabled replacement or the restored core declaration exactly once", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-replacement-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -1055,6 +1073,14 @@ test("reload projects the enabled replacement or the restored core declaration e
       assert.equal(cost.overridden.get(name), draft && expected.sourceInfo.path);
     }
   }
+
+  session.setActiveToolsByName([]);
+  const ctx = session.extensionRunner.createCommandContext();
+  const pi = { ...resourceLoader.getExtensions().runtime, events };
+  const { tools, messages } = projectedStartup(pi, ctx, dir, await currentProfile(ctx, dir), undefined, loadout);
+  assert.deepEqual(selected, []);
+  assert.deepEqual(tools, []);
+  assert.deepEqual(messages[0].toolsAdded, []);
 });
 
 test("preset reload excludes whole factories, keeps other loaders unchanged, and restores after failure", async t => {

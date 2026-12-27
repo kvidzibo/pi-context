@@ -109,6 +109,8 @@ export function projectedStartup(pi: Registry, ctx: PromptContext, agentDir: str
   const effective = new Map<string, ToolInfo>();
   for (const tool of [...pi.getAllTools().filter(t => names.has(t.name)), ...omitted]) {
     const core = coreTool(tool.name, tool.sourceInfo);
+    // A shadowed core definition is only a fallback for an active name.
+    if (core && !names.has(tool.name)) continue;
     if (!core && allowed && !allowed(real(tool.sourceInfo.path))) continue;
     const current = effective.get(tool.name);
     if (!current || (!core && coreTool(current.name, current.sourceInfo))) effective.set(tool.name, tool);
