@@ -98,23 +98,35 @@ export function projectionBase(pi: Registry, event: BeforeAgentStartEvent) {
 function previewPrompt(pi: Registry, base: string, selectedTools: string[], custom: boolean,
   retained: string[], allowed?: (path: string) => boolean, preamble?: string) {
   const { previews, guidelines, removed } = contributions(pi, selectedTools, custom, allowed);
-  // A handler earlier in the chain may already have supplied its section
-  // in the saved base. Match only top-level wrappers, not examples in files.
+  // Pi appends hook sections (including our model rules) after cwd. Keep
+  // those boundaries even for providers that never reply to preview events.
+  const marker = "\n</cwd>";
+  const cwd = base.lastIndexOf(marker);
+  const end = cwd < 0 ? 0 : cwd + marker.length;
   let prompt = base;
-  if ([...previews.keys()].some(name => base.includes("<" + name + ">"))) {
-    // Pi puts custom sections after cwd. Earlier Markdown headings and
-    // unterminated fences must not swallow those structured sections.
-    const marker = "\n</cwd>";
-    const cwd = base.lastIndexOf(marker);
-    let cursor = cwd < 0 ? 0 : cwd + marker.length;
-    prompt = base.slice(0, cursor);
-    for (const child of textBranch(base.slice(cursor)).children) {
+  const sections: PromptPreview["sections"] = [];
+  if (end && end < base.length) {
+    const tail = base.slice(end);
+    const children = textBranch(tail).children;
+    // Split only a complete sequence of Pi wrappers, never arbitrary text.
+    if (children.every(child => child.source.startsWith("section:")) &&
+        children.map(child => "\n\n" + child.raw).join("") === tail) {
+      prompt = base.slice(0, end);
+      for (const child of children) {
+        if (!previews.has(child.source.slice(8))) sections.push({ raw: child.raw });
+      }
+    }
+  } else if (!end && [...previews.keys()].some(name => base.includes("<" + name + ">"))) {
+    // Older rendered prompts may lack cwd. Replace only top-level sections.
+    let cursor = 0;
+    prompt = "";
+    for (const child of textBranch(base).children) {
       const start = base.indexOf(child.raw, cursor);
-      const end = start + child.raw.length;
+      const next = start + child.raw.length;
       if (child.source.startsWith("section:") && previews.has(child.source.slice(8))) {
         prompt += base.slice(cursor, start).replace(/\n\n$/, "");
-      } else prompt += base.slice(cursor, end);
-      cursor = end;
+      } else prompt += base.slice(cursor, next);
+      cursor = next;
     }
     prompt += base.slice(cursor);
   }
@@ -125,18 +137,23 @@ function previewPrompt(pi: Registry, base: string, selectedTools: string[], cust
     for (const line of guidelines.keys()) removed.delete(line);
   }
   if (guidelines.size || removed.size) prompt = projectGuidelines(prompt, [...guidelines.keys()], removed);
-  const preview: PromptPreview = { base: prompt, sections: [], guidelines };
+  // Lifecycle contexts expose only the rendering. Pi always follows its
+  // custom preamble with the first of these built-in wrappers, ending in cwd.
+  if (custom && !preamble && end) {
+    const boundary = prompt.search(/\n\n<(?:addendum|project_context|skills|model|cwd)>\n/);
+    if (boundary > 0) preamble = prompt.slice(0, boundary);
+  }
+  const preview: PromptPreview = { base: prompt, sections, guidelines };
   if (preamble && prompt.startsWith(preamble + "\n\n")) {
     preview.base = preamble;
-    preview.sections.push({ raw: prompt.slice(preamble.length + 2) });
+    sections.unshift({ raw: prompt.slice(preamble.length + 2) });
   }
   for (const { path, section, content } of previews.values()) {
     if (allowed && !allowed(real(path))) continue;
-    const raw = wrapper(section, content);
-    preview.sections.push({ path, raw });
-    prompt += (prompt ? "\n\n" : "") + raw;
+    sections.push({ path, raw: wrapper(section, content) });
   }
-  return { prompt, preview: preview.sections.length || guidelines.size ? preview : undefined };
+  prompt = [preview.base, ...sections.map(section => section.raw)].filter(Boolean).join("\n\n");
+  return { prompt, preview: sections.length || guidelines.size ? preview : undefined };
 }
 
 export function projectedStartup(pi: Registry, ctx: PromptContext, agentDir: string, profile: Profile,

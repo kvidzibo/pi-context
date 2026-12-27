@@ -91,16 +91,23 @@ test("Startup exclusions agree with normalized export and Pi section messages ac
   const cwd = "<cwd>\n/project\n</cwd>";
   const user = { role: "user", content: hint };
   for (const preamble of ["Keep\n# Style\nBe brief", "Keep\n```\n<example>"]) {
-    const base = preamble + "\n\n" + cwd;
+    const project_context = '<project_context>\n<project_instructions path="/test.md">\n~~~\n<example>\n</project_instructions>\n</project_context>';
+    const earlier = "<earlier>\nPrior hook\n</earlier>";
+    const base = [preamble, project_context, cwd, earlier].join("\n\n");
     const ctx = { cwd: dir, getSystemPrompt: () => base, getSystemPromptOptions: () => ({ cwd: "/project", customPrompt: preamble }),
       sessionManager: { getBranch: () => [] } } as unknown as ExtensionCommandContext;
     const preset = defaultPreset();
-    const projected = projectedStartup(pi, ctx, dir, await currentProfile(ctx, dir), preset, {});
+    const profile = await currentProfile(ctx, dir);
+    const projected = projectedStartup(pi, ctx, dir, profile, preset, {});
     const roots = branches(projected.messages, undefined, projected.preview);
+    // Startup breakdown and footer lifecycle events lack getSystemPromptOptions.
+    const lifecycle = projectedStartup(pi, { ...ctx, getSystemPromptOptions: undefined }, dir, profile, preset, {});
+    assert.deepEqual(branches(lifecycle.messages, undefined, lifecycle.preview), roots);
     const panel = () => startupPanel(roots, [], preset.disabled, new Set(), () => {}, false);
-    const system = { role: "system", content: "", sections: { preamble, cwd, hint } };
+    const system = { role: "system", content: "", sections: { preamble, project_context, cwd, earlier, hint } };
     const cases = [
       ...(preamble.includes("# Style") ? [["# Style\nBe brief", "preamble"], ["Be brief", "preamble"]] : []),
+      [earlier, "earlier"], ["Prior hook\n", "earlier"],
       ["Try <placeholder>\n", "hint"], ["## Nested\nTry <placeholder>\nKeep\n", "hint"], [hint, "hint"],
     ];
     for (const [raw, key] of cases) {
@@ -108,9 +115,8 @@ test("Startup exclusions agree with normalized export and Pi section messages ac
       assert.ok(node, raw);
       preset.disabled = [node.exclusion];
       assert.equal(panel().startupChars, roots[0].raw.length - raw.length);
-      const expected = { ...system.sections };
-      if (key === "hint") expected.hint = hint.replace(raw, "");
-      else expected.preamble = preamble.replace(raw, "");
+      const expected: Record<string, string> = { ...system.sections };
+      expected[key] = expected[key].replace(raw, "");
       const request = filterStartup([system, user, system], preset.disabled);
       assert.deepEqual(request, [{ ...system, sections: expected }, user, { ...system, sections: expected }]);
       const exported = await startupContext(pi, ctx, dir, preset);
