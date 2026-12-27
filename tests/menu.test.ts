@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
-import { tmpdir } from "node:os";
+import { isAbsolute, join, relative } from "node:path";
+import { homedir, tmpdir } from "node:os";
 import { createEventBus, createCodemodeExtension, createReadToolDefinition, FooterComponent, initTheme, SessionManager, type AgentSession, type ExtensionAPI, type ExtensionCommandContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import contextInspector from "../src/index.ts";
 import { createFooter } from "../src/footer.ts";
@@ -2427,6 +2427,45 @@ test("export projects a saved preset without changing the active preset, capture
   assert.deepEqual(app.entries, original);
   assert.equal(app.requests.length, 0);
   assert.equal(app.bar(100), undefined);
+});
+
+test("equivalent agent directory forms apply the same global choices to Startup, requests and exports", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-agent-dir-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const global = { path: join(dir, "AGENTS.md"), content: "Global rules" };
+  const project = { path: join(dir, "project", "AGENTS.md"), content: "Project rules" };
+  const prompt = [global, project].map(f => `<project_instructions path="${f.path}">\n${f.content}\n</project_instructions>`).join("\n\n");
+  await mkdir(join(dir, "model-agents"));
+  await writeFile(join(dir, "model-agents", "other.md"), "Replacement rules");
+  for (const [agents, expected] of [["off", []], ["other.md", [{ ...global, content: "Replacement rules" }]]] as const) {
+    const preset = { name: "Choice", models: ["test/model"], agents, rules: [], disabled: [], disabledExtensions: [] };
+    await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+    for (const form of [dir, relative(process.cwd(), dir), "~/" + relative(homedir(), dir)]) {
+      const app = setup(form);
+      const options = () => ({ cwd: dir, contextFiles: structuredClone([global, project]) });
+      app.ctx.getSystemPrompt = () => prompt;
+      app.ctx.getSystemPromptOptions = options as unknown as typeof app.ctx.getSystemPromptOptions;
+      await app.emit("session_start");
+      const actual = options();
+      await app.emit("before_agent_start", { systemPrompt: prompt, systemPromptOptions: actual });
+      assert.deepEqual(actual.contextFiles, [...expected, project], form);
+
+      const output = join(dir, "output");
+      app.folder(output);
+      app.choose(2);
+      await app.command();
+      const exported = JSON.stringify(await exportedStartup(app, output, "Choice"));
+      app.menus.length = 0;
+      app.previewKeys("\x1b[B", "\r", "\t", "\t", "\x1b", "\x1b");
+      await app.command();
+      const startup = app.menus.filter(menu => menu.includes("[Startup]")).join("\n");
+      for (const text of [exported, startup]) {
+        assert.match(text, /Project rules/, form);
+        assert.doesNotMatch(text, /Global rules/, form);
+        assert.equal(text.includes("Replacement rules"), agents !== "off", form);
+      }
+    }
+  }
 });
 
 test("native menu cycles formats, defaults to a temporary directory, and resets per session", async (t) => {

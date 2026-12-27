@@ -20,7 +20,7 @@ import { DEFAULT_EDITOR, isEditor, loadPreferences, savePreferences } from "./pr
 const BAR = "pi-context-capture";
 
 export default function contextInspector(pi: ExtensionAPI) {
-  const agentDir = getAgentDir();
+  const agentDir = resolve(getAgentDir());
   const settingsPath = join(agentDir, "context-settings.json");
   const controls = startupControls(pi, settingsPath, agentDir);
   let menuOpen = false;

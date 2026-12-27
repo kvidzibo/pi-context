@@ -223,3 +223,31 @@ test("CLI exports startup YAML with only trusted, preset-enabled extensions", as
   }
   assert.equal(await readFile(file, "utf8"), saved);
 });
+
+test("CLI export treats relative, ~ and absolute agent directories alike", async t => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "context-agent-dir-")));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const agent = join(home, "agent"), cwd = join(home, "project");
+  await mkdir(join(agent, "model-agents"), { recursive: true });
+  await mkdir(cwd);
+  await writeFile(join(agent, "AGENTS.md"), "Global rules");
+  await writeFile(join(agent, "model-agents", "other.md"), "Replacement rules");
+  await writeFile(join(cwd, "AGENTS.md"), "Project rules");
+  const base = { models: [], rules: [], disabled: [], disabledExtensions: [] };
+  await writeFile(join(agent, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [
+    { ...base, name: "Off", agents: "off" }, { ...base, name: "Replace", agents: "other.md" },
+  ] }));
+  const run = (form: string, preset: string) => {
+    const result = spawnSync(process.execPath, [bin, "export", "--preset", preset], { cwd, timeout: 15000, encoding: "utf8",
+      env: { HOME: home, USERPROFILE: home, PATH: process.env.PATH, PI_CODING_AGENT_DIR: form, PI_PACKAGE_DIR: getPackageDir() } });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  for (const preset of ["Off", "Replace"]) {
+    const expected = run(agent, preset);
+    assert.match(expected, /Project rules/);
+    assert.doesNotMatch(expected, /Global rules/);
+    assert.equal(expected.includes("Replacement rules"), preset === "Replace");
+    for (const form of ["../agent", "~/agent"]) assert.equal(run(form, preset), expected, form);
+  }
+});

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import {
@@ -71,7 +71,7 @@ export async function exportContext(args: string[], extensionFactories: InlineEx
   }
   const ref = model === undefined ? undefined : /^([^/\s]+)\/(\S+)$/.exec(model);
   if (ref === null) throw new Error("Expected a provider/id model.");
-  const cwd = process.cwd(), agentDir = getAgentDir();
+  const cwd = process.cwd(), agentDir = resolve(getAgentDir());
   const { presets } = await readCatalog(join(agentDir, "context-settings.json"), agentDir);
   const name = requested ?? await choosePreset(presetNames(presets));
   if (name === undefined) return;
