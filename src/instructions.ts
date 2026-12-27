@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Preset } from "./preferences.ts";
@@ -22,8 +23,8 @@ export const globalProfile = (id: string) => globalProfiles.find(profile => prof
 
 // Like the rule library, use one snapshot per extension load. Never inject
 // different instructions from those fingerprinted for a linked preset.
-const profileTexts = new Map<string, string>();
 export function bundledProfileText(path: string) {
+  const { profileTexts } = instructionLibrary();
   if (!profileTexts.has(path)) profileTexts.set(path, readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
   return profileTexts.get(path)!;
 }
@@ -111,11 +112,30 @@ function loadLibrary() {
   const sections = groups.map(loadGroup);
   const rules = sections.flatMap(group => group.rules);
   if (new Set(rules.map(rule => rule.id)).size !== rules.length) throw new Error("Duplicate bundled rule ID");
-  return { groups: sections, rules, presets: loadPresetSources() };
+  return { groups: sections, rules, presets: loadPresetSources(), profileTexts: new Map<string, string>() };
 }
 
-let library: ReturnType<typeof loadLibrary> | undefined;
-export const instructionLibrary = () => library ??= loadLibrary();
+type Library = ReturnType<typeof loadLibrary>;
+let library: Library | undefined;
+const launching = new AsyncLocalStorage<Library>();
+export const instructionLibrary = () => launching.getStore() ?? (library ??= loadLibrary());
+
+// A child loads the files on disk, which can be newer than this session's
+// snapshot. Plan its launch from those without changing the session's own rules.
+export async function withCurrentLibrary<T, R>(read: () => Promise<T>, use: (value: T) => R | Promise<R>): Promise<R> {
+  let current: Library;
+  let value: T;
+  try {
+    current = loadLibrary();
+    value = await launching.run(current, read);
+  } catch (error) {
+    // An unrelated failure, such as invalid settings, also fails with this
+    // session's snapshot. Otherwise the new files need newer code than it has loaded.
+    await read();
+    throw new Error("Pi Context was updated; run /reload in this session and retry. " + error, { cause: error });
+  }
+  return launching.run(current, () => use(value));
+}
 
 // Startup exclusions match exact text. Keep the old ID and its single bullet
 // until the user changes one of the two policies, even when editing other rules.

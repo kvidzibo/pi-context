@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createEventBus, getPackageDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { loadBundles } from "../src/bundles.ts";
 import { bundledTexts } from "../src/instructions.ts";
@@ -416,4 +416,86 @@ test("filtered Pi startup runs only enabled user factories, before the first inp
     if (offline === undefined) delete process.env.PI_OFFLINE;
     else process.env.PI_OFFLINE = offline;
   }
+});
+
+test("an open parent launches children from the bundled files on disk after an update", async t => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "pi-updated-launch-")));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const self = join(dir, "extensions", "pi-context");
+  await mkdir(self, { recursive: true });
+  for (const name of ["index.ts", "package.json", "src", "instructions", "presets"]) {
+    await cp(fileURLToPath(new URL("../" + name, import.meta.url)), join(self, name), { recursive: true });
+  }
+  await symlink(fileURLToPath(new URL("../node_modules", import.meta.url)), join(self, "node_modules"), "junction");
+  const load = (name: string) => import(pathToFileURL(join(self, "src", name)).href);
+  const { instructionLibrary, bundledChoices }: typeof import("../src/instructions.ts") = await load("instructions.ts");
+  const { registerLauncher }: typeof import("../src/launch.ts") = await load("launch.ts");
+  const { localPresets, readCatalog }: typeof import("../src/catalog.ts") = await load("catalog.ts");
+
+  const settingsPath = join(dir, "context-settings.json");
+  const save = (overrides: object[] = []) => writeFile(settingsPath, JSON.stringify({ version: 1, disabled: [],
+    presets: [{ name: "Local worker", models: [], link: { bundle: "worker", approved: [], overrides } }] }));
+  await save();
+  const provider = join(dir, "provider.ts");
+  await writeFile(provider, promptProvider);
+  const events = createEventBus();
+  registerLauncher({ events, getCommands: () => [] } as unknown as ExtensionAPI, dir,
+    async () => localPresets(await readCatalog(settingsPath, dir)), () => undefined);
+  type Plan = NonNullable<Awaited<ReturnType<typeof launchPlan>>>;
+  const launch = () => new Promise<Plan>((resolve, reject) => events.emit("pi-context:launch-v2", {
+    preset: "Local worker", model: "fixture/review", cwd: dir, reply: (plan: Promise<Plan>) => plan.then(resolve, reject),
+  }));
+  const child = (planned: string, extensions = ["-e", join(self, "index.ts")]) => spawnSync(process.execPath, [
+    join(getPackageDir(), "dist", "bundle", "cli.js"), "--offline", "--print", "--no-session", "--no-context-files",
+    "--no-extensions", "-e", join(self, "src", "verify.ts"), ...extensions, "-e", provider,
+    "--provider", "fixture", "--model", "review", "probe"], {
+    cwd: dir, timeout: 15000, encoding: "utf8", env: { HOME: dir, PATH: process.env.PATH, PI_CODING_AGENT_DIR: dir,
+      PI_PACKAGE_DIR: getPackageDir(), PI_CONTEXT_PRESET: "Local worker", PI_CONTEXT_FINGERPRINT: planned },
+  });
+
+  const before = await launch();
+  const session = instructionLibrary();
+  // Update the preset and its rules together, as a release does.
+  const rules = join(self, "instructions", "worker.md");
+  const source = await readFile(rules, "utf8");
+  await writeFile(rules, source.trimEnd() + "\n- **Updated**: Follow the updated worker rule. <!-- id:updated -->\n");
+  const worker = join(self, "presets", "worker.json");
+  const preset = await readFile(worker, "utf8");
+  const bundle = JSON.parse(preset);
+  await writeFile(worker, JSON.stringify({ ...bundle, bundledRules: [...bundle.bundledRules, "worker/updated"] }));
+
+  const updated = await launch();
+  assert.notEqual(updated.fingerprint, before.fingerprint);
+  assert.ok(updated.ruleIds.includes("worker/updated"));
+  // The open session keeps the rules it started with.
+  assert.equal(instructionLibrary(), session);
+  assert.deepEqual(bundledChoices(["worker/updated"]), []);
+  const accepted = child(updated.fingerprint);
+  assert.equal(accepted.status, 0, accepted.stderr);
+  const { prompt } = JSON.parse(accepted.stdout);
+  assert.match(prompt, /Follow the updated worker rule\./);
+  for (const id of before.ruleIds) assert.ok(prompt.includes(bundledChoices([id])[0].text), id);
+
+  const rejected = (result: ReturnType<typeof child>) => {
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /Context preset changed or pi-context did not load.*\/reload/);
+    assert.equal(result.stdout, "");
+  };
+  rejected(child(before.fingerprint));
+  rejected(child(updated.fingerprint, []));
+  await save([{ kind: "rule", id: "worker/updated", value: null }]);
+  rejected(child(updated.fingerprint));
+  await save();
+
+  // Stop before spawning when this session's code cannot read the new files.
+  await writeFile(worker, JSON.stringify({ ...bundle, futureSetting: true }));
+  await assert.rejects(launch(), /Pi Context was updated; run \/reload/);
+  await writeFile(rules, "- **Future**: A format this session cannot parse.\n");
+  await assert.rejects(launch(), /Pi Context was updated; run \/reload/);
+  // Unrelated failures keep their own message, even after a readable update.
+  await writeFile(rules, source.replace("Report changed files", "List changed files"));
+  await writeFile(worker, preset);
+  await launch();
+  await writeFile(settingsPath, "{");
+  await assert.rejects(launch(), SyntaxError);
 });
