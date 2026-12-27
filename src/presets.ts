@@ -113,6 +113,8 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
   const folds = new Set<string>();
   const saved = (catalog = draftCatalog) => catalog.presets.find(p => p.name === draft?.name);
   const dirty = () => !!draft && !isDeepStrictEqual(draft, saved());
+  // Reopening a refreshed row should pick up external edits unless we'd lose local ones.
+  const resume = (catalog: Catalog, p?: Preset) => p?.name === draft?.name && (catalog === draftCatalog || dirty());
   const discard = async () => !dirty() || await confirmAction(ctx,
     `Discard changes to ${draft!.name}?\nThe saved settings will not change.`, "Discard changes", "Keep editing");
   async function askName(catalog: Catalog, title: string) {
@@ -126,7 +128,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
   async function edit(catalog: Catalog, preset?: Preset, copy?: "Customize" | "Duplicate") {
     const linked = copy === "Customize";
     if (copy && preset && catalog.bundles.has(preset.name) && !await confirmBundle(ctx, preset, copy)) return;
-    if (!copy && preset?.name === draft?.name) { nav.tab = "Startup"; return; }
+    if (!copy && resume(catalog, preset)) { nav.tab = "Startup"; return; }
     const name = copy ? await askName(catalog, preset ? `${copy} ${preset.name} · ${linked ? "name your linked copy" : "assignments stay with the original"}`
       : "New preset · start from Default") : undefined;
     if ((copy && !name) || !await discard()) return;
@@ -141,6 +143,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     delete nav.selected.Startup;
   }
   async function save() {
+    if (!draft) draftCatalog = controls.catalog; // Default has no draft until Save as.
     const previous = saved();
     const value = draft ?? defaultPreset();
     const name = draft?.name ?? await askName(draftCatalog, "Save a named copy · Default stays unchanged");
@@ -216,7 +219,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
   }
   async function manage(catalog: Catalog, id?: string) {
     const p = catalog.presets.find(item => "preset:" + item.name === id);
-    const target = id === "save" || (p && draft?.name === p.name) ? draft : p;
+    const target = id === "save" || (p && resume(catalog, p)) ? draft : p;
     const source = target === draft ? draftCatalog : catalog;
     const info = target && linkInfo(source, target);
     const bundled = p && catalog.bundles.has(p.name);

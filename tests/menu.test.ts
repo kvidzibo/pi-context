@@ -957,7 +957,8 @@ for (const linked of [false, true]) {
       await app.emit("model_select");
       return "read";
     };
-    app.previewKeys("\r", ...fromEnd(1), ...fromEnd(0), "\x13");
+    // Reopening a dirty linked draft must not adopt the refreshed revision either.
+    app.previewKeys("\r", ...fromEnd(1), ...fromEnd(0), ...(linked ? ["\x1b", "\r"] : []), "\x13");
     await app.command();
     assert.match(app.notices.at(-1)!, /changed in another session/);
     assert.equal(await readFile(path, "utf8"), updated);
@@ -965,7 +966,27 @@ for (const linked of [false, true]) {
   });
 }
 
-test("successive saves use the last saved catalog even across model selection", async t => {
+test("saving a named copy from Default uses the refreshed catalog", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-save-default-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const app = setup(dir);
+  await app.emit("session_start");
+  const external = { name: "A", models: ["test/other"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  app.ctx.ui.input = async () => {
+    await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [external] }));
+    await app.emit("model_select");
+    app.ctx.ui.input = async () => "New";
+    return undefined;
+  };
+  app.previewKeys("\r", "\x13", "\x1b", "\r", "\x13");
+  await app.command();
+  const [original, copy] = (await loadPreferences(path)).presets!;
+  assert.deepEqual(original, external);
+  assert.equal(copy?.name, "New");
+});
+
+test("reopening a clean preset uses refreshed settings and successive saves advance the draft revision", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-save-draft-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "context-settings.json");
@@ -973,16 +994,23 @@ test("successive saves use the last saved catalog even across model selection", 
   await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
   const app = setup(dir);
   await app.emit("session_start");
+  const external = { ...preset, models: ["test/model", "test/other"], launchTools: ["bash"] };
   const tools = ["read", "grep"];
   app.ctx.ui.input = async () => {
+    await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [external] }));
     await app.emit("model_select");
-    return tools.shift();
+    app.ctx.ui.input = async title => {
+      assert.ok(title.includes(`Launch tools · ${tools.length === 2 ? "bash" : "read"}`));
+      await app.emit("model_select");
+      return tools.shift();
+    };
+    return undefined;
   };
-  const edit = ["\r", ...fromEnd(0), "\x13"];
-  app.previewKeys(...edit, ...edit);
+  const edit = ["\r", ...fromEnd(0)];
+  app.previewKeys(...edit, "\x1b", ...edit, "\x13", ...edit, "\x13");
   await app.command();
   assert.deepEqual(app.notices, ["Saved A.", "Saved A."]);
-  assert.deepEqual((await loadPreferences(path)).presets, [{ ...preset, launchTools: ["grep"] }]);
+  assert.deepEqual((await loadPreferences(path)).presets, [{ ...external, launchTools: ["grep"] }]);
 });
 
 test("Startup edits launch tools in a named draft and blank restores Pi defaults", async t => {
