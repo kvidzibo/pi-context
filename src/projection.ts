@@ -1,12 +1,11 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, ToolInfo } from "@earendil-works/pi-coding-agent";
-import { reserved } from "./sources.ts";
+import { coreTool, reserved } from "./sources.ts";
 import { applyDescriptions } from "./descriptions.ts";
 import { extensionInventory } from "./extensions.ts";
 import { currentProfile, customPrompt, projectGuidelines, provisionalPrompt, type PromptContext } from "./models.ts";
 import type { Preset } from "./preferences.ts";
 import type { Profile } from "./profile.ts";
 import { extensionAllowed, real } from "./reload.ts";
-import { coreTool } from "./tree.ts";
 import { filterStartup, textBranch, type PromptPreview, type StartupMessage } from "./startup.ts";
 
 export const modelKey = (model: ExtensionContext["model"]) => model ? model.provider + "/" + model.id : "";
@@ -103,14 +102,21 @@ function previewPrompt(pi: Registry, base: string, selectedTools: string[], cust
 
 export function projectedStartup(pi: Registry, ctx: PromptContext, agentDir: string, profile: Profile,
   preset: Preset | undefined, { base, forced, snapshot, omitted = [] }: SessionSources) {
-  const active = pi.getActiveTools();
-  const names = new Set(active);
+  const names = new Set(pi.getActiveTools());
   const allowed = preset?.allowedExtensions || preset?.disabledExtensions.length ? extensionAllowed(preset) : undefined;
-  const selected = [...pi.getAllTools().filter(t => names.has(t.name)), ...omitted]
-    .filter(t => !allowed || coreTool(t.name, t.sourceInfo) || allowed(real(t.sourceInfo.path)));
+  // Pi registers by name: an enabled extension replaces the core definition.
+  // Prefer live metadata to remembered declarations at the same priority.
+  const effective = new Map<string, ToolInfo>();
+  for (const tool of [...pi.getAllTools().filter(t => names.has(t.name)), ...omitted]) {
+    const core = coreTool(tool.name, tool.sourceInfo);
+    if (!core && allowed && !allowed(real(tool.sourceInfo.path))) continue;
+    const current = effective.get(tool.name);
+    if (!current || (!core && coreTool(current.name, current.sourceInfo))) effective.set(tool.name, tool);
+  }
+  const selected = [...effective.values()];
   // Hidden tools can still be called via Codemode and affect prompt guidance.
-  const included = new Set(selected.map(t => t.name));
-  const selectedTools = [...active, ...omitted.map(t => t.name)].filter(name => included.has(name));
+  for (const name of effective.keys()) names.add(name);
+  const selectedTools = [...names].filter(name => effective.has(name));
   const options = ctx.getSystemPromptOptions?.();
   const text = provisionalPrompt(ctx, agentDir, profile, base, options);
   // A forced prompt is opaque and can already include unwrapped guidance.

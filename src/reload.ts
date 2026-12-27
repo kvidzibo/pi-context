@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { DefaultPackageManager, DefaultResourceLoader, type ExtensionAPI, type ExtensionCommandContext, type ToolInfo } from "@earendil-works/pi-coding-agent";
 import type { Preset } from "./preferences.ts";
 import { loadToggles } from "./toggle.ts";
+import { coreTool } from "./sources.ts";
 
 export function real(path: string) {
   if (path.startsWith("builtin:")) return path;
@@ -44,7 +45,8 @@ export function currentLoadout(): Loadout {
   return (DefaultResourceLoader.prototype.reload as ScopedReload)[handoff]?.getStore() ?? { disabled: [], unavailable: [], omitted: [] };
 }
 
-export async function reloadExtensions(ctx: ExtensionCommandContext, pi: ExtensionAPI, preset: Preset | undefined, previous: Loadout, agentDir: string) {
+export async function reloadExtensions(ctx: ExtensionCommandContext, pi: Pick<ExtensionAPI, "getActiveTools" | "getAllTools" | "getCommands">,
+  preset: Preset | undefined, previous: Loadout, agentDir: string) {
   // Pi marks even a redundant +builtin:foo as project-scoped. Require the
   // user's own settings to enable it too. Resolve before ctx.reload() shuts
   // down the extension runtime so invalid settings can't leave it unusable.
@@ -90,14 +92,19 @@ export async function reloadExtensions(ctx: ExtensionCommandContext, pi: Extensi
     try {
       await original.apply(this, args);
       // Explicit -e paths can still win. Check the actual loaded set.
-      const loaded = new Set(this.getExtensions().extensions.map(e => real(e.resolvedPath)));
+      const { extensions } = this.getExtensions();
+      const loaded = new Set(extensions.map(e => real(e.resolvedPath)));
       for (const path of loaded) suppressed.delete(path);
       loadout.unavailable = disabled.filter(path => !loaded.has(path) && !suppressed.has(path));
       if (allowlist && [...loaded].every(path => self.has(path) || allowed(path))) {
         loadout.allowed = allowlist;
       }
       loadout.disabled = [...suppressed];
-      loadout.omitted = tools.filter(t => suppressed.has(real(t.sourceInfo.path)));
+      // Re-enabling a replacement hides the restored core definition from getAllTools().
+      // Keep that observed fallback for projections that exclude the replacement again.
+      loadout.omitted = tools.filter(t => coreTool(t.name, t.sourceInfo)
+        ? extensions.some(e => e.tools.has(t.name))
+        : suppressed.has(real(t.sourceInfo.path)));
     } finally {
       Reflect.deleteProperty(manager, "resolve");
     }

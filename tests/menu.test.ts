@@ -1381,6 +1381,41 @@ test("Presets and Live distinguish branch-first input from startup estimates and
   assert.match(app.menus.at(-1)!, /First request · 2,110 input tokens \(incl. 0 cache read · 0 cache write\)/);
 });
 
+test("analysis and confirmed edits use registered tool evidence, not overlapping instructions", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-tool-evidence-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const read = { name: "read", description: "Read files", parameters: { type: "object" } };
+  const [tool] = branches([{ role: "system", content: "", toolsAdded: [read] }]);
+  const guideline = "Check the result";
+  const generated = { path: join(dir, "AGENTS.md"), content: "Generated example: " + tool.raw };
+  await writeFile(generated.path, generated.content);
+  const disabled = [tool.exclusion,
+    { source: "section:rules", text: "- " + guideline, occurrence: 0, count: 1 },
+    { source: "file:" + generated.path, text: generated.content, occurrence: 0, count: 1 }];
+  const preset = { name: "Trim", models: ["test/model"], rules: [], agents: "original", disabled, disabledExtensions: [] };
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  const app = setup(dir);
+  const sourceInfo = { path: "builtin:read" };
+  app.tools.push({ ...read, sourceInfo, promptGuidelines: [guideline] });
+  app.ctx.getSystemPromptOptions = () => ({ cwd: dir, contextFiles: [
+    generated,
+    { path: join(dir, "CLAUDE.md"), content: "read" },
+  ] });
+  await app.emit("session_start");
+  app.action(0);
+  await app.command();
+  const analysis = parse(app.entries.at(-1)!.data.report);
+  assert.deepEqual(analysis[0].origins, [{ tool: "read", ...sourceInfo }]);
+  assert.equal(analysis[0].startupMatch, "exact");
+  assert.deepEqual(analysis[1].origins, [{ tool: "read", ...sourceInfo, status: "matching tool guideline" }]);
+  assert.equal(analysis[2].origins[0].path, generated.path);
+  assert.match(analysis[2].origins[0].warning, /Generated file/);
+  app.confirm(true);
+  app.action(1);
+  await app.command();
+  assert.equal(app.requests[0], removalRequest(analysis));
+});
+
 test("edit a preset tool description, project its cost and override only matching request declarations", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-description-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

@@ -1,8 +1,8 @@
 import { basename, dirname } from "node:path";
-import type { SourceInfo, ToolInfo } from "@earendil-works/pi-coding-agent";
-import { launchToolNames, type Exclusion, type Preset } from "./preferences.ts";
+import type { ToolInfo } from "@earendil-works/pi-coding-agent";
+import type { Exclusion, Preset } from "./preferences.ts";
 import { tokens, type Item, type Panel } from "./preview.ts";
-import { startupSources, type Owner, type Sources } from "./sources.ts";
+import { coreTool, startupSources, type Owner, type Sources } from "./sources.ts";
 import { emptyToolSummary, exclusionKey, overrideCost, type Branch } from "./startup.ts";
 
 export function extensionName(path: string) {
@@ -10,10 +10,6 @@ export function extensionName(path: string) {
   if (!/^index\.[cm]?[jt]s$/.test(file)) return file.replace(/\.[cm]?[jt]s$/, "");
   const parent = dirname(path);
   return basename(parent) === "src" ? basename(dirname(parent)) : basename(parent);
-}
-
-export function coreTool(name: string, source: SourceInfo) {
-  return source.path === "builtin:" + name && launchToolNames.includes(name);
 }
 
 function title(node: Branch): string {

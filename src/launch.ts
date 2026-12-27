@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { DefaultPackageManager, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { DefaultPackageManager, SettingsManager, type ExtensionAPI, type ResolvedResource } from "@earendil-works/pi-coding-agent";
 import { launchPreset, presetNames } from "./catalog.ts";
 import { bundledChoices } from "./instructions.ts";
 import type { Preset } from "./preferences.ts";
@@ -28,6 +29,13 @@ interface LaunchRequest {
 // linked overrides, rather than silently mixing two concurrent revisions.
 export function fingerprint(preset: Preset) {
   return createHash("sha256").update(JSON.stringify(preset)).digest("hex");
+}
+
+// Explicit paths bypass discovery at consumption. Pass the identity we check,
+// never the mutable discovery alias or an unresolved filesystem path.
+export function userExtensionPaths(resources: ResolvedResource[]) {
+  return resources.filter(r => r.enabled && r.metadata.scope === "user")
+    .map(({ path }) => path.startsWith("builtin:") ? path : realpathSync(path));
 }
 
 // Extension factories can register providers dynamically. Don't run them to
@@ -77,18 +85,14 @@ export async function launchPlan({ preset: name, model, cwd, providerExtensions 
   // extensions would still be absent from an already-built explicit list.
   const resources = await manager.resolve(async () => "error");
   const allowed = extensionAllowed(preset);
-  const extensions = resources.extensions
-    .filter(r => r.enabled && r.metadata.scope === "user")
-    .map(r => r.path)
-    .filter(path => {
-      const key = real(path);
-      if (isSelf(key)) return true;
-      if (!allowed(key)) return false;
-      if (path.startsWith("builtin:")) return !isolated || (provider === "llama.cpp" && path === "builtin:llama.cpp");
-      return !isolated || required.delete(key);
-    });
+  const extensions = userExtensionPaths(resources.extensions).filter(path => {
+    if (isSelf(path)) return true;
+    if (!allowed(path)) return false;
+    if (path.startsWith("builtin:")) return !isolated || (provider === "llama.cpp" && path === "builtin:llama.cpp");
+    return !isolated || required.delete(path);
+  });
   if (required.size) throw new Error("Provider extension not enabled at user scope or excluded by preset: " + [...required].join(", "));
-  if (!extensions.some(path => isSelf(real(path)))) {
+  if (!extensions.some(isSelf)) {
     throw new Error("Filtered launches require pi-context enabled in user settings.");
   }
   return { ...result, extensions };

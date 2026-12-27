@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { bundledTexts, parseBundledRules } from "../src/instructions.ts";
 import { expandPreset, loadBundles, portablePreset } from "../src/bundles.ts";
-import { DefaultResourceLoader, getDocsPath, SettingsManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, createEventBus, DefaultResourceLoader, getDocsPath, ModelRuntime, SessionManager, SettingsManager,
+  type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { defaultPreset, loadPreferences, savePreferences, validPresets, type Preset } from "../src/preferences.ts";
 import { readCatalog, saveCatalog } from "../src/catalog.ts";
 import { customize, editedLink, linkedSettings, overrideLabel, resolveLink, stored } from "../src/links.ts";
@@ -15,6 +16,8 @@ import { extensionsPanel } from "../src/extensions.ts";
 import { currentLoadout, reloadExtensions } from "../src/reload.ts";
 import { branches, filterStartup } from "../src/startup.ts";
 import { startupCosts } from "../src/breakdown.ts";
+import { declarationOverride } from "../src/descriptions.ts";
+import { projectedStartup } from "../src/projection.ts";
 import { startupPanel } from "../src/tree.ts";
 import { currentProfile, modelPanel, modelRules, provisionalPrompt, replacementSource } from "../src/models.ts";
 
@@ -999,6 +1002,59 @@ test("allowlisted built-ins survive project overrides only when enabled in both 
   ctx.reload = async () => { started = true; await loader.reload(); };
   await assert.rejects(reloadExtensions(ctx, pi, draft, currentLoadout(), agentDir));
   assert.equal(started, false);
+});
+
+test("reload projects the enabled replacement or the restored core declaration exactly once", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-replacement-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const extensions = join(dir, "extensions");
+  await mkdir(extensions);
+  await writeFile(join(extensions, "self.ts"), 'export default pi => pi.registerCommand("pi-context", { handler() {} });');
+  const path = join(extensions, "replacement.ts");
+  await writeFile(path, `export default pi => pi.registerTool({
+    name: "read", label: "Read", description: "Replacement", parameters: { type: "object", properties: { key: { type: "string" } } },
+    execute: async () => ({ content: [], details: {} })
+  });`);
+  const settingsManager = SettingsManager.inMemory(), events = createEventBus();
+  const resourceLoader = new DefaultResourceLoader({ cwd: dir, agentDir: dir, settingsManager, eventBus: events });
+  const modelRuntime = await ModelRuntime.create({ authPath: join(dir, "auth.json"), modelsPath: null, modelsStorePath: join(dir, "models-store.json") });
+  await resourceLoader.reload();
+  const { session } = await createAgentSession({ cwd: dir, agentDir: dir, resourceLoader, modelRuntime, settingsManager,
+    sessionManager: SessionManager.inMemory(dir), tools: ["read"] });
+  t.after(() => session.dispose());
+  await session.bindExtensions({});
+  const read = () => session.getAllTools().find(t => t.name === "read")!;
+  const replacement = read();
+  assert.equal(replacement.sourceInfo.path, path);
+  const descriptions = [{ name: "read", source: path, text: "Custom" }, { name: "read", source: "builtin:read", text: "Core" }];
+  const enabled = { ...preset(), allowedExtensions: [path], descriptions };
+  const disabled = { ...preset(), disabledExtensions: [path], descriptions };
+  let selected: string[] = [];
+  events.on("system-prompt:preview-v1", data => { selected = (data as { selectedTools: string[] }).selectedTools; });
+  let loadout = currentLoadout();
+  let builtin: typeof replacement;
+  for (const target of [disabled, disabled, enabled, undefined, disabled, undefined]) {
+    const ctx = session.extensionRunner.createCommandContext();
+    ctx.reload = async () => { await session.reload(); loadout = currentLoadout(); };
+    await reloadExtensions(ctx, resourceLoader.getExtensions().runtime, target, loadout, dir);
+    if (target === disabled) builtin = read();
+    assert.equal(read().sourceInfo.path, target === disabled ? "builtin:read" : path);
+    const fresh = session.extensionRunner.createCommandContext();
+    const pi = { ...resourceLoader.getExtensions().runtime, events };
+    for (const draft of [undefined, enabled, disabled]) {
+      const expected = draft === disabled ? builtin! : replacement;
+      const { name, description, parameters } = expected;
+      const { messages, tools } = projectedStartup(pi, fresh, dir, await currentProfile(fresh, dir, draft), draft, loadout);
+      assert.deepEqual(selected, ["read"]);
+      assert.deepEqual(tools.map(t => t.sourceInfo.path), [expected.sourceInfo.path]);
+      assert.deepEqual(messages[0].toolsAdded, [{ name, description, parameters }]);
+      const roots = branches(messages, declarationOverride(tools, draft));
+      const cost = startupCosts(roots, tools, [], dir);
+      const text = draft === disabled ? "Core" : draft ? "Custom" : description;
+      assert.equal(cost.declarations, JSON.stringify({ name, description: text, parameters }).length);
+      assert.equal(cost.overridden.get(name), draft && expected.sourceInfo.path);
+    }
+  }
 });
 
 test("preset reload excludes whole factories, keeps other loaders unchanged, and restores after failure", async t => {

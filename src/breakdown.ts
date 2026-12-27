@@ -5,8 +5,8 @@ import { terminalSafe } from "./capture.ts";
 import { overrideBadge } from "./layout.ts";
 import type { Exclusion } from "./preferences.ts";
 import { emptyToolSummary, exclusionKey, overrideCost, type Branch } from "./startup.ts";
-import { startupSources, type Sources } from "./sources.ts";
-import { coreTool, extensionName } from "./tree.ts";
+import { coreTool, startupSources, type Sources } from "./sources.ts";
+import { extensionName } from "./tree.ts";
 
 interface Row { label: string; tokens: number; tools?: number; override?: { delta: number } }
 interface Cost { label: string; chars: number; tools?: number; overrideChars?: number }

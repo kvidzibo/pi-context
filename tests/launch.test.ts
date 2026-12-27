@@ -173,7 +173,9 @@ test("Named launch sends reviewer rules to its provider without parent tools", a
         parameters: { type: "object", properties: {} }, execute: async () => {} });
     }`);
   const provider = join(extensions, "provider.ts");
-  await writeFile(provider, promptProvider);
+  const installed = join(dir, "installed.ts");
+  await writeFile(installed, promptProvider);
+  await symlink(installed, provider);
   const bundledModels = { worker: ["fixture/review"] };
   const presets = [{ name: "Audit copy", models: [], link: { bundle: "reviewer", approved: [], overrides: [] } }];
   await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], bundledModels, presets }));
@@ -185,6 +187,15 @@ test("Named launch sends reviewer rules to its provider without parent tools", a
   });
   assert.equal(plan.status, 0, plan.stderr);
   const output = JSON.parse(plan.stdout);
+  // Change both user aliases after approval but before Pi resolves the CLI arguments.
+  await rm(provider);
+  await symlink(parent, provider);
+  const self = join(extensions, "pi-context");
+  await rm(self);
+  const other = join(dir, "other");
+  await mkdir(other);
+  await writeFile(join(other, "index.ts"), await readFile(parent));
+  await symlink(other, self, "junction");
   const result = spawnSync(process.execPath, [join(getPackageDir(), "dist", "bundle", "cli.js"),
     "--offline", "--print", "--no-session", "--no-context-files", "--no-builtin-tools", "--provider", "fixture",
     "--model", "review", "--system-prompt", "Review pinned changes.", ...output.args, "probe"], {
@@ -320,7 +331,9 @@ test("filtered Pi startup runs only enabled user factories, before the first inp
     await writeFile(path, 'import {writeFileSync} from "node:fs"; export default () => writeFileSync("unexpected", "ran");');
   }
   const kept = join(extensions, "keep.ts");
-  await writeFile(kept, `export default pi => pi.on("input", () => {
+  const installed = join(dir, "installed.ts");
+  await symlink(installed, kept);
+  await writeFile(installed, `export default pi => pi.on("input", () => {
     pi.events.emit("pi-context:active-v1", {reply: id => console.log("preset=" + id)});
     console.log("codemode=" + pi.getAllTools().some(t => t.name === "codemode"));
     return {action:"handled"};
@@ -337,6 +350,8 @@ test("filtered Pi startup runs only enabled user factories, before the first inp
   const result = await plan;
   assert.ok(result.extensions.includes("builtin:codemode"));
   for (const path of [disabled, off, local, "builtin:mcp"]) assert.ok(!result.extensions.includes(path), path);
+  await rm(kept);
+  await symlink(disabled, kept);
   const cli = join(getPackageDir(), "dist", "bundle", "cli.js");
   const { stdout, stderr, status } = spawnSync(process.execPath, [
     cli, "--offline", "--print", "--no-session", "--no-extensions",
@@ -350,6 +365,8 @@ test("filtered Pi startup runs only enabled user factories, before the first inp
   await assert.rejects(readFile(join(dir, "unexpected")), { code: "ENOENT" });
   assert.equal(await readFile(join(agent, "settings.json"), "utf8"), settings);
 
+  await rm(kept);
+  await symlink(installed, kept);
   // No running parent or event listener: resolve from saved user settings.
   const resolve = spawnSync(process.execPath, [fileURLToPath(new URL("../bin/pi-context.js", import.meta.url)),
     "launch", "--preset", "Worker"], {
