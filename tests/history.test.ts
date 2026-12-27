@@ -166,6 +166,25 @@ test("masks any name directly inside a temporary directory, in sections and tool
   assert.equal((await log()).length, 2, "other paths are still logged");
   const parts = (rules: string) => contextParts([system({ rules })], agentDir, { files: [], filter: messages => messages });
   assert.deepEqual(parts("Use worktrees under `/tmp`. See /tmp/a/b"), { rules: "Use worktrees under `/tmp`. See /tmp/*/b" });
+  assert.deepEqual(parts("cc -I/tmp/a1/include -v /data:/tmp/cache:ro ./tmp/a ${HOME}/tmp/b"),
+    { rules: "cc -I/tmp/*/include -v /data:/tmp/*:ro ./tmp/a ${HOME}/tmp/b" });
+});
+
+test("masks escaped Windows temporary paths in tool schemas", async t => {
+  const saved = process.env.TMPDIR;
+  t.after(() => { if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved; });
+  // Node reads TEMP on Windows.
+  if (process.platform === "win32") return t.skip("uses TMPDIR");
+  process.env.TMPDIR = "C:\\Temp";
+  const url = "../src/history.ts?windows";
+  const { contextParts: windows } = await import(url) as { contextParts: typeof contextParts };
+  const tool = (name: string) => {
+    const message = system({}, ["run"]);
+    (message as unknown as { toolsAdded: { parameters: unknown }[] }).toolsAdded[0].parameters = { description: `Logs: C:\\Temp\\${name}\\log` };
+    return windows([message], "/agent", { files: [], filter: messages => messages })!["tool:run"];
+  };
+  assert.equal(tool("run-123"), tool("run-456"));
+  assert.match(tool("run-123"), /Temp\\\\\*\\\\log/);
 });
 
 test("reordering sections is a change", async t => {

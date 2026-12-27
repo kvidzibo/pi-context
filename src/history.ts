@@ -19,7 +19,9 @@ export interface Change { part: string; added: string[]; removed: string[] }
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Names directly inside a temporary directory usually change on every launch, whatever
 // their format. Some extensions use /tmp even when TMPDIR points elsewhere.
-const temporary = new RegExp(`(?<![\\w.~-])((?:${escape(tmpdir())}|/tmp)[\\\\/])[^\\s\\\\/"'\`<>|;,()]+`, "g");
+// A flag can be attached (-I/tmp/x), but project/tmp/x is another directory. JSON doubles backslashes.
+const root = tmpdir().split(/[\\/]+/).map(escape).join("[\\\\/]+");
+const temporary = new RegExp(`(?<=^|[^\\w.~*})-]|(?<!\\S)-[A-Za-z])((?:${root}|/tmp)[\\\\/]+)[\\w.*-]+`, "g");
 const stable = (text: string) => text.replace(temporary, "$1*").replace(/\b\d+s left at start\b/g, "*s left at start").trim();
 
 const isGlobal = (path: string, agentDir: string) => resolve(path).startsWith(resolve(agentDir) + sep);
