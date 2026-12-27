@@ -1,0 +1,69 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { contextHistory, contextParts } from "../src/history.ts";
+
+type Messages = Parameters<typeof contextParts>[0];
+const system = (sections: Record<string, string | null>, tools: string[] = []) => ({
+  role: "system", content: "", sections, timestamp: 1,
+  toolsAdded: tools.map(name => ({ name, description: "Run " + name, parameters: { type: "object" } })),
+}) as unknown as Messages[number];
+
+async function setup(t: test.TestContext) {
+  const agentDir = await mkdtemp(join(tmpdir(), "pi-history-"));
+  t.after(() => rm(agentDir, { recursive: true, force: true }));
+  const directory = join(agentDir, "context-log");
+  const origin = { model: "test/a", preset: "Lean", mode: "tui", session: "one", cwd: "/work/a" };
+  const log = async () => (await readFile(join(directory, "changes.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
+  return { agentDir, directory, origin, log };
+}
+
+test("logs changes and reverts across sessions, and patches within one", async t => {
+  const { agentDir, directory, origin, log } = await setup(t);
+  const a = system({ rules: "- Keep\n- Old" }, ["bash"]);
+  const b = system({ rules: "- Keep\n- New" }, ["bash"]);
+  const first = contextHistory(agentDir);
+  await first([a], origin);
+  await first([a], origin);
+  await contextHistory(agentDir)([a], { ...origin, session: "two", cwd: "/work/b" });
+  assert.equal((await log()).length, 1);
+  await contextHistory(agentDir)([b], { ...origin, session: "three" });
+  await first([a], origin);
+  assert.equal((await log()).length, 2, "an unchanged older session does not log a revert");
+  await contextHistory(agentDir)([a], { ...origin, session: "four" });
+  const session = contextHistory(agentDir);
+  await session([a], { ...origin, session: "five" });
+  await session([a, system({ rules: null, extra: "Hi" }, ["read"])], { ...origin, session: "five" });
+  await session([a], { ...origin, model: "test/b", session: "five" });
+  const entries = await log();
+  assert.deepEqual(entries.map(e => [e.event, e.session, e.model]), [
+    ["first", "one", "test/a"], ["changed", "three", "test/a"], ["changed", "four", "test/a"],
+    ["changed", "five", "test/a"], ["first", "five", "test/b"]]);
+  assert.deepEqual(entries[1].changes, [{ part: "rules", added: ["- New"], removed: ["- Old"] }]);
+  assert.deepEqual(entries[3].changes.map((c: { part: string }) => c.part), ["rules", "extra", "tool:read"]);
+  assert.equal((await stat(join(directory, "changes.jsonl"))).mode & 0o777, 0o600);
+});
+
+test("ignores text that varies by project or launch, but keeps global instructions", async t => {
+  const { agentDir } = await setup(t);
+  const file = (path: string, text: string) => `<project_instructions path="${path}">\n${text}\n</project_instructions>\n`;
+  const parts = (cwd: string, id: string, seconds: number, extra = "") => contextParts([system({
+    cwd: `<cwd>\n${cwd}\n</cwd>`, rules: `Run ${tmpdir()}/pi-child-${id}/cli. ${seconds}s left.`,
+    project_context: `<project_context>\n${extra}${file(cwd + "/AGENTS.md", cwd)}</project_context>`,
+  })], agentDir);
+  assert.deepEqual(parts("/work/a", "aB3dE6", 600), parts("/work/b", "Zz9yX8", 599));
+  assert.deepEqual(Object.keys(parts("/work/a", "aB3dE6", 600)), ["rules"]);
+  const shared = parts("/work/a", "aB3dE6", 600, file(join(agentDir, "AGENTS.md"), "Global")).project_context;
+  assert.match(shared, /Global/);
+  assert.doesNotMatch(shared, /work/);
+});
+
+test("parallel sessions log one change once", async t => {
+  const { agentDir, directory, origin, log } = await setup(t);
+  await Promise.all(Array.from({ length: 8 }, (_, i) =>
+    contextHistory(agentDir)([system({ rules: "Same" })], { ...origin, session: String(i) })));
+  assert.equal((await log()).length, 1);
+  assert.equal((await readdir(directory)).length, 2, "no locks or temporary files remain");
+});

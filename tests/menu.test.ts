@@ -66,7 +66,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     getSystemPrompt: () => "Startup rules\n",
     getSystemPromptOptions: () => ({ cwd: tmpdir() }),
     getContextUsage: () => undefined,
-    sessionManager: { buildSessionProjection: () => ({ messages: [] }), getLeafId: () => String(entries.length), getBranch: () => entries.map(({ type, data }) => ({ type: "custom", customType: type, data })) },
+    sessionManager: { getSessionId: () => "session", buildSessionProjection: () => ({ messages: [] }), getLeafId: () => String(entries.length), getBranch: () => entries.map(({ type, data }) => ({ type: "custom", customType: type, data })) },
     ui: {
       theme: { fg: (_color: string, text: string) => text },
       setStatus(key: string, text?: string) {
@@ -2039,6 +2039,32 @@ test("shutdown cancels a pending first-request recount before it projects with a
   assert.deepEqual((await pending).messages, messages);
   assert.deepEqual(app.notices, []);
   assert.equal(loads, 2);
+});
+
+test("the change log records filtered context, and a log failure never blocks requests", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-history-hook-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const messages = [{ role: "system", content: "Drop\nKeep\n", timestamp: 1 }];
+  const disabled = [branches(messages)[0].children[0].exclusion];
+  const preset = { name: "Lean", models: ["test/model"], rules: [], agents: "original", disabledExtensions: [], disabled };
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  const app = setup(dir);
+  await app.emit("session_start");
+  await app.emit("context_with_system", { messages });
+  const { time, ...entry } = JSON.parse(await readFile(join(dir, "context-log", "changes.jsonl"), "utf8"));
+  assert.ok(Date.parse(time));
+  assert.deepEqual(entry, { event: "first", model: "test/model", preset: "Lean", mode: "tui", session: "session", cwd: tmpdir(),
+    changes: [{ part: "prompt", added: ["Keep"], removed: [] }] });
+
+  await rm(join(dir, "context-log"), { recursive: true });
+  await writeFile(join(dir, "context-log"), "not a folder");
+  const failing = setup(dir);
+  await failing.emit("session_start");
+  for (const content of ["One", "Two"]) {
+    const next = [{ role: "system", content, timestamp: 1 }];
+    assert.deepEqual((await failing.emit("context_with_system", { messages: next })).messages, next);
+  }
+  assert.equal(failing.notices.filter(notice => notice.includes("Could not log context changes")).length, 1);
 });
 
 test("late footer saves cannot restart a shutdown watcher or access a stale context", async t => {
