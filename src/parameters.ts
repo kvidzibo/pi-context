@@ -13,7 +13,7 @@ function schemas(compact: boolean) {
     })],
     ["bash", object(["command"], {
       command: string(compact ? undefined : "Shell command to execute"),
-      timeout: number(compact ? "Seconds; no default." : "Timeout in seconds (optional, no default timeout)"),
+      timeout: number(compact ? "Seconds; set for long commands (default may be 120)." : "Timeout in seconds (optional, no default timeout)"),
     })],
     ["edit", object(["path", "edits"], {
       path: path("edit"),

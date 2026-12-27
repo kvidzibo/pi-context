@@ -1,6 +1,7 @@
 - **Complete substantial tasks**: Substantial tasks: define success and checks first. Implement, verify and deliver as authorized without needless check-ins. <!-- id:complete-substantial-tasks -->
 - **Work around blockers**: When blocked, try alternatives within scope. Finish unaffected work. <!-- id:work-around-blockers -->
-- **Verify in the intended runtime**: Run the full suite before delivery. Show only failures and summaries. Avoid redundant reruns. Verify in runtime with representative data. Fix regressions; report gaps. <!-- id:verify-in-the-intended-runtime -->
+- **Verify in the intended runtime**: Run affected tests while iterating and after fixes; the full suite once, before delivery. Show only failures and summaries. Verify in runtime with representative data. Fix regressions; report gaps. <!-- id:verify-in-the-intended-runtime -->
 - **Never weaken tests**: Never weaken assertions, skip tests or hide errors to pass checks. <!-- id:never-weaken-tests -->
 - **Establish a baseline**: Check for pre-existing failures before blaming your changes. <!-- id:establish-a-baseline -->
 - **Verify before retrying**: Before retrying interrupted or uncertain operations with side effects, check for success. <!-- id:verify-before-retrying -->
+- **Wait safely**: Wait by PID, never `pgrep -f` (matches your own shell). Set realistic timeouts for long commands. <!-- id:wait-safely -->
