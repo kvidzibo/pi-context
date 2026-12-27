@@ -17,9 +17,9 @@ export interface Source {
 export interface Change { part: string; added: string[]; removed: string[] }
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-// mkdtemp suffixes and remaining budgets differ on every launch. Six lowercase
-// letters or digits are more likely a word or version.
-const temporary = new RegExp(`(${escape(tmpdir() + sep)}[\\w.-]*-)(?![a-z]{6}|\\d{6})[A-Za-z0-9]{6}(?![\\w-])`, "g");
+// mkdtemp suffixes and remaining budgets differ on every launch. Six digits are more
+// likely a version, and six lowercase letters a word unless a file inside is named.
+const temporary = new RegExp(`(${escape(tmpdir() + sep)}[\\w.-]*-)(?![a-z]{6}(?![\\\\/])|\\d{6})[A-Za-z0-9]{6}(?![\\w-])`, "g");
 
 const isGlobal = (path: string, agentDir: string) => resolve(path).startsWith(resolve(agentDir) + sep);
 

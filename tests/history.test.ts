@@ -144,7 +144,9 @@ test("follows the preset's filtering of the whole prompt and later patches", asy
   const line = flatten(branches([system({ project_context: context(...blocks) }) as StartupMessage])).find(node => node.raw === "Local\n")!;
   assert.match(contextParts([system({ project_context: context(...blocks) })], agentDir,
     { files, filter: messages => filterStartup(messages, [...saved, line.exclusion]) })!.project_context, /Global/);
-  for (const name of ["source", "202601"]) {
+  const cli = (id: string) => contextParts([system({ rules: `Run ${tmpdir()}/pinote-${id}/cli` })], agentDir, identity);
+  assert.deepEqual(cli("pqvaic"), cli("HPtyPJ"), "a random suffix can be all lowercase");
+  for (const name of ["source", "202601", "202601/notes"]) {
     const rules = `Read ${tmpdir()}/build-${name}`;
     assert.deepEqual(contextParts([system({ rules })], agentDir, identity), { rules });
   }
