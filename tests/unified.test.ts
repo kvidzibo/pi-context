@@ -76,6 +76,43 @@ test("model rules and replacement preview match injection, preserve project inst
   assert.deepEqual(other, options, "legacy hook applies the profile instead");
 });
 
+test("a saved project instruction stays selectable and excluded when its last sibling disappears", () => {
+  const line = "Run tests.\n";
+  const user = { role: "user", content: line };
+  for (const heading of ["", "# Rules\n"]) {
+    const system = (body: string, path = "/AGENTS.md") => ({
+      role: "system", content: "", sections: {
+        project_context: `<project_context>\n<project_instructions path="${path}">\n${heading}${body}</project_instructions>\n</project_context>`,
+      },
+    });
+    const disabled: Exclusion[] = [];
+    const preview = (body: string) => {
+      const roots = branches([{ role: "system", content: system(body).sections.project_context }]);
+      const panel = startupPanel(roots, [], disabled, new Set(), () => {}, false);
+      const file = panel.items[0].children![0].children![0];
+      const parent = heading ? file.children![0] : file;
+      return { file, leaf: parent.children![0] };
+    };
+    preview(line + "Old sibling.\n").leaf.space!();
+    for (const siblings of ["", "New sibling.\n", "New sibling.\nAnother.\n"]) {
+      const { leaf } = preview(line + siblings);
+      assert.equal(leaf?.raw, line);
+      assert.equal(leaf.state, "off");
+      assert.ok(leaf.space);
+      const messages = [system(line + siblings), user, system(line + siblings)];
+      assert.deepEqual(filterStartup(messages, disabled), [system(siblings), user, system(siblings)]);
+      assert.deepEqual(messages, [system(line + siblings), user, system(line + siblings)]);
+    }
+    const changed = [system("Run more tests.\n"), user, system(line + line), system(line, "/other.md")];
+    assert.deepEqual(filterStartup(changed, disabled), changed);
+
+    preview(line).file.space!();
+    assert.equal(filterStartup([system(line)], disabled)[0].sections.project_context, "<project_context>\n\n</project_context>");
+    preview(line).file.space!();
+    assert.equal(preview(line).leaf.state, "off");
+  }
+});
+
 test("tool totals count children once, group exclusions are exact and do not disable the extension", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-context-extensions-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

@@ -156,7 +156,9 @@ function parseBranch(raw: string, source = "prompt", label = "system", depth = 0
       if (section) children.push({ ...section, previewPath: path });
     }
   }
-  return children.length === 1 && children[0].raw === raw && children[0].source === source
+  // Only roots can fold an identical child. Nested bodies gain their wrapper
+  // or heading above, so even a lone child needs its own selectable range.
+  return depth === 0 && children.length === 1 && children[0].raw === raw && children[0].source === source
     ? { ...children[0], label }
     : { id: "", label, raw, source, exclusion: { source, text: raw, occurrence: 0, count: 1 }, children };
 }
