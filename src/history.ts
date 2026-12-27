@@ -7,7 +7,7 @@ import type { StartupMessage } from "./startup.ts";
 
 type Messages = Parameters<typeof getCurrentSystemMessage>[0];
 type Parts = Record<string, string>;
-export interface Origin { model: string; preset: string; mode: string; session: string; cwd: string }
+export interface Origin { model: string; preset: string; mode: string; variant?: string; session: string; cwd: string }
 /** What the transcript doesn't expose: loaded instruction files, any forced prompt and the preset's filter. */
 export interface Source {
   files: { path: string; content: string }[];
@@ -97,10 +97,14 @@ export function changedParts(before: Parts, after: Parts): Change[] {
   return changes;
 }
 
-/** Save a change when this model, preset and mode last recorded different context. */
+function historyKey({ model, preset, mode, variant }: Origin) {
+  // Keep existing folders for launches without a variant.
+  return variant ? [model, preset, mode, variant] : [model, preset, mode];
+}
+
+/** Save a change when this history last recorded different context. */
 export async function logChange(directory: string, origin: Origin, context: Parts) {
-  const { model, preset, mode } = origin;
-  const id = createHash("sha256").update(JSON.stringify([model, preset, mode])).digest("hex").slice(0, 16);
+  const id = createHash("sha256").update(JSON.stringify(historyKey(origin))).digest("hex").slice(0, 16);
   const folder = join(directory, id);
   await mkdir(folder, { recursive: true, mode: 0o700 });
   const temp = join(folder, `${randomUUID()}.tmp`);
@@ -123,12 +127,12 @@ export async function logChange(directory: string, origin: Origin, context: Part
   } finally { await rm(temp, { force: true }); }
 }
 
-/** Check a session's first request, then only when its own context or model changes. */
+/** Check a session's first request, then only when its context or history key changes. */
 export function contextHistory(agentDir: string) {
   let previous: string | undefined;
   return async (messages: Messages, origin: Origin, source: Source) => {
     const parts = contextParts(messages, agentDir, source);
-    const current = JSON.stringify([origin.session, origin.model, origin.preset, parts]);
+    const current = JSON.stringify([origin.session, historyKey(origin), parts]);
     if (!parts || current === previous) return;
     await logChange(join(agentDir, "context-log"), origin, parts);
     previous = current;

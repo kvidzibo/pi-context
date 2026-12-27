@@ -23,7 +23,7 @@ test.beforeEach(() => setCapabilities(textTerminal));
 const theme = { fg: (_: string, s: string) => s, bg: (_: string, s: string) => s, bold: (s: string) => s };
 
 function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`), previous: any[] = [],
-  launch?: { PI_CONTEXT_PRESET: string; PI_CONTEXT_FINGERPRINT?: string }) {
+  launch?: { PI_CONTEXT_PRESET?: string; PI_CONTEXT_FINGERPRINT?: string; PI_REVIEW_WORKER?: string }) {
   const handlers = new Map<string, Array<(event: any, ctx: any) => unknown>>();
   let command!: (args: string, ctx: ExtensionCommandContext) => Promise<void>;
   const renderers = new Map<string, any>();
@@ -2060,11 +2060,47 @@ test("shutdown cancels a pending first-request recount before it projects with a
   assert.equal(loads, 2);
 });
 
-async function changeLog(dir: string) {
+async function logEntries(dir: string) {
   const names = (await readdir(join(dir, "context-log"), { recursive: true })).filter(name => name.endsWith(".json"));
-  assert.equal(names.length, 1);
-  return JSON.parse(await readFile(join(dir, "context-log", names[0]), "utf8"));
+  return Promise.all(names.map(async name => JSON.parse(await readFile(join(dir, "context-log", name), "utf8"))));
 }
+
+async function changeLog(dir: string) {
+  const entries = await logEntries(dir);
+  assert.equal(entries.length, 1);
+  return entries[0];
+}
+
+test("alternating print reviews compare prompts and tools only within their own variant", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-history-review-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let run = 0;
+  async function review(files: boolean, preamble: string, description = "Inspect") {
+    run++;
+    const worker = JSON.stringify({ files, head: "revision-" + run });
+    const app = setup(dir, [], { PI_REVIEW_WORKER: worker });
+    Object.assign(app.ctx, { mode: "print" });
+    app.ctx.sessionManager.getSessionId = () => "review-" + run;
+    await app.emit("session_start");
+    await app.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: {} });
+    const toolsAdded = [{ name: "read", description, parameters: {} }];
+    await app.emit("context_with_system", { messages: [{ role: "system", content: "", sections: { preamble }, toolsAdded, timestamp: 1 }] });
+  }
+  for (let i = 0; i < 3; i++) {
+    await review(false, "Alpha");
+    await review(true, "Beta");
+  }
+  assert.deepEqual((await logEntries(dir)).map(e => [e.variant, e.event]).sort(), [
+    ["review:code", "first"], ["review:files", "first"]]);
+
+  await review(false, "Gamma");
+  await review(true, "Beta", "Inspect carefully");
+  const entries = await logEntries(dir);
+  assert.equal(entries.length, 4);
+  assert.deepEqual(entries.filter(e => e.event === "changed").map(e => [e.variant, e.changes]).sort(), [
+    ["review:code", [{ part: "preamble", removed: ["Alpha"], added: ["Gamma"] }]],
+    ["review:files", [{ part: "tool:read", removed: ["Inspect"], added: ["Inspect carefully"] }]]]);
+});
 
 test("the change log records filtered context, and a log failure never blocks requests", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-history-hook-"));
