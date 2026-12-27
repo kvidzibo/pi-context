@@ -88,14 +88,9 @@ function normalizeText(text: string, depth: number): unknown {
       span = codeSpan(line, span);
       continue;
     }
-    // Backticks/fences inside literal HTML cannot change Markdown parser state.
-    if ((marker || line.includes("`")) && markdownContainer(frame.text + line) === "html") {
-      frame.text += line;
-      continue;
-    }
     if (marker) {
-      fence = marker[2];
       frame.text += line;
+      if (markdownContainer(frame.text) !== "html") fence = marker[2];
       continue;
     }
     if (/^(?: {4}|\t)/.test(line)) {
@@ -143,7 +138,9 @@ function normalizeText(text: string, depth: number): unknown {
       });
     } else {
       frame.text += line;
+      // Only a span that crosses a line boundary needs an HTML context check.
       span = codeSpan(line);
+      if (span !== undefined && markdownContainer(frame.text) === "html") span = undefined;
     }
   }
   // Do not reinterpret malformed or mismatched tag structures.
