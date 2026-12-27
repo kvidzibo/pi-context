@@ -239,7 +239,7 @@ test("CLI export treats relative, ~ and absolute agent directories alike", async
   ] }));
   const run = (form: string, preset: string) => {
     const result = spawnSync(process.execPath, [bin, "export", "--preset", preset], { cwd, timeout: 15000, encoding: "utf8",
-      env: { HOME: home, PATH: process.env.PATH, PI_CODING_AGENT_DIR: form, PI_PACKAGE_DIR: getPackageDir() } });
+      env: { HOME: home, USERPROFILE: home, PATH: process.env.PATH, PI_CODING_AGENT_DIR: form, PI_PACKAGE_DIR: getPackageDir() } });
     assert.equal(result.status, 0, result.stderr);
     return result.stdout;
   };
