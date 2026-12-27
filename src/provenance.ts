@@ -1,6 +1,7 @@
 import { readFile, realpath } from "node:fs/promises";
 import type { BuildSystemPromptOptions, ToolInfo } from "@earendil-works/pi-coding-agent";
 import type { Exclusion } from "./preferences.ts";
+import { holdsFile } from "./startup.ts";
 
 /** Evidence, not guessed ownership. Read only files already supplied by Pi's resource metadata. */
 export async function analyse(disabled: Exclusion[], options: BuildSystemPromptOptions, tools: ToolInfo[],
@@ -18,7 +19,7 @@ export async function analyse(disabled: Exclusion[], options: BuildSystemPromptO
       // Matching text elsewhere is a coincidence. Only a whole prompt or context section can contain files.
       if (item.source === "prompt" || item.source === "section:project_context") {
         const wrapper = `<project_instructions path="${original.path}">\n${file.content}\n</project_instructions>`;
-        return item.text.includes(wrapper) ? [file] : [];
+        return holdsFile(item.text, original.path, wrapper) ? [file] : [];
       }
       if (item.source !== "file:" + original.path) return [];
       return file.content.includes(text.trim()) || (file.content.trim() && item.text.includes(file.content.trim())) ? [file] : [];
@@ -41,7 +42,8 @@ export async function analyse(disabled: Exclusion[], options: BuildSystemPromptO
           ? { warning: "Generated file: inspect its documented sources and regeneration command; do not edit the output directly.", sourceHeader: file.content.split("\n").slice(0, 20).join("\n") } : {}),
       };
     }));
-    const rules = item.source !== "section:rules" && item.source !== "prompt" ? [] : tools.filter((tool) => tool.promptGuidelines?.some((rule) => item.text.includes(rule)));
+    const hasRules = item.source === "section:rules" || (item.source === "prompt" && /^<rules>$/m.test(item.text));
+    const rules = hasRules ? tools.filter((tool) => tool.promptGuidelines?.some((rule) => item.text.includes(rule))) : [];
     return {
       ...evidence,
       origins: origins.length ? origins

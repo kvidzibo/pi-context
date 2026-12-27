@@ -197,6 +197,10 @@ test("fences opened on list marker lines stay opaque without disabling other exc
     const body = `${line}\n\n# Next\nOmit\n`;
     assert.deepEqual(filterStartup(wrap(body), [saved]), wrap(body.replace("Omit\n", "")), line);
   }
+  // An unclosed nested fence ends with its indentation.
+  const nested = wrap("- Parent\n    - ~~~sh\n      echo hello\n# Next\nOmit\n");
+  assert.deepEqual(filterStartup(nested, [{ ...saved, text: "      echo hello\n" }]), nested);
+  assert.deepEqual(filterStartup(nested, [saved]), wrap("- Parent\n    - ~~~sh\n      echo hello\n# Next\n"));
   const open = wrap("- ```\n  # Example\nOmit\n");
   assert.match(branches(open)[0].label, /ambiguous source delimiters/);
   assert.deepEqual(filterStartup(open, [saved]), open);

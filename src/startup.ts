@@ -48,19 +48,27 @@ function fenceEnds(lines: string[]): Map<number, { end: number; closed: boolean 
   for (let i = 0; i < lines.length; i++) {
     const closes = openFence(lines[i], true);
     if (!closes) continue;
-    // A deeply indented marker may be a plain example, so it must close before the indentation ends.
+    // A deeply indented block ends with its indentation, even without a closer. It cannot hide later boundaries.
     const indented = (line: string) => column(/^[ \t]*/.exec(line)![0]) > 3;
     const nested = indented(lines[i]);
     let end = i + 1;
-    let closed = false;
+    let closed = nested;
     while (end < lines.length && !(nested && lines[end].trim() && !indented(lines[end]))) {
       if (closes(lines[end++])) { closed = true; break; }
     }
-    if (nested && !closed) continue;
     ends.set(i, { end, closed });
     i = end - 1;
   }
   return ends;
+}
+
+const unsplitLabel = "Unsplit context (ambiguous source delimiters)";
+
+/** Whether a non-file range holds this file wrapper itself, not a fenced quote of it. */
+export function holdsFile(text: string, path: string, wrapper: string) {
+  if (!text.includes(wrapper)) return false;
+  const root = textBranch(text);
+  return root.label === unsplitLabel || flatten([root]).some(node => node.source === "file:" + path && node.raw === wrapper);
 }
 
 /** Source-preserving reading tree. No YAML is ever converted back into instructions. */
@@ -149,7 +157,7 @@ function parseBranch(raw: string, source = "prompt", label = "system", depth = 0
     }
     i = end;
   }
-  if (ambiguous) label = "Unsplit context (ambiguous source delimiters)";
+  if (ambiguous) label = unsplitLabel;
   // Only roots can fold an identical child. Nested bodies gain their wrapper
   // or heading above, so even a lone child needs its own selectable range.
   return depth === 0 && children.length === 1 && children[0].raw === raw && children[0].source === source

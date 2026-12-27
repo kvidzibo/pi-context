@@ -1481,8 +1481,11 @@ test("analysis and confirmed edits use registered tool evidence, not overlapping
     { source: "section:rules", text: "- " + guideline, occurrence: 0, count: 1 },
     { source: "file:" + generated.path, text: generated.content, occurrence: 0, count: 1 },
     ...["message:note", "section:hint", "section:project_context", "prompt"].map(source => ({ source, text: shared, occurrence: 0, count: 1 })),
-    { source: "message:quote", text: wrapper, occurrence: 0, count: 1 },
-    { source: "prompt", text: `Unsplit\n${wrapper}\n~~~`, occurrence: 0, count: 1 }];
+    { source: "message:quote", text: `${wrapper}\n${guideline}`, occurrence: 0, count: 1 },
+    { source: "prompt", text: `~~~xml\n${wrapper}\n~~~\n`, occurrence: 0, count: 1 },
+    { source: "section:project_context", text: `<project_context>\n${wrapper}\n</project_context>`, occurrence: 0, count: 1 },
+    { source: "prompt", text: `Unsplit\n${wrapper}\n~~~`, occurrence: 0, count: 1 },
+    { source: "prompt", text: `<rules>\n- ${guideline}\n</rules>\n~~~`, occurrence: 0, count: 1 }];
   const preset = { name: "Trim", models: ["test/model"], rules: [], agents: "original", disabled, disabledExtensions: [] };
   await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
   const app = setup(dir);
@@ -1501,12 +1504,15 @@ test("analysis and confirmed edits use registered tool evidence, not overlapping
   assert.deepEqual(analysis[1].origins, [{ tool: "read", ...sourceInfo, status: "matching tool guideline" }]);
   assert.equal(analysis[2].origins[0].path, generated.path);
   assert.match(analysis[2].origins[0].warning, /Generated file/);
-  for (const item of analysis.slice(3, 8)) {
+  for (const item of analysis.slice(3, 9)) {
     assert.equal(item.origins.length, 1);
     assert.match(item.origins[0].status, /not exposed/, item.source);
     assert.equal(item.origins[0].path, undefined);
   }
-  assert.deepEqual(analysis[8].origins.map((origin: { path: string }) => origin.path), [generated.path]);
+  assert.equal(analysis.at(-1).origins[0].tool, "read");
+  for (const item of analysis.slice(9, -1)) {
+    assert.deepEqual(item.origins.map((origin: { path: string }) => origin.path), [generated.path]);
+  }
   app.confirm(true);
   app.action(1);
   await app.command();
