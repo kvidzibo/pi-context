@@ -8,14 +8,17 @@ import { emptyToolSummary, exclusionKey, overrideCost, type Branch } from "./sta
 import { coreTool, startupSources, type Sources } from "./sources.ts";
 import { extensionName } from "./tree.ts";
 
-interface Row { label: string; tokens: number; tools?: number; override?: { delta: number } }
+interface Row { label: string; tokens: number; tools?: number; override?: { delta: number }; pinned?: boolean }
 interface Cost { label: string; chars: number; tools?: number; overrideChars?: number }
 const BASE = "Base prompt & rules";
+const MODEL_RULES = "Model rules";
+const LIMIT = 8;
 export interface Breakdown { preset: string; extensions: Row[]; prompt: Row[]; pending: boolean }
 
 // Count each character once, including wrappers and separators owned by a parent.
 // Never use prompt text, headings, messages or tool schemas as session entry labels.
-export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclusion[], agentDir: string, replacement?: string, sources?: Sources) {
+export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclusion[], agentDir: string, replacement?: string, sources?: Sources, fileRules: string[] = []) {
+  const ruleLines = new Set(fileRules.map(rule => "- " + rule));
   const owners = startupSources(roots, sources);
   const off = new Set(disabled.map(exclusionKey));
   const byName = new Map(tools.map(tool => [tool.name, tool]));
@@ -34,7 +37,7 @@ export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclu
         const path = node.source.slice(5);
         label = dirname(path) === agentDir ? "Global " + basename(replacement ?? path) : "Project instructions";
       } else if (node.source === "section:skills") label = "Skills";
-      else if (node.source === "section:model_rules") label = "Model rules";
+      else if ((node.source === "section:rules" || node.source === "section:model_rules") && ruleLines.has(node.raw.trimEnd())) label = MODEL_RULES;
     }
     const own = node.raw.length - node.children.reduce((sum, child) => sum + child.raw.length, 0);
     if (own) {
@@ -73,7 +76,7 @@ export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclu
   const spare = Math.ceil(chars / 4) - costs.reduce((sum, row) => sum + Math.floor(row.chars / 4), 0);
   const roundUp = new Set(costs.sort((a, b) => b.chars % 4 - a.chars % 4).slice(0, spare));
   const sorted = (rows: Map<string, Cost>): Row[] => [...rows.values()].sort((a, b) => b.chars - a.chars)
-    .map(row => ({ label: row.label, tools: row.tools, tokens: Math.floor(row.chars / 4) + Number(roundUp.has(row)),
+    .map(row => ({ label: row.label, tools: row.tools, pinned: row === prompt.get(MODEL_RULES) || undefined, tokens: Math.floor(row.chars / 4) + Number(roundUp.has(row)),
       override: row.overrideChars === undefined ? undefined : overrideCost(row.chars, row.chars - row.overrideChars) }));
   return { chars, instructions, declarations, messages, overridden, extensions: sorted(extensions), prompt: sorted(prompt) };
 }
@@ -102,7 +105,9 @@ export function renderBreakdown(data: Breakdown, width: number, theme: Pick<Them
     const lines = [pair(theme.bold(title), theme.bold(theme.fg("success", "≈ " + count(sum(rows)))), column),
       theme.fg("dim", "─".repeat(column))];
     if (!rows.length) lines.push(muted("None"));
-    for (const row of rows.slice(0, 8)) {
+    // Model rules are usually tiny; keep them visible in place of the last row.
+    const pinned = rows.slice(LIMIT).find(row => row.pinned);
+    for (const row of pinned ? [...rows.slice(0, LIMIT - 1), pinned] : rows.slice(0, LIMIT)) {
       const tools = row.tools ? muted(` (${row.tools})`) : "";
       const n = row.tokens ? Math.max(1, Math.round(bars * row.tokens / max)) : 0;
       const bar = bars ? accent("━".repeat(n)) + theme.fg("dim", "·".repeat(bars - n)) : "";
@@ -111,7 +116,7 @@ export function renderBreakdown(data: Breakdown, width: number, theme: Pick<Them
       const badge = row.override && overrideBadge(theme, row.override.delta, column - cost.length - 3 - visibleWidth(label));
       lines.push(pair(label, badge ? badge + "  " + cost : bar + cost.padStart(bars ? 9 : 1), column));
     }
-    if (rows.length > 8) lines.push(muted(`+${rows.length - 8} more`));
+    if (rows.length > LIMIT) lines.push(muted(`+${rows.length - LIMIT} more`));
     return lines;
   }
   const left = block("Extension tools", data.extensions);

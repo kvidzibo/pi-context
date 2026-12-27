@@ -29,6 +29,31 @@ test("startup costs partition the preset estimate across retained instructions, 
   assert.equal([...costs.prompt, ...costs.extensions].reduce((sum, row) => sum + row.tokens, 0), Math.ceil(costs.chars / 4));
 });
 
+test("rule file bullets get their own row in standard and custom prompts without changing the total", () => {
+  const rules = "- Base\n- From file\n- Bundled";
+  const quoted = '<project_context>\n<project_instructions path="/app/AGENTS.md">\n- From file\n</project_instructions>\n</project_context>';
+  for (const section of ["rules", "model_rules"]) {
+    const roots = branches([{ role: "system", content: `Base\n<${section}>\n${rules}\n</${section}>\n${quoted}` }]);
+    const chars = (fileRules?: string[]) => startupCosts(roots, [], [], "/agent", undefined, undefined, fileRules);
+    const costs = chars(["From file"]);
+    const row = costs.prompt.find(r => r.label === "Model rules")!;
+    assert.ok(row.pinned && Math.abs(row.tokens - "- From file\n".length / 4) < 1);
+    assert.equal(costs.chars, chars().chars);
+    assert.equal(costs.prompt.reduce((sum, r) => sum + r.tokens, 0), Math.ceil(costs.chars / 4));
+    assert.ok(!chars().prompt.some(r => r.label === "Model rules"));
+    const off = flatten(roots).find(node => node.source === "section:" + section && node.raw === "- From file\n")!;
+    assert.ok(!startupCosts(roots, [], [off.exclusion], "/agent", undefined, undefined, ["From file"]).prompt.some(r => r.label === "Model rules"));
+  }
+});
+
+test("model rules stay visible beyond the row limit", () => {
+  const prompt = [...Array.from({ length: 9 }, (_, n) => ({ label: `row-${n}`, tokens: 100 })), { label: "Model rules", tokens: 5, pinned: true }];
+  const text = stripVTControlCharacters(renderBreakdown({ preset: "Test", pending: false, extensions: [], prompt }, 60, theme).join("\n"));
+  assert.match(text, /row-6.*\n +Model rules.* 5\n +\+2 more/);
+  assert.doesNotMatch(text, /row-7/);
+  assert.match(text, /≈ 905/);
+});
+
 test("parameter compaction only changes descriptions on exact stock declarations", () => {
   const defs = [createReadToolDefinition, createBashToolDefinition, createEditToolDefinition, createWriteToolDefinition];
   const tools = defs.map<ToolInfo>(create => {

@@ -232,7 +232,8 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   }
   function costs(ctx: ExtensionContext, profile: Profile, preset?: Preset) {
     const { roots, tools } = projection(ctx, profile, preset);
-    return startupCosts(roots, tools, preset?.disabled ?? [], agentDir, profile.replacement?.path, contextSources(pi.events));
+    return startupCosts(roots, tools, preset?.disabled ?? [], agentDir, profile.replacement?.path, contextSources(pi.events),
+      profile.active.flatMap(entry => entry.rules));
   }
   async function estimate(ctx: ExtensionContext, preset?: Preset) {
     const profile = await currentProfile(ctx, agentDir, preset, base);
