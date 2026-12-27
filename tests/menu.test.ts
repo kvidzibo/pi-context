@@ -409,7 +409,7 @@ test("group toggles skip New rules and save only individually acknowledged choic
   assert.match(screens, /Remove unnecessary code +\d+ +○ New/);
   assert.match(screens, /▾ Development +· +7 new +\d+ +0\/8.*\n +› +Smallest correct change +16 +○ Off/);
   assert.match(screens, /› +▾ Development +· +7 new +\d+ +1\/8/);
-  assert.match(screens, /▾ Development +· +7 new +\d+ +1\/8.*\n +› +Smallest correct change +16 +● On/);
+  assert.match(screens, /▾ Development +· +7 new +\d+ +1\/8.*\n +› +Smallest correct change +16 +Full/);
   assert.doesNotMatch(screens, /Inspect the implementation +\d+ +(○ Off|● On)/);
   assert.match(screens, /Make the smallest correct change\. Preserve unrelated work\./);
   const settings = join(dir, "context-settings.json");
@@ -435,7 +435,7 @@ test("group toggles skip New rules and save only individually acknowledged choic
   assert.deepEqual(run.contextFiles, []);
   resumed.previewKeys("\t", "\t", "\r", down, " ", "\x1b", "\x1b");
   await resumed.command();
-  assert.ok(resumed.menus.some(screen => /Smallest correct change +16 +● On/.test(screen) &&
+  assert.ok(resumed.menus.some(screen => /Smallest correct change +16 +Full/.test(screen) &&
     /Inspect the implementation +\d+ +○ New/.test(screen) && /Reasoning +· +4 new/.test(screen)));
   assert.deepEqual((await loadPreferences(settings)).presets![0], { ...saved, models: ["test/model"] });
 });

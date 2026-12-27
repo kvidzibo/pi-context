@@ -31,11 +31,15 @@ test("launch tool selection is a nonempty list of distinct core tool names", () 
   assert.deepEqual(expandPreset(portablePreset(p, "/agent").preset, "/agent").launchTools, p.launchTools);
 });
 
-test("only bundled Minimal requests periodic progress updates", () => {
-  const id = "communication/progress-updates";
-  const enabled = loadBundles("/agent", []).filter(b => b.preset.bundledRules?.includes(id));
-  assert.deepEqual(enabled.map(b => b.id), ["minimal"]);
-  const [rule] = bundledTexts([id]);
+test("Minimal uses shorter rules and leaves progress updates and context guidance opt-in", () => {
+  const minimal = loadBundles("/agent", []).find(b => b.id === "minimal")!.preset;
+  const rules = bundledTexts(minimal.bundledRules!);
+  assert.ok(rules.includes("Make the smallest correct change."));
+  assert.ok(rules.some(rule => rule.endsWith("For skipped questions, state and use the default.")));
+  const optional = bundledTexts(["communication/progress-updates", "communication/rule-drafting"]);
+  assert.equal(optional.length, 2);
+  for (const rule of optional) assert.ok(!rules.includes(rule));
+  const [rule] = optional;
   assert.match(rule, /roughly every 60 seconds\. Skip updates when nothing changes\. Continue without waiting for a reply\./);
 });
 
@@ -551,7 +555,7 @@ test("bundled rules keep legacy choices and remember Off separately from New acr
   const statuses = async (p: Preset) => (await rules(p)).slice(0, 2).map(rule => rule.value);
   const legacy = { ...preset(), bundledRules: ["development/smallest-correct-change"] };
   const draft = { ...preset(), name: "Fresh", models: [], knownBundledRules: [] };
-  assert.deepEqual(await statuses(legacy), ["on", "off"]);
+  assert.deepEqual(await statuses(legacy), ["Full", "off"]);
   assert.deepEqual(await statuses(draft), ["new", "new"]);
   assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, []);
   await (await rules(draft))[0].space!();
@@ -560,11 +564,11 @@ test("bundled rules keep legacy choices and remember Off separately from New acr
   await savePreferences(path, [], undefined, { previous: [], next: [legacy, draft] });
   const [original, saved] = (await loadPreferences(path)).presets!;
   assert.ok("agents" in original && "agents" in saved);
-  assert.deepEqual(await statuses(original), ["on", "off"]);
+  assert.deepEqual(await statuses(original), ["Full", "off"]);
   assert.deepEqual(await statuses(saved), ["off", "new"]);
   assert.deepEqual((await currentProfile(ctx, dir, saved)).bullets, []);
   await (await rules(saved))[0].space!();
-  assert.deepEqual(await statuses(saved), ["on", "new"]);
+  assert.deepEqual(await statuses(saved), ["Full", "new"]);
 });
 
 test("bundled variants use stable IDs and reject incomplete or conflicting choices", () => {
