@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { isDeepStrictEqual } from "node:util";
 import type { Preset } from "./preferences.ts";
 import { exclusionKey } from "./startup.ts";
 import { parseRules } from "./rules.ts";
@@ -124,14 +123,15 @@ export const instructionLibrary = () => launching.getStore() ?? (library ??= loa
 // A child loads the files on disk, which can be newer than this session's
 // snapshot. Plan its launch from those without changing the session's own rules.
 export async function withCurrentLibrary<T, R>(read: () => Promise<T>, use: (value: T) => R | Promise<R>): Promise<R> {
-  let current: Library | undefined;
+  let current: Library;
   let value: T;
   try {
     current = loadLibrary();
     value = await launching.run(current, read);
   } catch (error) {
-    if (!library || (current && isDeepStrictEqual([current.groups, current.presets], [library.groups, library.presets]))) throw error;
-    // The new files can need newer code than this session has loaded.
+    // An unrelated failure, such as invalid settings, also fails with this
+    // session's snapshot. Otherwise the new files need newer code than it has loaded.
+    await read();
     throw new Error("Pi Context was updated; run /reload in this session and retry. " + error, { cause: error });
   }
   return launching.run(current, () => use(value));

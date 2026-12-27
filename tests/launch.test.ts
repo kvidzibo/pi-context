@@ -492,9 +492,10 @@ test("an open parent launches children from the bundled files on disk after an u
   await assert.rejects(launch(), /Pi Context was updated; run \/reload/);
   await writeFile(rules, "- **Future**: A format this session cannot parse.\n");
   await assert.rejects(launch(), /Pi Context was updated; run \/reload/);
-  // Unrelated failures keep their own message.
-  await writeFile(rules, source);
+  // Unrelated failures keep their own message, even after a readable update.
+  await writeFile(rules, source.replace("Report changed files", "List changed files"));
   await writeFile(worker, preset);
+  await launch();
   await writeFile(settingsPath, "{");
-  await assert.rejects(launch(), error => !/was updated/.test(String(error)));
+  await assert.rejects(launch(), SyntaxError);
 });
