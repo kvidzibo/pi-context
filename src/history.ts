@@ -1,15 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
-import { link, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 
 type Messages = Parameters<typeof getCurrentSystemMessage>[0];
 type Parts = Record<string, string>;
 export interface Origin { model: string; preset: string; mode: string; session: string; cwd: string }
 /** Prompt inputs the transcript doesn't expose: loaded instruction files and any forced prompt. */
-export interface Source { files: string[]; forced?: string }
+export interface Source { files: { path: string; content: string }[]; forced?: string }
 export interface Change { part: string; added: string[]; removed: string[] }
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -20,16 +19,26 @@ const temporary = new RegExp(`(${escape(tmpdir() + sep)}[\\w.-]*-)[A-Za-z0-9]{6}
 export function contextParts(messages: Messages, agentDir: string, { files, forced }: Source): Parts | undefined {
   const system = getCurrentSystemMessage(messages);
   if (!system) return;
-  const parts: Parts = {};
-  // Pi puts global instructions first. Cut from the first loaded project file to the
+  const parts: [string, string][] = [];
+  const isGlobal = ({ path }: Source["files"][number]) => resolve(path).startsWith(resolve(agentDir) + sep);
+  const globals = files.filter(isGlobal).map(({ path, content }) =>
+    `<project_instructions path="${path}">\n${content}\n</project_instructions>`);
+  const project = files.filter(file => !isGlobal(file)).map(({ path }) => `<project_instructions path="${path}">\n`);
+  // Pi puts global instructions first. Cut from the first project file after them to the
   // last closing tag: files can quote these tags without leaking or hiding other text.
-  const project = files.filter(path => !resolve(path).startsWith(resolve(agentDir) + sep)).map(escape).join("|");
-  const wrappers = project && new RegExp(`<project_instructions path="(?:${project})">\\n[\\s\\S]*</project_instructions>\\s*`);
+  const withoutProject = (text: string) => {
+    const after = Math.max(0, ...globals.map(block => text.indexOf(block) < 0 ? 0 : text.indexOf(block) + block.length));
+    const starts = project.map(tag => text.indexOf(tag, after)).filter(at => at >= 0);
+    const close = "</project_instructions>";
+    const end = text.lastIndexOf(close);
+    return starts.length ? text.slice(0, Math.min(...starts)) + (end < 0 ? "" : text.slice(end + close.length).trimStart()) : text;
+  };
   const add = (name: string, raw: string) => {
-    let text = (wrappers ? raw.replace(wrappers, "") : raw).replace(/<cwd>\n[^\n]*\n<\/cwd>\s*/g, "");
+    let text = name === "project_context" || name === "base prompt" ? withoutProject(raw) : raw;
+    text = text.replace(/<cwd>\n[^\n]*\n<\/cwd>\s*/g, "");
     if (name === "project_context" && !text.includes("<project_instructions ")) return;
     text = text.replace(temporary, "$1*").replace(/\b\d+s left\b/g, "*s left").trim();
-    if (text) parts[name] = text;
+    if (text) parts.push([name, text]);
   };
   // Section names have no spaces, so these keys cannot collide.
   add("base prompt", forced ?? system.content as string);
@@ -39,7 +48,7 @@ export function contextParts(messages: Messages, agentDir: string, { files, forc
   for (const { name, description, parameters } of system.toolsAdded ?? []) {
     add(`tool:${name}`, `${description}\n${JSON.stringify(parameters, null, 2)}`);
   }
-  return parts;
+  return Object.fromEntries(parts);
 }
 
 // Lines present more often on one side. A pure reorder leaves both lists empty.
@@ -60,75 +69,28 @@ export function changedParts(before: Parts, after: Parts): Change[] {
     .map(part => ({ part, added: extraLines(text(after, part), text(before, part)), removed: extraLines(text(before, part), text(after, part)) }));
 }
 
-const ignore = (code: string) => (error: NodeJS.ErrnoException) => { if (error.code !== code) throw error; };
-
-function running(pid: number) {
-  try { process.kill(pid, 0); return true; }
-  catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
-}
-
-// Parallel workers often start together after an edit. Only one should log it.
-async function locked(path: string, run: () => Promise<void>) {
-  const owner = `${process.pid}-${randomUUID()}`;
-  const own = `${path}.${owner}`;
-  await writeFile(own, owner, { mode: 0o600 });
-  try {
-    for (let attempt = 0; ; attempt++) {
-      // Linking publishes the lock together with its owner.
-      try { await link(own, path); break; }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt === 80) throw error; }
-      const holder = await readFile(path, "utf8").catch(ignore("ENOENT"));
-      if (holder && !running(parseInt(holder))) await release(path, holder);
-      else await delay(25);
-    }
-    try { await run(); } finally { await rm(path, { force: true }); }
-  } finally { await rm(own, { force: true }); }
-}
-
-// Claim a crashed owner's exact lock first, so nobody removes its successor's.
-async function release(path: string, holder: string) {
-  const claim = `${path}.${holder}.claim`;
-  try { await writeFile(claim, String(process.pid), { flag: "wx", mode: 0o600 }); }
-  catch (error) {
-    ignore("EEXIST")(error as NodeJS.ErrnoException);
-    const claimant = await readFile(claim, "utf8").catch(ignore("ENOENT"));
-    if (claimant && !running(parseInt(claimant))) await rm(claim, { force: true });
-    return delay(25);
-  }
-  try {
-    if (await readFile(path, "utf8").catch(ignore("ENOENT")) === holder) {
-      await rm(path);
-      await rm(`${path}.${holder}`, { force: true });
-    }
-  } finally { await rm(claim, { force: true }); }
-}
-
-/** Append a change when this model, preset and mode last ran with different context. */
-export async function logChange(directory: string, origin: Origin, parts: Parts) {
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+/** Save a change when this model, preset and mode last recorded different context. */
+export async function logChange(directory: string, origin: Origin, context: Parts) {
   const { model, preset, mode } = origin;
   const id = createHash("sha256").update(JSON.stringify([model, preset, mode])).digest("hex").slice(0, 16);
-  const latest = join(directory, `${id}.json`);
-  await locked(join(directory, "lock"), async () => {
-    const before: Parts | undefined = await readFile(latest, "utf8").then(JSON.parse, ignore("ENOENT"));
-    const changes = changedParts(before ?? {}, parts);
-    if (before && !changes.length) return;
-    const entry = { time: new Date().toISOString(), event: before ? "changed" : "first", ...origin, changes };
-    const temp = `${latest}.${randomUUID()}.tmp`;
-    const file = await open(join(directory, "changes.jsonl"), "a", 0o600);
-    try {
-      // Write the larger file first, and undo a partial line: retries must not duplicate or corrupt entries.
-      await writeFile(temp, JSON.stringify(parts), { mode: 0o600 });
-      const { size } = await file.stat();
-      try {
-        await file.appendFile(JSON.stringify(entry) + "\n");
-        await rename(temp, latest);
-      } catch (error) { await file.truncate(size); throw error; }
-    } finally {
-      await file.close();
-      await rm(temp, { force: true });
+  const folder = join(directory, id);
+  await mkdir(folder, { recursive: true, mode: 0o700 });
+  const temp = join(folder, `${randomUUID()}.tmp`);
+  try {
+    // Linking a complete file to the next number is atomic. Parallel sessions that
+    // lose the race compare again, so a shared change is saved once without locks.
+    for (;;) {
+      const last = Math.max(0, ...(await readdir(folder)).filter(name => /^\d+\.json$/.test(name)).map(name => parseInt(name)));
+      const path = (number: number) => join(folder, `${String(number).padStart(6, "0")}.json`);
+      const before: Parts | undefined = last ? JSON.parse(await readFile(path(last), "utf8")).context : undefined;
+      const changes = changedParts(before ?? {}, context);
+      if (before && !changes.length) return;
+      const entry = { time: new Date().toISOString(), event: before ? "changed" : "first", ...origin, changes, context };
+      await writeFile(temp, JSON.stringify(entry, null, 2) + "\n", { mode: 0o600 });
+      try { return await link(temp, path(last + 1)); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
     }
-  });
+  } finally { await rm(temp, { force: true }); }
 }
 
 /** Check a session's first request, then only when its own context or model changes. */

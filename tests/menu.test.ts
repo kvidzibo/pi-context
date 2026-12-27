@@ -233,7 +233,7 @@ test("forced Startup restores only the system message in either order and keeps 
     assert.equal(systemPromptOptions.forceSystemPrompt, "Forced instructions");
     const messages = [...prefix, user, custom];
     assert.deepEqual((await app.emit("context_with_system", { messages })).messages, messages);
-    const logged = JSON.parse((await readFile(join(dir, "context-log", "changes.jsonl"), "utf8")).trim());
+    const logged = await changeLog(dir);
     assert.deepEqual(logged.changes, [{ part: "base prompt", added: ["Forced instructions"], removed: [] }]);
     const snapshot = app.entries.find(entry => entry.type === "context-startup")!;
     assert.deepEqual(snapshot.data, prefix.map(entry => entry === custom ? custom : { role: "system", content: forced, timestamp: 2 }));
@@ -2043,6 +2043,12 @@ test("shutdown cancels a pending first-request recount before it projects with a
   assert.equal(loads, 2);
 });
 
+async function changeLog(dir: string) {
+  const names = (await readdir(join(dir, "context-log"), { recursive: true })).filter(name => name.endsWith(".json"));
+  assert.equal(names.length, 1);
+  return JSON.parse(await readFile(join(dir, "context-log", names[0]), "utf8"));
+}
+
 test("the change log records filtered context, and a log failure never blocks requests", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-history-hook-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -2054,10 +2060,10 @@ test("the change log records filtered context, and a log failure never blocks re
   await app.emit("session_start");
   await app.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: {} });
   await app.emit("context_with_system", { messages });
-  const { time, ...entry } = JSON.parse(await readFile(join(dir, "context-log", "changes.jsonl"), "utf8"));
+  const { time, ...entry } = await changeLog(dir);
   assert.ok(Date.parse(time));
   assert.deepEqual(entry, { event: "first", model: "test/model", preset: "Lean", mode: "tui", session: "session", cwd: tmpdir(),
-    changes: [{ part: "base prompt", added: ["Keep"], removed: [] }] });
+    changes: [{ part: "base prompt", added: ["Keep"], removed: [] }], context: { "base prompt": "Keep" } });
 
   await rm(join(dir, "context-log"), { recursive: true });
   await writeFile(join(dir, "context-log"), "not a folder");

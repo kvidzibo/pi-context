@@ -198,7 +198,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       event.systemPromptOptions.forceSystemPrompt = filterStartup([{ role: "system", content: forcedOriginal }], active.disabled)[0].content;
     }
     const { contextFiles, forceSystemPrompt } = event.systemPromptOptions;
-    historySource = { files: (contextFiles ?? []).map(file => file.path), forced: forceSystemPrompt };
+    historySource = { files: contextFiles ?? [], forced: forceSystemPrompt };
   });
   function applyPreset<T extends StartupMessage>(input: T[]) {
     const filtered = filterStartup(input, active?.disabled ?? [], snapshot);
