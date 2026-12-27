@@ -35,7 +35,7 @@ test("Minimal uses shorter rules and leaves progress updates and context guidanc
   const minimal = loadBundles("/agent", []).find(b => b.id === "minimal")!.preset;
   const rules = bundledTexts(minimal.bundledRules!);
   assert.ok(rules.includes("Make the smallest correct change."));
-  assert.ok(rules.some(rule => rule.endsWith("For skipped questions, state and use the default.")));
+  assert.ok(rules.some(rule => rule.endsWith("For skipped preference questions, state and use the default.")));
   const optional = bundledTexts(["communication/progress-updates", "communication/rule-drafting"]);
   assert.equal(optional.length, 2);
   for (const rule of optional) assert.ok(!rules.includes(rule));

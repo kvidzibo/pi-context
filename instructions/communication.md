@@ -4,7 +4,7 @@
 - **Use local file links**: Use `file:///` for local links, absolute paths for images. Never `sandbox:`. <!-- id:use-local-file-links -->
 - **Number questions and recommend options**: <!-- id:number-questions -->
   1. **Full**: Whenever you offer a choice, recommend one option with `Suggested: <answer>`. Number questions and indent choices and suggestions. For skipped questions, state and use the default unless approval is required. <!-- id:@rule -->
-  2. **Short**: Whenever you offer a choice, recommend one option with `Suggested: <answer>`. Number questions and indent choices and suggestions. For skipped questions, state and use the default. <!-- id:short -->
+  2. **Short**: Whenever you offer a choice, recommend one option with `Suggested: <answer>`. Number questions and indent choices and suggestions. For skipped preference questions, state and use the default. <!-- id:short -->
 - **Avoid silent fallbacks**: Never silently replace unavailable outcomes, implementations or data sources. <!-- id:avoid-silent-fallbacks -->
 - **Brevity**: Be brief but clear, especially in Markdown. <!-- id:brevity -->
 - **Progress updates**: During ongoing work, briefly report meaningful progress, findings or changes of direction roughly every 60 seconds. Skip updates when nothing changes. Continue without waiting for a reply. <!-- id:progress-updates -->
