@@ -12,7 +12,8 @@ import { presetEditor } from "./presets.ts";
 import { modelPanel } from "./models.ts";
 import { preview, type Navigation, type Panel } from "./preview.ts";
 import { captureBar } from "./bar.ts";
-import { openDirectory, saveRequest, terminalSafe, type SaveFormat } from "./capture.ts";
+import { openDirectory } from "./open-directory.ts";
+import { saveRequest, terminalSafe, type SaveFormat } from "./capture.ts";
 import { startupControls } from "./controls.ts";
 import { DEFAULT_EDITOR, isEditor, loadPreferences, savePreferences } from "./preferences.ts";
 

@@ -155,12 +155,10 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     const data = table.data;
     return { render: width => renderBreakdown(data, width, theme), invalidate() {} };
   });
-  // Wait for late session_start tool registrations. The standalone manager
-  // already prints a table during migration; don't print a second one.
+  // Wait for late session_start tool registrations.
   pi.on("resources_discover", async (_event, ctx) => {
     if (!showStartup) return;
     showStartup = false;
-    if (pi.getCommands().some(c => c.source === "extension" && c.name === "pi-extensions")) return;
     // Pi rebuilds its prompt with discovered skills *after* all discovery
     // handlers finish, before rendering the initial transcript. Load files
     // now, then take one synchronous projection at that point. Only an empty

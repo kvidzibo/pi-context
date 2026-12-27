@@ -59,7 +59,7 @@ The projection uses the session's known tools and startup messages, not conversa
 
 At interactive Pi startup, a table shows the active preset and its estimated tokens. **Extension tools** groups declarations by source; **Prompt context** includes the base prompt and rules, instruction files, skills, startup messages and core tools. Declared messages, rules and sections are counted under their extension’s name; unclaimed messages count toward **Startup messages**. Rules from matched or selected rule files appear as **Model rules**; bundled rules stay in **Base prompt & rules**. Parentheses show tool counts. Bars share one scale. Each side shows up to eight sources, largest first, always including **Model rules** when present. Totals include all sources. Below 80 columns the sections stack. Run **`/pi-context`** and press **Tab** to inspect Startup.
 
-This is a projection before the first request (about four characters per token), not billed usage. It uses the same exclusions as Presets and flags pending extension reloads. The projection includes skills contributed during startup discovery. Only an empty session marker is stored, outside model context. The table isn't replayed or added again on reload or session switches. Pi's `quietStartup` setting (`true` or `"header"`) suppresses it. If the standalone `/pi-extensions` command is present, its startup table takes precedence.
+This is a projection before the first request (about four characters per token), not billed usage. It uses the same exclusions as Presets and flags pending extension reloads. The projection includes skills contributed during startup discovery. Only an empty session marker is stored, outside model context. The table isn't replayed or added again on reload or session switches. Pi's `quietStartup` setting (`true` or `"header"`) suppresses it.
 
 ### Menu
 
@@ -73,7 +73,7 @@ This is a projection before the first request (about four characters per token),
 | Live | Inspect the current session. Enter expands a source or reads an entry. **s** switches between groups and the largest individual entries. |
 | Settings | Choose what pi-context shows in the bottom bar. **Space** or **Enter** toggles a field. **r** restores defaults. |
 
-**Migrating from pi-model-rules and pi-extension-manager:** The standalone packages aren't required. Existing rule folders, `pi-model-rules.json`, Pi extension filters and `context-settings.json` are reused without importing or rewriting them. If the standalone `/pi-model-rules` command is present, that extension still applies the rules to avoid duplicate hooks. Disable the old packages and run `/reload` to use only the unified UI; otherwise their commands, footer or startup table can still appear. Installing pi-context does not disable them automatically.
+**Migrating from pi-model-rules and pi-extension-manager:** The standalone packages aren't required. Existing rule folders, `pi-model-rules.json`, Pi extension filters and `context-settings.json` are reused without importing or rewriting them. Disable the old packages and run `/reload`: pi-context doesn't detect them, so running both can apply rules twice and show duplicate startup tables or footers. Installing pi-context does not disable them automatically.
 
 ### Codemode output limit
 

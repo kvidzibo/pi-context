@@ -527,7 +527,7 @@ test("preset instruction choices control projection and injection without replac
     ui: { select: async () => choice } } as unknown as ExtensionCommandContext;
   const draft = preset();
   let inject!: (event: any, ctx: ExtensionCommandContext) => Promise<void>;
-  modelRules({ getCommands: () => [], on: (_: string, handler: typeof inject) => { inject = handler; } } as unknown as ExtensionAPI, dir, () => draft);
+  modelRules({ on: (_: string, handler: typeof inject) => { inject = handler; } } as unknown as ExtensionAPI, dir, () => draft);
   const panel = async () => (await modelPanel(ctx, dir, draft)).items;
   choice = "None";
   await (await panel()).find(row => row.id === "mode")!.enter!();
@@ -585,7 +585,7 @@ test("invalid matching rules preserve automatic and explicit file choices throug
   assert.match((await modelPanel(ctx, dir, saved)).note!, /one__model\.md:1/);
 
   let inject!: (event: any, ctx: ExtensionCommandContext) => Promise<void>;
-  modelRules({ getCommands: () => [], on: (_: string, handler: typeof inject) => { inject = handler; } } as unknown as ExtensionAPI, dir, () => saved);
+  modelRules({ on: (_: string, handler: typeof inject) => { inject = handler; } } as unknown as ExtensionAPI, dir, () => saved);
   const options = { promptGuidelines: [] };
   await inject({ systemPromptOptions: options }, ctx);
   assert.deepEqual(options.promptGuidelines, []);
@@ -611,7 +611,7 @@ test("bundled rules compose with file choices and custom prompts without a globa
   const p = await currentProfile(ctx, dir, draft);
   assert.equal(provisionalPrompt(ctx, dir, p), "Base\n\n<model_rules>\n" + expected + "\n</model_rules>");
   let inject!: (event: any, ctx: ExtensionCommandContext) => Promise<void>;
-  modelRules({ getCommands: () => [], on: (_: string, handler: typeof inject) => { inject = handler; } } as unknown as ExtensionAPI, dir, () => draft);
+  modelRules({ on: (_: string, handler: typeof inject) => { inject = handler; } } as unknown as ExtensionAPI, dir, () => draft);
   await inject({ systemPromptOptions: options }, ctx);
   assert.deepEqual(options.sections, { model_rules: expected });
   draft.rules = [];
@@ -893,7 +893,7 @@ test("bundled global profiles are explicit, previewable and independent of same-
   assert.equal((await currentProfile(ctx, dir)).replacement, undefined);
   assert.equal((await currentProfile(ctx, dir, draft)).replacement?.content, "User version");
   let inject!: (event: any, ctx: ExtensionCommandContext) => Promise<void>;
-  modelRules({ getCommands: () => [], on: (_: string, handler: typeof inject) => { inject = handler; } } as unknown as ExtensionAPI, dir, () => draft);
+  modelRules({ on: (_: string, handler: typeof inject) => { inject = handler; } } as unknown as ExtensionAPI, dir, () => draft);
   for (const [label, file] of [["GPT-6.3 Astra", "gpt-6.3-astra.md"], ["Delegation only", "delegation.md"]]) {
     choice = "Bundled · " + label;
     await (await row()).enter!();
