@@ -367,7 +367,7 @@ test("Enter and Space cycle PR policy, update the preview and save only the chos
   app.ctx.ui.input = async () => "Policy";
   await app.emit("session_start");
   const down = "\x1b[B";
-  app.previewKeys(...newPresetKeys, "\t", ...Array(4).fill(down), "\r", ...Array(6).fill(down),
+  app.previewKeys(...newPresetKeys, "\t", ...Array(4).fill(down), "\r", ...Array(7).fill(down),
     "\r", "\r", " ", "\r", " ", "\r", " ", "\x13");
   await app.command();
   const views = app.menus.filter(menu => /› +Merge PRs/.test(menu));
@@ -861,6 +861,7 @@ test("legacy Minimal assignments use a distinct linked copy and migrate only on 
   assert.match(rules, /Review loop: Run pi-review/);
   assert.match(rules, /Local-only repos: After review loop, merge into main\./);
   assert.match(rules, /Shared repos: After review loop, push \(no force\) and create or update the PR\./);
+  assert.match(rules, /Keep drafts, previews, mockups and prototypes local\./);
   assert.match(rules, /Don't monitor PRs or CI unless requested\./);
   assert.doesNotMatch(rules, /Commit only task changes|Build and deploy production only from main/);
   assert.match(options.promptGuidelines.join("\n"), /Prefer UI icons.*Reuse existing ones or match their style/);
