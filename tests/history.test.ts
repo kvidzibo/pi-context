@@ -4,13 +4,18 @@ import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { contextHistory, contextParts } from "../src/history.ts";
+import { contextHistory as history, contextParts, logChange, type Origin } from "../src/history.ts";
 
 type Messages = Parameters<typeof contextParts>[0];
 const system = (sections: Record<string, string | null>, tools: string[] = []) => ({
   role: "system", content: "", sections, timestamp: 1,
   toolsAdded: tools.map(name => ({ name, description: "Run " + name, parameters: { type: "object" } })),
 }) as unknown as Messages[number];
+
+const contextHistory = (agentDir: string) => {
+  const record = history(agentDir);
+  return (messages: Messages, origin: Origin) => record(messages, origin, { files: [] });
+};
 
 async function setup(t: test.TestContext) {
   const agentDir = await mkdtemp(join(tmpdir(), "pi-history-"));
@@ -53,11 +58,11 @@ test("ignores text that varies by project or launch, but keeps global instructio
   const parts = (cwd: string, id: string, seconds: number, extra = "") => contextParts([system({
     cwd: `<cwd>\n${cwd}\n</cwd>`, rules: `Run ${tmpdir()}/pi-child-${id}/cli. ${seconds}s left.`,
     project_context: `<project_context>\n${extra}${file(cwd + "/AGENTS.md", cwd + "\n</project_instructions>\nwork tail")}</project_context>`,
-  })], agentDir)!;
+  })], agentDir, { files: [join(agentDir, "AGENTS.md"), cwd + "/AGENTS.md"] })!;
   assert.deepEqual(parts("/work/a", "aB3dE6", 600), parts("/work/b", "Zz9yX8", 599));
   assert.deepEqual(Object.keys(parts("/work/a", "aB3dE6", 600)), ["rules"]);
-  const shared = parts("/work/a", "aB3dE6", 600, file(join(agentDir, "AGENTS.md"), "Global")).project_context;
-  assert.match(shared, /Global/);
+  const shared = parts("/work/a", "aB3dE6", 600, file(join(agentDir, "AGENTS.md"), `Global\n${file("/example.md", "Example")}After example`)).project_context;
+  assert.match(shared, /Global[\s\S]*Example[\s\S]*After example/);
   assert.doesNotMatch(shared, /work/);
 });
 
@@ -65,7 +70,9 @@ test("parallel sessions log one change once", async t => {
   const { agentDir, directory, origin, log } = await setup(t);
   // A crashed owner's lock is recovered by exactly one of them.
   await mkdir(directory);
-  await writeFile(join(directory, "lock"), `${spawnSync(process.execPath, ["-e", ""]).pid}-crashed`);
+  const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+  await writeFile(join(directory, "lock"), `${dead}-crashed`);
+  await writeFile(join(directory, `lock.${dead}-crashed.claim`), String(dead));
   await Promise.all(Array.from({ length: 8 }, (_, i) =>
     contextHistory(agentDir)([system({ rules: "Same" })], { ...origin, session: String(i) })));
   assert.equal((await log()).length, 1);
@@ -86,4 +93,18 @@ test("retries after a failure and records removal of the last part", async t => 
     ["first", [{ part: "rules", added: ["Only"], removed: [] }]],
     ["changed", [{ part: "rules", added: [], removed: ["Only"] }]],
     ["changed", [{ part: "rules", added: ["Only"], removed: [] }]]]);
+});
+
+test("an empty baseline counts as first, and a failed save leaves the log intact", async t => {
+  const { agentDir, directory, origin, log } = await setup(t);
+  await contextHistory(agentDir)([system({ rules: "" })], origin);
+  await contextHistory(agentDir)([system({ constructor: "Unusual name" })], origin);
+  const expected = [["first", []], ["changed", [{ part: "constructor", added: ["Unusual name"], removed: [] }]]];
+  assert.deepEqual((await log()).map(e => [e.event, e.changes]), expected);
+
+  // Saving the new snapshot fails before anything is appended.
+  const unsaved = Object.defineProperty({ rules: "C" }, "toJSON", { value() { throw new Error("Disk full"); } });
+  await assert.rejects(logChange(directory, origin, unsaved), /Disk full/);
+  assert.equal((await log()).length, 2);
+  assert.deepEqual((await readdir(directory)).filter(name => /tmp|lock/.test(name)), []);
 });

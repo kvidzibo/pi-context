@@ -234,7 +234,7 @@ test("forced Startup restores only the system message in either order and keeps 
     const messages = [...prefix, user, custom];
     assert.deepEqual((await app.emit("context_with_system", { messages })).messages, messages);
     const logged = JSON.parse((await readFile(join(dir, "context-log", "changes.jsonl"), "utf8")).trim());
-    assert.deepEqual(logged.changes, [{ part: "prompt", added: ["Forced instructions"], removed: [] }]);
+    assert.deepEqual(logged.changes, [{ part: "base prompt", added: ["Forced instructions"], removed: [] }]);
     const snapshot = app.entries.find(entry => entry.type === "context-startup")!;
     assert.deepEqual(snapshot.data, prefix.map(entry => entry === custom ? custom : { role: "system", content: forced, timestamp: 2 }));
     const resumed = setup(dir, [snapshot]);
@@ -2052,16 +2052,18 @@ test("the change log records filtered context, and a log failure never blocks re
   await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
   const app = setup(dir);
   await app.emit("session_start");
+  await app.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: {} });
   await app.emit("context_with_system", { messages });
   const { time, ...entry } = JSON.parse(await readFile(join(dir, "context-log", "changes.jsonl"), "utf8"));
   assert.ok(Date.parse(time));
   assert.deepEqual(entry, { event: "first", model: "test/model", preset: "Lean", mode: "tui", session: "session", cwd: tmpdir(),
-    changes: [{ part: "prompt", added: ["Keep"], removed: [] }] });
+    changes: [{ part: "base prompt", added: ["Keep"], removed: [] }] });
 
   await rm(join(dir, "context-log"), { recursive: true });
   await writeFile(join(dir, "context-log"), "not a folder");
   const failing = setup(dir);
   await failing.emit("session_start");
+  await failing.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: {} });
   for (const content of ["One", "Two"]) {
     const next = [{ role: "system", content, timestamp: 1 }];
     assert.deepEqual((await failing.emit("context_with_system", { messages: next })).messages, next);

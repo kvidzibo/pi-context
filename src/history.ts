@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { appendFile, link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -8,6 +8,8 @@ import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 type Messages = Parameters<typeof getCurrentSystemMessage>[0];
 type Parts = Record<string, string>;
 export interface Origin { model: string; preset: string; mode: string; session: string; cwd: string }
+/** Prompt inputs the transcript doesn't expose: loaded instruction files and any forced prompt. */
+export interface Source { files: string[]; forced?: string }
 export interface Change { part: string; added: string[]; removed: string[] }
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -15,20 +17,22 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const temporary = new RegExp(`(${escape(tmpdir() + sep)}[\\w.-]*-)[A-Za-z0-9]{6}(?![\\w-])`, "g");
 
 /** Effective system sections and tools, without text that varies by project or launch. */
-export function contextParts(messages: Messages, agentDir: string, forced?: string): Parts | undefined {
+export function contextParts(messages: Messages, agentDir: string, { files, forced }: Source): Parts | undefined {
   const system = getCurrentSystemMessage(messages);
   if (!system) return;
   const parts: Parts = {};
-  // Pi puts global instructions first. Cut from the first project file to the last
-  // closing tag: a file quoting that tag must not leak its remaining text.
-  const project = new RegExp(`<project_instructions path="(?!${escape(resolve(agentDir) + sep)})[\\s\\S]*</project_instructions>\\s*`);
+  // Pi puts global instructions first. Cut from the first loaded project file to the
+  // last closing tag: files can quote these tags without leaking or hiding other text.
+  const project = files.filter(path => !resolve(path).startsWith(resolve(agentDir) + sep)).map(escape).join("|");
+  const wrappers = project && new RegExp(`<project_instructions path="(?:${project})">\\n[\\s\\S]*</project_instructions>\\s*`);
   const add = (name: string, raw: string) => {
-    let text = raw.replace(project, "").replace(/<cwd>\n[^\n]*\n<\/cwd>\s*/g, "");
+    let text = (wrappers ? raw.replace(wrappers, "") : raw).replace(/<cwd>\n[^\n]*\n<\/cwd>\s*/g, "");
     if (name === "project_context" && !text.includes("<project_instructions ")) return;
     text = text.replace(temporary, "$1*").replace(/\b\d+s left\b/g, "*s left").trim();
     if (text) parts[name] = text;
   };
-  add("prompt", forced ?? system.content as string);
+  // Section names have no spaces, so these keys cannot collide.
+  add("base prompt", forced ?? system.content as string);
   for (const [name, text] of Object.entries(forced === undefined ? system.sections ?? {} : {})) {
     if (text) add(name, text);
   }
@@ -50,9 +54,10 @@ function extraLines(text = "", other = "") {
 }
 
 export function changedParts(before: Parts, after: Parts): Change[] {
+  const text = (parts: Parts, part: string) => Object.hasOwn(parts, part) ? parts[part] : undefined;
   return [...new Set([...Object.keys(before), ...Object.keys(after)])]
-    .filter(part => before[part] !== after[part])
-    .map(part => ({ part, added: extraLines(after[part], before[part]), removed: extraLines(before[part], after[part]) }));
+    .filter(part => text(before, part) !== text(after, part))
+    .map(part => ({ part, added: extraLines(text(after, part), text(before, part)), removed: extraLines(text(before, part), text(after, part)) }));
 }
 
 const ignore = (code: string) => (error: NodeJS.ErrnoException) => { if (error.code !== code) throw error; };
@@ -83,8 +88,13 @@ async function locked(path: string, run: () => Promise<void>) {
 // Claim a crashed owner's exact lock first, so nobody removes its successor's.
 async function release(path: string, holder: string) {
   const claim = `${path}.${holder}.claim`;
-  try { await writeFile(claim, "", { flag: "wx", mode: 0o600 }); }
-  catch (error) { ignore("EEXIST")(error as NodeJS.ErrnoException); return delay(25); }
+  try { await writeFile(claim, String(process.pid), { flag: "wx", mode: 0o600 }); }
+  catch (error) {
+    ignore("EEXIST")(error as NodeJS.ErrnoException);
+    const claimant = await readFile(claim, "utf8").catch(ignore("ENOENT"));
+    if (claimant && !running(parseInt(claimant))) await rm(claim, { force: true });
+    return delay(25);
+  }
   try {
     if (await readFile(path, "utf8").catch(ignore("ENOENT")) === holder) {
       await rm(path);
@@ -102,20 +112,30 @@ export async function logChange(directory: string, origin: Origin, parts: Parts)
   await locked(join(directory, "lock"), async () => {
     const before: Parts | undefined = await readFile(latest, "utf8").then(JSON.parse, ignore("ENOENT"));
     const changes = changedParts(before ?? {}, parts);
-    if (!changes.length) return;
+    if (before && !changes.length) return;
     const entry = { time: new Date().toISOString(), event: before ? "changed" : "first", ...origin, changes };
-    await appendFile(join(directory, "changes.jsonl"), JSON.stringify(entry) + "\n", { mode: 0o600 });
     const temp = `${latest}.${randomUUID()}.tmp`;
-    await writeFile(temp, JSON.stringify(parts), { mode: 0o600 });
-    await rename(temp, latest);
+    const file = await open(join(directory, "changes.jsonl"), "a", 0o600);
+    try {
+      // Write the larger file first, and undo a partial line: retries must not duplicate or corrupt entries.
+      await writeFile(temp, JSON.stringify(parts), { mode: 0o600 });
+      const { size } = await file.stat();
+      try {
+        await file.appendFile(JSON.stringify(entry) + "\n");
+        await rename(temp, latest);
+      } catch (error) { await file.truncate(size); throw error; }
+    } finally {
+      await file.close();
+      await rm(temp, { force: true });
+    }
   });
 }
 
 /** Check a session's first request, then only when its own context or model changes. */
 export function contextHistory(agentDir: string) {
   let previous: string | undefined;
-  return async (messages: Messages, origin: Origin, forced?: string) => {
-    const parts = contextParts(messages, agentDir, forced);
+  return async (messages: Messages, origin: Origin, source: Source) => {
+    const parts = contextParts(messages, agentDir, source);
     const current = JSON.stringify([origin.session, origin.model, origin.preset, parts]);
     if (!parts || current === previous) return;
     await logChange(join(agentDir, "context-log"), origin, parts);
