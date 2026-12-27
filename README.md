@@ -57,7 +57,7 @@ The projection uses the session's known tools and startup messages, not conversa
 
 ### Startup breakdown
 
-At interactive Pi startup, a table shows the active preset and its estimated tokens. **Extension tools** groups declarations by source; **Prompt context** includes the base prompt and rules, instruction files, skills, startup messages and core tools. An injected **Pinote task** gets its own row instead of counting toward **Startup messages**. Parentheses show tool counts. Bars share one scale. Each side shows up to eight sources, largest first, with all sources in the totals. Below 80 columns the sections stack. Run **`/pi-context`** and press **Tab** to inspect Startup.
+At interactive Pi startup, a table shows the active preset and its estimated tokens. **Extension tools** groups declarations by source; **Prompt context** includes the base prompt and rules, instruction files, skills, startup messages and core tools. Declared messages, rules and sections are counted under their extension’s name; unclaimed messages count toward **Startup messages**. Parentheses show tool counts. Bars share one scale. Each side shows up to eight sources, largest first, with all sources in the totals. Below 80 columns the sections stack. Run **`/pi-context`** and press **Tab** to inspect Startup.
 
 This is a projection before the first request (about four characters per token), not billed usage. It uses the same exclusions as Presets and flags pending extension reloads. The projection includes skills contributed during startup discovery. Only an empty session marker is stored, outside model context. The table isn't replayed or added again on reload or session switches. Pi's `quietStartup` setting (`true` or `"header"`) suppresses it. If the standalone `/pi-extensions` command is present, its startup table takes precedence.
 
@@ -112,6 +112,28 @@ After the first assistant response, **Presets** and **Live** show **First reques
 In fullscreen mode, click Pi’s context percentage or the live usage in the pi-context bottom bar to open **Live**. In either terminal mode, run **`/pi-context live`** or press **Shift+Tab** twice from Presets. Live reads the current branch when you enter the tab, accounting for compaction and context edits. It applies the active preset’s startup exclusions and description overrides, not unsaved edits. Expand a source to inspect individual messages or tool results. **s** ranks entries across sources. **p** toggles the side preview and **v** opens the reader. This tab is read-only and does not require recording.
 
 The window meter uses Pi’s context usage, which can be unknown after compaction. The table independently estimates the projected messages, including the current system prompt and tool declarations. Shares use the sum of those estimates; bars scale to the largest row. Images count toward their message and appear as placeholders, as do thinking blocks. Turn numbers count assistant messages in the retained context. Text and tool arguments may contain secrets. Live does not save them or run other extensions’ request hooks. Use Capture to inspect a future provider request.
+
+### Extension attribution
+
+In **Startup** and **Live**, expand the extension to read its contributions. For example, **Pinote → Task context** shows the injected JSON. Startup covers the initial prefix; Live includes later retained messages. The grouping changes neither the model input nor the total estimate. Startup exclusions still apply to the original branches: excluding Rules also excludes its extension rules. Read the parent with **v** to see its complete original text.
+
+Any extension can answer the generic `context:sources-v1` event, independently of Pi Context:
+
+```ts
+pi.events.on("context:sources-v1", data => {
+  const { reply } = data as { reply(value: unknown): void };
+  reply({
+    id: "example", name: "Notebook", path: fileURLToPath(import.meta.url),
+    messages: { "example-task": "Task context" },
+    sections: { example_cli: "CLI instructions" },
+    rules: { "Use the selected task.": "Task rule" },
+  });
+});
+```
+
+Reply synchronously once per extension. Use a unique stable ID, a short display name and the absolute extension entry path used for tool registration and prompt previews. Optional maps match exact custom message types, custom section names and single-line guidelines (without the bullet). Values are short, fixed labels. Only declare public metadata: rule keys are visible to other extensions. Do not send message bodies, open services or change session state. Consumers call `pi.events.emit("context:sources-v1", { reply })` on demand.
+
+Only present contributions are grouped. Unknown or conflicting claims keep the usual grouping. Live matches structured system sections after patches, not arbitrary text in forced prompts. A past rule whose text has changed may no longer match. Shell results stay under Bash; ownership is not inferred from command text. These labels are for inspection, not a security boundary. Use `system-prompt:preview-v1` separately to preview prompt content before startup.
 
 ### Presets
 

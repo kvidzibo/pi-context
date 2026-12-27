@@ -2,6 +2,7 @@ import { basename, dirname } from "node:path";
 import type { SourceInfo, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { launchToolNames, type Exclusion, type Preset } from "./preferences.ts";
 import { tokens, type Item, type Panel } from "./preview.ts";
+import { startupSources, type Owner, type Sources } from "./sources.ts";
 import { emptyToolSummary, exclusionKey, overrideCost, type Branch } from "./startup.ts";
 
 export function extensionName(path: string) {
@@ -35,7 +36,14 @@ function title(node: Branch): string {
 // Costs are computed on the same exact matches as filtering. A parent includes
 // its children plus its own wrapper; a disabled subtree is subtracted only once.
 export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclusion[] | undefined, expanded: Set<string>,
-  save: (changed: boolean) => void, captured: boolean, replacement?: { original: string; path: string }, preset?: Preset): Panel {
+  save: (changed: boolean) => void, captured: boolean, replacement?: { original: string; path: string }, preset?: Preset, sources?: Sources): Panel {
+  const owners = startupSources(roots, sources);
+  const contributions = new Map<Owner, Item[]>();
+  function collect(owner: Owner, item: Item) {
+    const entries = contributions.get(owner) ?? [];
+    entries.push(item);
+    contributions.set(owner, entries);
+  }
   const off = new Set(disabled?.map(exclusionKey));
   const byName = new Map(tools.map(tool => [tool.name, tool]));
   function visit(node: Branch, inherited = false): Item {
@@ -45,9 +53,13 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
     const mixed = children.some(child => child.state !== "on");
     // Keep rows editable even when their empty wrapper costs nothing.
     const chars = excluded || emptyToolSummary(node, off) ? 0 :
-      (node.override?.chars ?? node.raw.length) - children.reduce((n, child) => n + child.raw.length - child.chars!, 0);
+      (node.override?.chars ?? node.raw.length) - children.reduce((n, child, i) =>
+        n + child.raw.length - (owners.has(node.children[i]) ? 0 : child.chars!), 0);
+    // Move the rows, not the underlying branches. Original parent exclusions
+    // still apply, and the full original remains available in the reader.
+    const visible = children.filter((_, i) => !owners.has(node.children[i]));
     const item: Item = {
-      id: node.id, label: title(node), source: node.source, raw: node.raw, chars, children, inherited,
+      id: node.id, label: title(node), source: node.source, raw: node.raw, chars, children: visible, inherited,
       state: excluded ? "off" : mixed ? "mixed" : "on", spaceLabel: excluded ? "restore" : "exclude",
     };
     if (replacement && node.source === "file:" + replacement.original) {
@@ -59,6 +71,11 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
       if (index >= 0) disabled.splice(index, 1); else disabled.push(node.exclusion);
       save(true);
     };
+    const claim = owners.get(node);
+    if (claim) {
+      item.label = claim.label;
+      collect(claim.owner, item);
+    }
     return item;
   }
 
@@ -68,11 +85,10 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
   const groups = new Map<string, Item[]>();
   const declarations = new Map<Item, Exclusion>();
   let original = 0;
-  let remaining = 0;
   for (const root of roots) {
     const item = visit(root);
     original += root.raw.length;
-    remaining += item.chars!;
+    if (owners.has(root)) continue;
     const tool = root.source.startsWith("tool:") ? byName.get(root.source.slice(5)) : undefined;
     if (!tool) { items.push(item); continue; }
     const source = tool.sourceInfo;
@@ -99,8 +115,9 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
     const overrides = included.filter(child => child.override);
     // Compare the same included tools, rounding only after grouping.
     const originalChars = included.reduce((sum, child) => sum + child.raw.length, 0);
-    items.push({
-      id: "tools:" + path, label: core ? "Core tools" : extensionName(path),
+    const owner = !core && sources?.paths.get(path);
+    const group: Item = {
+      id: "tools:" + path, label: core ? "Core tools" : owner ? "Tool declarations" : extensionName(path),
       source: core ? "Built-in Pi tool declarations" : path,
       raw: children.map(child => child.raw).join("\n"), children,
       chars, state: restore ? "off" : included.length < children.length ? "mixed" : "on",
@@ -117,9 +134,20 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
         }
         save(true);
       }),
+    };
+    if (owner) collect(owner, group);
+    else items.push(group);
+  }
+  for (const [owner, children] of contributions) {
+    const chars = children.reduce((sum, child) => sum + child.chars!, 0);
+    items.push({
+      id: "extension:" + owner.id, label: owner.name, source: owner.path, children, chars,
+      raw: children.map(child => child.raw).join("\n\n"),
+      state: children.every(child => child.state === "on") ? "on" : children.every(child => child.state === "off") ? "off" : "mixed",
     });
   }
   if (items.length) items[0].section = [captured ? "Captured snapshot" : "Provisional startup", "≈ Tokens"];
+  const remaining = items.reduce((sum, item) => sum + item.chars!, 0);
   const saved = original - remaining;
   return {
     title: captured ? "Captured snapshot" : "Default  ·  Read-only baseline",

@@ -15,6 +15,7 @@ import { modelKey, projectedStartup, startupContext } from "./projection.ts";
 import { modelRules, currentProfile, replacementSource } from "./models.ts";
 import type { Profile } from "./profile.ts";
 import { renderBreakdown, startupCosts, type Breakdown } from "./breakdown.ts";
+import { contextSources } from "./sources.ts";
 import { startupPanel } from "./tree.ts";
 import { applyDescriptions, declarationOverride } from "./descriptions.ts";
 import { confirmAction, type Panel } from "./preview.ts";
@@ -237,7 +238,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   }
   function costs(ctx: ExtensionContext, profile: Profile, preset?: Preset) {
     const { roots, tools } = projection(ctx, profile, preset);
-    return startupCosts(roots, tools, preset?.disabled ?? [], agentDir, profile.replacement?.path);
+    return startupCosts(roots, tools, preset?.disabled ?? [], agentDir, profile.replacement?.path, contextSources(pi.events));
   }
   async function estimate(ctx: ExtensionContext, preset?: Preset) {
     const profile = await currentProfile(ctx, agentDir, preset, base);
@@ -275,7 +276,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     }
     const result = startupPanel(roots, tools, preset?.disabled, layout, () => {
       if (!preset) persist();
-    }, !!captured, replacement, preset);
+    }, !!captured, replacement, preset, contextSources(pi.events));
     if (!preset) {
       result.note = captured ? "Session snapshot, not the Default baseline."
         : "Read-only baseline. Save a named copy to customize it.";

@@ -5,6 +5,7 @@ import { terminalSafe } from "./capture.ts";
 import { overrideBadge } from "./layout.ts";
 import type { Exclusion } from "./preferences.ts";
 import { emptyToolSummary, exclusionKey, overrideCost, type Branch } from "./startup.ts";
+import { startupSources, type Sources } from "./sources.ts";
 import { coreTool, extensionName } from "./tree.ts";
 
 interface Row { label: string; tokens: number; tools?: number; override?: { delta: number } }
@@ -12,20 +13,10 @@ interface Cost { label: string; chars: number; tools?: number; overrideChars?: n
 const BASE = "Base prompt & rules";
 export interface Breakdown { preset: string; extensions: Row[]; prompt: Row[]; pending: boolean }
 
-function isPinoteTask(root: Branch): boolean {
-  if (root.source !== "message:pinote-context") return false;
-  // Pinote also sends deselection and error notices under this custom type.
-  try {
-    const context = JSON.parse(root.raw);
-    return context?.service === "pinote" && typeof context.task?.id === "number";
-  } catch {
-    return false;
-  }
-}
-
 // Count each character once, including wrappers and separators owned by a parent.
 // Never use prompt text, headings, messages or tool schemas as session entry labels.
-export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclusion[], agentDir: string, replacement?: string) {
+export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclusion[], agentDir: string, replacement?: string, sources?: Sources) {
+  const owners = startupSources(roots, sources);
   const off = new Set(disabled.map(exclusionKey));
   const byName = new Map(tools.map(tool => [tool.name, tool]));
   const overridden = new Map<string, string>();
@@ -35,7 +26,9 @@ export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclu
 
   function visit(node: Branch, label: string): number {
     if (off.size && (off.has(exclusionKey(node.exclusion)) || emptyToolSummary(node, off))) return 0;
-    if (label === BASE) {
+    const claim = owners.get(node);
+    if (claim) label = claim.owner.name;
+    else if (label === BASE) {
       if (node.previewPath) label = extensionName(node.previewPath);
       else if (node.source.startsWith("file:")) {
         const path = node.source.slice(5);
@@ -59,7 +52,7 @@ export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclu
       const core = coreTool(tool.name, tool.sourceInfo);
       const rows = core ? prompt : extensions;
       const key = core ? "Core tools" : tool.sourceInfo.path;
-      const row = rows.get(key) ?? { label: core ? key : extensionName(key), chars: 0 };
+      const row = rows.get(key) ?? { label: core ? key : sources?.paths.get(key)?.name ?? extensionName(key), chars: 0 };
       const size = root.override?.chars ?? root.raw.length;
       row.chars += size;
       if (root.override) {
@@ -70,7 +63,7 @@ export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclu
       rows.set(key, row);
       declarations += size;
     } else if (root.source.startsWith("message:")) {
-      messages += visit(root, isPinoteTask(root) ? "Pinote task" : "Startup messages");
+      messages += visit(root, "Startup messages");
     } else instructions += visit(root, BASE);
   }
   // Give spare tokens to the largest fractions so both blocks add up to
