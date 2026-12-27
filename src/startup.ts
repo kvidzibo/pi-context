@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { stringify } from "yaml";
+import { openFence } from "./fence.ts";
 import { normalize } from "./normalize.ts";
 import type { Exclusion } from "./preferences.ts";
 
@@ -45,13 +46,12 @@ function positions(text: string, part: string): number[] {
 function fenceEnds(lines: string[]): Map<number, { end: number; closed: boolean }> {
   const ends = new Map<number, { end: number; closed: boolean }>();
   for (let i = 0; i < lines.length; i++) {
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(lines[i]);
-    if (!marker) continue;
-    const close = new RegExp(`^ {0,3}${marker[1][0]}{${marker[1].length},}\\s*$`);
+    const closes = openFence(lines[i]);
+    if (!closes) continue;
     let end = i + 1;
     let closed = false;
     while (end < lines.length) {
-      if (close.test(lines[end++])) { closed = true; break; }
+      if (closes(lines[end++])) { closed = true; break; }
     }
     ends.set(i, { end, closed });
     i = end - 1;

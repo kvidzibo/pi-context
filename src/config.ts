@@ -1,6 +1,7 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { updateLocked } from "./locked-file.ts";
 
 const configPath = (agentDir: string) => join(agentDir, "pi-model-rules.json");
 
@@ -45,15 +46,25 @@ export async function loadFolders(agentDir: string): Promise<Folders> {
     else invalid.push(key);
   }
   if (invalid.length) throw new InvalidFolders(`Invalid config at ${path}: expected absolute paths for ${invalid.join(", ")}`, folders);
-  if (!folders.rulesDir && !folders.agentsDir) throw new Error(`Invalid config at ${path}: expected rulesDir or agentsDir`);
+  if (!folders.rulesDir && !folders.agentsDir) throw new InvalidFolders(`Invalid config at ${path}: expected rulesDir or agentsDir`, folders);
   return folders;
 }
 
-export async function saveFolders(agentDir: string, folders: Folders): Promise<void> {
+/** Save one folder, keeping changes other sessions made since `previous` was loaded. */
+export async function saveFolder(agentDir: string, previous: Folders, key: Folder, dir: string | undefined): Promise<void> {
   const path = configPath(agentDir);
-  if (!folders.rulesDir && !folders.agentsDir) return rm(path, { force: true });
-  await mkdir(agentDir, { recursive: true });
-  const temp = `${path}.${process.pid}.tmp`;
-  await writeFile(temp, `${JSON.stringify(folders, null, 2)}\n`);
-  await rename(temp, path);
+  await updateLocked(path, async () => {
+    let checked: Folder[] = [key];
+    const latest = await loadFolders(agentDir).catch((error: unknown) => {
+      if (!(error instanceof InvalidFolders)) throw error;
+      // Repairing drops invalid values, so they must not hide a path this session still shows.
+      checked = ["rulesDir", "agentsDir"];
+      return error.valid;
+    });
+    if (checked.some(name => latest[name] !== previous[name] && !(name === key && latest[name] === dir))) {
+      throw new Error("Shared folders changed in another session. Check the current paths and retry.");
+    }
+    const next = { ...latest, [key]: dir };
+    return next.rulesDir || next.agentsDir ? `${JSON.stringify(next, null, 2)}\n` : undefined;
+  });
 }

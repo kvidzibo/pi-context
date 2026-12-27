@@ -4,7 +4,7 @@ import type { BeforeAgentStartEvent, ExtensionAPI, ExtensionCommandContext, Exte
 import { bundledProfileText, globalProfiles, instructionLibrary, knownRules, savedRuleIds, selectedRules, type BundledRule } from "./instructions.ts";
 import { defaultPreset, type Preset } from "./preferences.ts";
 import { terminalSafe } from "./capture.ts";
-import { defaultFolder, resolveRulesDir, saveFolders, type Folder } from "./config.ts";
+import { defaultFolder, resolveRulesDir, saveFolder, type Folder } from "./config.ts";
 import { loadProfile, type Profile } from "./profile.ts";
 import { matches } from "./rules.ts";
 import type { Item, Panel } from "./preview.ts";
@@ -259,7 +259,7 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
       if (input === undefined) return;
       const next = resolveRulesDir(input);
       if (input.trim() && !next) throw new Error("Use an absolute path or ~/ path.");
-      await saveFolders(agentDir, { ...p.folders, [key]: next === defaultFolder(agentDir, key) ? undefined : next });
+      await saveFolder(agentDir, p.folders, key, next === defaultFolder(agentDir, key) ? undefined : next);
     };
     items.push({ section: key === "rulesDir" ? ["Shared folders", preset ? "Read-only in presets" : "All presets"] : undefined,
       id: key, label, enterLabel: "edit path", value: p[key], source: p[key], enter: preset ? undefined : () => change(key),

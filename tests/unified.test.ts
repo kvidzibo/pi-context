@@ -216,3 +216,25 @@ test("tool totals count children once, group exclusions are exact and do not dis
   assert.match((await extensions()).items[0].value!, /off$/);
   assert.deepEqual(disabled, []);
 });
+
+test("shared folder edits from two open panels both survive, and a conflict is reported", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-context-folders-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let input = "";
+  const ctx = { getSystemPromptOptions: () => ({}), getSystemPrompt: () => "", ui: { input: async () => input } } as unknown as ExtensionCommandContext;
+  const open = async () => {
+    const { items } = await modelPanel(ctx, dir);
+    return (id: string, path: string) => { input = path; return items.find(item => item.id === id)!.enter!(); };
+  };
+  const saved = async () => JSON.parse(await readFile(join(dir, "pi-model-rules.json"), "utf8"));
+  let [a, b] = [await open(), await open()];
+  await a("rulesDir", "/a1");
+  await b("agentsDir", "/b1");
+  assert.deepEqual(await saved(), { rulesDir: "/a1", agentsDir: "/b1" });
+  [a, b] = [await open(), await open()];
+  await a("rulesDir", "");
+  await b("agentsDir", "/b2");
+  assert.deepEqual(await saved(), { agentsDir: "/b2" });
+  await assert.rejects(async () => a("agentsDir", "/a2"), /changed in another session/);
+  assert.deepEqual(await saved(), { agentsDir: "/b2" });
+});

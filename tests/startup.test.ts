@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { normalize } from "../src/normalize.ts";
 import { branches, filterStartup, flatten } from "../src/startup.ts";
 
 test("guideline previews preserve the warning and scope of an ambiguous prompt", () => {
@@ -169,4 +170,30 @@ test("startup tree boundaries and filtering keep code examples opaque", () => {
       assert.strictEqual(filterStartup(messages, [nodes[0].exclusion])[1], messages[1]);
     }
   }
+});
+
+test("fences opened on list marker lines stay opaque without disabling other exclusions", () => {
+  const saved = { source: "file:/a.md", text: "Omit\n", occurrence: 0, count: 1 };
+  const wrap = (body: string) => [{ role: "system", content:
+    `<project_context>\n<project_instructions path="/a.md">\n${body}</project_instructions>\n</project_context>` }];
+  for (const [first, indent, close] of [
+    ["- ```md", "  ", "```"], ["* ~~~", "  ", "~~~~"], ["1. ```", "   ", "```"], ["10) ~~~md", "    ", "~~~"],
+    ["  - ```", "    ", "```"], ["- 1. ```", "     ", "```"], ["-\t```", "\t", "```"], ["- ````", "  ", "````"], ["- ```", "", "```"],
+  ]) {
+    const example = `${first}\n${indent}# Example\n${indent}<tag>\n${indent}${close}\n`;
+    const body = `# Rules\n${example}# Next\nOmit\n`;
+    const nodes = flatten(branches(wrap(body)));
+    assert.deepEqual(nodes.filter(node => node.label.startsWith("heading:")).map(node => node.raw),
+      [`# Rules\n${example}`, "# Next\nOmit\n"], first);
+    assert.ok(nodes.some(node => node.raw === example));
+    assert.deepEqual(filterStartup(wrap(body), [saved]), wrap(body.replace("Omit\n", "")));
+    const view = JSON.stringify(normalize(wrap(body)[0].content + "\n\n<docs>\nRead\n</docs>"));
+    assert.match(view, /"tag":"docs"/, first);
+  }
+  // Inline code is not a fence, so it cannot swallow the rest of the prompt.
+  const inline = "- ```npm test``` first\nOmit\n";
+  assert.deepEqual(filterStartup(wrap(inline), [saved]), wrap(inline.replace("Omit\n", "")));
+  const open = wrap("- ```\n  # Example\nOmit\n");
+  assert.match(branches(open)[0].label, /ambiguous source delimiters/);
+  assert.deepEqual(filterStartup(open, [saved]), open);
 });
