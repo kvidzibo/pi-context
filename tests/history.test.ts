@@ -144,12 +144,28 @@ test("follows the preset's filtering of the whole prompt and later patches", asy
   const line = flatten(branches([system({ project_context: context(...blocks) }) as StartupMessage])).find(node => node.raw === "Local\n")!;
   assert.match(contextParts([system({ project_context: context(...blocks) })], agentDir,
     { files, filter: messages => filterStartup(messages, [...saved, line.exclusion]) })!.project_context, /Global/);
-  const cli = (id: string) => contextParts([system({ rules: `Run ${tmpdir()}/pinote-${id}/cli` })], agentDir, identity);
-  assert.deepEqual(cli("pqvaic"), cli("HPtyPJ"), "a random suffix can be all lowercase");
-  for (const name of ["source", "202601", "202601/notes"]) {
-    const rules = `Read ${tmpdir()}/build-${name}`;
-    assert.deepEqual(contextParts([system({ rules })], agentDir, identity), { rules });
-  }
+});
+
+test("masks any name directly inside a temporary directory, in sections and tools", async t => {
+  const { agentDir, directory, origin, files, log } = await setup(t);
+  const context = (path: string) => {
+    const message = system({ rules: `Run '${path}/cli' or ${path}.` }, ["bash"]);
+    (message as unknown as { toolsAdded: { description: string }[] }).toolsAdded[0].description = `Logs to ${path}/log`;
+    return message;
+  };
+  const record = (path: string, session: string) => contextHistory(agentDir)([context(path)], { ...origin, session });
+  await record(`${tmpdir()}/pinote-HPtyPJ`, "one");
+  for (const name of ["pinote-pqvaic", "pinote-123456", "other_0b9f6c1e-7c1d-4a52", "4711"]) await record(`${tmpdir()}/${name}`, name);
+  assert.equal((await log()).length, 1);
+  // Files from older versions kept some names.
+  const file = join(directory, (await files())[0]);
+  await writeFile(file, (await readFile(file, "utf8")).replaceAll(`${tmpdir()}/*`, `${tmpdir()}/pinote-*`));
+  await record(`${tmpdir()}/pinote-abcdef`, "upgraded");
+  assert.equal((await log()).length, 1);
+  await record("/var/tmp/fixed", "elsewhere");
+  assert.equal((await log()).length, 2, "other paths are still logged");
+  const parts = (rules: string) => contextParts([system({ rules })], agentDir, { files: [], filter: messages => messages });
+  assert.deepEqual(parts("Use worktrees under `/tmp`. See /tmp/a/b"), { rules: "Use worktrees under `/tmp`. See /tmp/*/b" });
 });
 
 test("reordering sections is a change", async t => {

@@ -17,9 +17,10 @@ export interface Source {
 export interface Change { part: string; added: string[]; removed: string[] }
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-// mkdtemp suffixes and remaining budgets differ on every launch. Six digits are more
-// likely a version, and six lowercase letters a word unless a file inside is named.
-const temporary = new RegExp(`(${escape(tmpdir() + sep)}[\\w.-]*-)(?![a-z]{6}(?![\\\\/])|\\d{6})[A-Za-z0-9]{6}(?![\\w-])`, "g");
+// Names directly inside a temporary directory usually change on every launch, whatever
+// their format. Some extensions use /tmp even when TMPDIR points elsewhere.
+const temporary = new RegExp(`(?<![\\w.~-])((?:${escape(tmpdir())}|/tmp)[\\\\/])[^\\s\\\\/"'\`<>|;,()]+`, "g");
+const stable = (text: string) => text.replace(temporary, "$1*").replace(/\b\d+s left at start\b/g, "*s left at start").trim();
 
 const isGlobal = (path: string, agentDir: string) => resolve(path).startsWith(resolve(agentDir) + sep);
 
@@ -58,7 +59,7 @@ export function contextParts(messages: Messages, agentDir: string, { files, forc
   const rendered = hasFile(system.content as string, path => !isGlobal(path, agentDir));
   const parts: [string, string][] = [];
   const add = (name: string, raw: string) => {
-    const text = raw.replace(temporary, "$1*").replace(/\b\d+s left at start\b/g, "*s left at start").trim();
+    const text = stable(raw);
     if (text) parts.push([name, text]);
   };
   // Section names have no spaces, so these keys cannot collide.
@@ -67,7 +68,7 @@ export function contextParts(messages: Messages, agentDir: string, { files, forc
     if (text && name !== "cwd") add(name, text);
   }
   for (const { name, description, parameters } of system.toolsAdded ?? []) {
-    parts.push([`tool:${name}`, `${description}\n${JSON.stringify(parameters, null, 2)}`]);
+    add(`tool:${name}`, `${description}\n${JSON.stringify(parameters, null, 2)}`);
   }
   return Object.fromEntries(parts);
 }
@@ -108,7 +109,9 @@ export async function logChange(directory: string, origin: Origin, context: Part
       const last = Math.max(0, ...(await readdir(folder)).filter(name => /^\d+\.json$/.test(name)).map(name => parseInt(name)));
       const path = (number: number) => join(folder, `${String(number).padStart(6, "0")}.json`);
       const before: Parts | undefined = last ? JSON.parse(await readFile(path(last), "utf8")).context : undefined;
-      const changes = changedParts(before ?? {}, context);
+      // Older files can hold names that are masked now.
+      const known = Object.fromEntries(Object.entries(before ?? {}).map(([part, text]) => [part, stable(text)]));
+      const changes = changedParts(known, context);
       if (before && !changes.length) return;
       const entry = { time: new Date().toISOString(), event: before ? "changed" : "first", ...origin, changes, context };
       await writeFile(temp, JSON.stringify(entry, null, 2) + "\n", { mode: 0o600 });
