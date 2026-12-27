@@ -6,6 +6,7 @@ import { defaultPreset, type Preset } from "./preferences.ts";
 import { terminalSafe } from "./capture.ts";
 import { defaultFolder, resolveRulesDir, saveFolders, type Folder } from "./config.ts";
 import { loadProfile, type Profile } from "./profile.ts";
+import { matches } from "./rules.ts";
 import type { Item, Panel } from "./preview.ts";
 import { flatten, type Branch } from "./startup.ts";
 
@@ -201,6 +202,9 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
   const global = ctx.getSystemPromptOptions().contextFiles?.find(file => file.path === globalPath(agentDir));
   if (preset) {
     const selected = preset.rules;
+    // Selection follows filenames even when one parse error leaves p.active empty.
+    const model = ctx.model;
+    const files = selected === "auto" ? p.rules.filter(r => model && matches(r.pattern, model)).map(r => r.file) : selected;
     const mode = selected === "auto" ? "Match model" : selected.length ? "Selected files" : "None";
     items.push({ id: "mode", label: "Additional rule files", value: mode, enterLabel: "choose mode",
       source: "Choose a mode or toggle individual files below", raw: p.active.flatMap(entry => entry.rules).join("\n"),
@@ -208,10 +212,9 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
         const prompt = `Additional rule files  /  ${preset.name}\nCurrent: ${mode}   ·   Use Space on files to customize.`;
         const answer = await ctx.ui.select(prompt, ["Match model", "Select files", "None"]);
         if (answer === "Match model") preset.rules = "auto";
-        if (answer === "Select files") preset.rules = p.active.map(entry => entry.file);
+        if (answer === "Select files") preset.rules = files;
         if (answer === "None") preset.rules = [];
       } });
-    const files = selected === "auto" ? p.active.map(r => r.file) : selected;
     for (const rule of p.rules) {
       const on = files.includes(rule.file);
       items.push({ id: "file:" + rule.file, label: "  " + rule.file, value: on ? "on" : "off",
