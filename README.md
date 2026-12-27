@@ -177,7 +177,7 @@ Use a dedicated named copy on launch and resume, not a model assignment shared w
 - **Expanded (default):** Protect secrets and enable all Reviewer checks, including caller and test inspection, correctness and security, reassessing findings, fix-only reviews, generated artifacts and non-text changes. **Check for dead code** flags code the changes leave unused or unreachable, even in unchanged files. Cleanup alone is a low-severity finding.
 - **Minimal:** Keep **Security → Protect secrets** and just the first four Reviewer checks: **Check for regressions**, **Trace failure paths**, **Require concrete evidence** and **Exclude unrelated issues**.
 
-After updating Pi Context, run `/reload` to pick up bundled presets and their rules together. Saved assignments still take effect on the next agent launch without a reload. To keep a rule off across wording changes, disable it in **Instructions** rather than excluding its exact text in **Startup**.
+After updating Pi Context, run `/reload` to pick up bundled presets and their rules together in the current session. Saved assignments and updated bundled presets and rules take effect on the next agent launch without a reload. If the session’s loaded code can’t read the updated files, the launch stops before starting a child and asks for `/reload`. A child whose resolved preset still differs is rejected; reload the parent and retry. To keep a rule off across wording changes, disable it in **Instructions** rather than excluding its exact text in **Startup**.
 
 Bundles are read-only templates, not assignable presets. **Enter** on **+ Create copy** starts a linked draft. Review the instructions before confirming. Press **a** for these actions:
 

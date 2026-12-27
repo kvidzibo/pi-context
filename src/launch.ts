@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { DefaultPackageManager, SettingsManager, type ExtensionAPI, type ResolvedResource } from "@earendil-works/pi-coding-agent";
 import { launchPreset, presetNames } from "./catalog.ts";
-import { bundledChoices } from "./instructions.ts";
+import { bundledChoices, withCurrentLibrary } from "./instructions.ts";
 import type { Preset } from "./preferences.ts";
 import { extensionAllowed, real, selfPaths } from "./reload.ts";
 import { builtinExtensions } from "./toggle.ts";
@@ -101,14 +101,14 @@ export async function launchPlan({ preset: name, model, cwd, providerExtensions 
 export function registerLauncher(pi: ExtensionAPI, agentDir: string, catalog: () => Promise<Preset[]>, active: () => Preset | undefined) {
   async function plan(request: LaunchRequest) {
     const self = selfPaths(pi);
-    return launchPlan(request, agentDir, await catalog(), path => self.has(path));
+    return withCurrentLibrary(catalog, presets => launchPlan(request, agentDir, presets, path => self.has(path)));
   }
 
   // Reply synchronously with a promise so callers can distinguish an absent
   // extension from a failed lookup.
   pi.events.on("pi-context:presets-v1", data => {
     const { reply } = data as { reply: (names: Promise<string[]>) => void };
-    reply(catalog().then(presetNames));
+    reply(withCurrentLibrary(catalog, presetNames));
   });
   pi.events.on("pi-context:launch-v2", data => {
     const request = data as LaunchRequest;
