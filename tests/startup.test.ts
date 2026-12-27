@@ -57,6 +57,16 @@ test("repeated sections and files share duplicate counts without retargeting on 
   }
 });
 
+test("an instruction matching the end of its heading targets the body line", () => {
+  const system = (body: string) => [{ role: "system", content:
+    `<project_instructions path="/a.md">\n## Run tests.\n${body}</project_instructions>` }];
+  const leaf = flatten(branches(system("Run tests.\nOther.\n"))).find(node => node.raw === "Run tests.\n")!;
+  assert.equal(leaf.exclusion.occurrence, 1);
+  for (const gap of ["", "\n"]) {
+    assert.deepEqual(filterStartup(system(gap + "Run tests.\n"), [leaf.exclusion]), system(gap));
+  }
+});
+
 test("section patches replace rather than duplicate the head even before the first user", () => {
   const system = (name: string, shared = "Shared\n") =>
     ({ role: "system", content: "", sections: { rules: `<rules>\n${name}\n${shared}</rules>` } });
