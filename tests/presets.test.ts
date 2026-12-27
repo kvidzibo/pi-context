@@ -522,6 +522,51 @@ test("preset instruction choices control projection and injection without replac
   assert.match((await currentProfile(ctx, dir, draft)).rulesError!, /missing.md/);
 });
 
+test("invalid matching rules preserve automatic and explicit file choices through save and repair", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-rule-files-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const rules = join(dir, "model-rules");
+  await mkdir(rules);
+  await writeFile(join(rules, "*.md"), "- Common");
+  await writeFile(join(rules, "one__model.md"), "Invalid");
+  await writeFile(join(rules, "other.md"), "- Extra");
+
+  const warnings: string[] = [];
+  const ctx = { model: { provider: "one", id: "model" }, hasUI: true, getSystemPromptOptions: () => ({}),
+    ui: { select: async () => "Select files", notify: (message: string) => warnings.push(message) } } as unknown as ExtensionCommandContext;
+  const draft = preset();
+  const panel = await modelPanel(ctx, dir, draft);
+  assert.match(panel.note!, /Rule files not applied: one__model\.md:1/);
+  assert.equal(panel.items.find(row => row.id === "file:*.md")?.value, "on");
+  await panel.items.find(row => row.id === "mode")!.enter!();
+  assert.deepEqual(draft.rules, ["*.md", "one__model.md"]);
+
+  draft.rules = "auto";
+  await (await modelPanel(ctx, dir, draft)).items.find(row => row.id === "file:other.md")!.space!();
+  const files = ["*.md", "one__model.md", "other.md"];
+  assert.deepEqual(draft.rules, files);
+  await (await modelPanel(ctx, dir, draft)).items.find(row => row.id === "mode")!.enter!();
+  assert.deepEqual(draft.rules, files);
+  await savePreferences(path, [], undefined, { previous: [], next: [draft] });
+  const [saved] = (await loadPreferences(path)).presets!;
+  assert.ok("agents" in saved);
+  assert.deepEqual(saved.rules, files);
+  assert.match((await modelPanel(ctx, dir, saved)).note!, /one__model\.md:1/);
+
+  let inject!: (event: any, ctx: ExtensionCommandContext) => Promise<void>;
+  modelRules({ getCommands: () => [], on: (_: string, handler: typeof inject) => { inject = handler; } } as unknown as ExtensionAPI, dir, () => saved);
+  const options = { promptGuidelines: [] };
+  await inject({ systemPromptOptions: options }, ctx);
+  assert.deepEqual(options.promptGuidelines, []);
+  assert.match(warnings[0], /Rule files not applied: one__model\.md:1/);
+  await writeFile(join(rules, "one__model.md"), "- Repaired");
+  assert.equal((await modelPanel(ctx, dir, saved)).note, undefined);
+  await inject({ systemPromptOptions: options }, ctx);
+  assert.deepEqual(options.promptGuidelines, ["Common", "Extra", "Repaired"]);
+  assert.equal(warnings.length, 1);
+});
+
 test("bundled rules compose with file choices and custom prompts without a global file", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-library-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
