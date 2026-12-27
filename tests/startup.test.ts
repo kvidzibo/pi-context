@@ -57,6 +57,17 @@ test("repeated sections and files share duplicate counts without retargeting on 
   }
 });
 
+test("section patches replace rather than duplicate the head even before the first user", () => {
+  const system = (name: string, shared = "Shared\n") =>
+    ({ role: "system", content: "", sections: { rules: `<rules>\n${name}\n${shared}</rules>` } });
+  const saved = { source: "section:rules", text: "Shared\n", occurrence: 0, count: 1 };
+  const user = { role: "user", content: "Shared\n" };
+  const messages = [system("Head"), system("Before"), user, system("After")];
+  const lines = flatten(branches(messages)).filter(node => node.raw === saved.text);
+  assert.deepEqual(lines.map(node => node.exclusion), [saved, saved]);
+  assert.deepEqual(filterStartup(messages, [saved]), [system("Head", ""), system("Before", ""), user, system("After", "")]);
+});
+
 test("startup tree boundaries and filtering keep code examples opaque", () => {
   const examples = [
     { code: "```markdown\n# Example heading, not a real section\nexample text\n```\n", wrapped: false },

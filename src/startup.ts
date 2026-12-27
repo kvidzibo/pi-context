@@ -60,8 +60,8 @@ function fenceEnds(lines: string[]): Map<number, { end: number; closed: boolean 
 }
 
 /** Source-preserving reading tree. No YAML is ever converted back into instructions. */
-export function textBranch(raw: string, source = "prompt", label = "system", depth = 0, preview?: PromptPreview): Branch {
-  const root = parseBranch(raw, source, label, depth, preview);
+export function textBranch(raw: string): Branch {
+  const root = parseBranch(raw);
   assignExclusions([root]);
   return root;
 }
@@ -208,16 +208,25 @@ function promptParts(message: StartupMessage): string[] {
 }
 
 function startupTrees(messages: StartupMessage[], preview?: PromptPreview, startup?: StartupMessage[]) {
-  const end = messages.findIndex(message => message.role === "user");
-  const roots = messages.slice(0, end < 0 ? undefined : end).map(message => {
-    if (message.role === "system") return parseBranch(promptParts(message).join("\n\n"), "prompt", "system:", 0, preview);
-    if (message.role !== "custom") return;
-    if (startup && !startup.some(initial => initial.role === "custom" &&
-      initial.customType === message.customType && initial.timestamp === message.timestamp)) return;
+  const roots: (Branch | undefined)[] = [];
+  const shared: Branch[] = [];
+  for (const [index, message] of messages.entries()) {
+    if (message.role === "user") break;
+    if (message.role !== "system" && message.role !== "custom") continue;
+    if (message.role === "custom" && startup && !startup.some(initial => initial.role === "custom" &&
+      initial.customType === message.customType && initial.timestamp === message.timestamp)) continue;
+    const raw = promptParts(message).join("\n\n");
     const type = message.customType ?? "custom";
-    return parseBranch(promptParts(message).join("\n\n"), `message:${type}`, `message: ${quote(type)}`);
-  });
-  assignExclusions(roots.filter(root => root !== undefined));
+    const root = message.role === "system"
+      ? parseBranch(raw, "prompt", "system:", 0, index === 0 ? preview : undefined)
+      : parseBranch(raw, `message:${type}`, `message: ${quote(type)}`);
+    roots[index] = root;
+    // Pi appends plain content, but a section patch replaces earlier guidance
+    // by name, even when it precedes the first user message.
+    if (index > 0 && message.role === "system" && message.sections && !message.content) assignExclusions([root]);
+    else shared.push(root);
+  }
+  assignExclusions(shared);
   return roots;
 }
 
