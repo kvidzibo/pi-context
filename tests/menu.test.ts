@@ -1243,6 +1243,29 @@ test("Compact tool parameters toggle updates the projection and request without 
   assert.deepEqual(await run(), tool);
 });
 
+test("the startup table, Startup and Live use the same extension declaration for a hidden task", async () => {
+  const app = setup();
+  const session = SessionManager.inMemory();
+  app.ctx.sessionManager.getBranch = () => session.getBranch();
+  app.ctx.sessionManager.buildSessionProjection = () => session.buildSessionProjection();
+  const content = '{"id":1506,"task":"inspect context"}';
+  session.appendCustomMessageEntry("example-task", content, false, { private: "not shown" });
+  app.events.on("context:sources-v1", data => (data as { reply(v: unknown): void }).reply({
+    id: "example", name: "Notebook", path: "/example/index.ts", messages: { "example-task": "Task context" },
+  }));
+  await app.emit("session_start", { reason: "startup" });
+  await app.emit("resources_discover");
+  assert.match(app.savedText(), /Notebook/);
+  app.previewKeys("\t");
+  await app.command();
+  assert.match(app.menus[1], /Notebook/);
+  await app.command("live");
+  assert.match(app.menus.at(-1)!, /Notebook \(1\)/);
+  assert.match(app.menus.at(-1)!, /Task context/);
+  assert.ok(app.menus.at(-1)!.includes(content));
+  assert.doesNotMatch(app.menus.at(-1)!, /not shown/);
+});
+
 test("Presets and Live distinguish branch-first input from startup estimates and current usage", async () => {
   const app = setup();
   const session = SessionManager.inMemory();

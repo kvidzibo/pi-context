@@ -6,6 +6,7 @@ import { getAgentDir, SettingsManager, type ExtensionAPI, type ExtensionCommandC
 import { Text } from "@earendil-works/pi-tui";
 import { extensionsPanel } from "./extensions.ts";
 import { namedPreset, presetNames, readCatalog } from "./catalog.ts";
+import { contextSources } from "./sources.ts";
 import { livePanel } from "./live.ts";
 import { presetEditor } from "./presets.ts";
 import { modelPanel } from "./models.ts";
@@ -217,7 +218,7 @@ export default function contextInspector(pi: ExtensionAPI) {
           try {
             const panel = nav.tab === "Presets" ? await editor.overview()
               : nav.tab === "Startup" ? await controls.panel(ctx, finish, editor.draft, editor.draft ? editor.folds : undefined)
-              : nav.tab === "Live" ? livePanel(controls.applyPreset(ctx.sessionManager.buildSessionProjection().messages), ctx.getContextUsage(), nav)
+              : nav.tab === "Live" ? livePanel(controls.applyPreset(ctx.sessionManager.buildSessionProjection().messages), ctx.getContextUsage(), nav, contextSources(pi.events), pi.getAllTools())
               : nav.tab === "Instructions" ? await modelPanel(ctx, agentDir, editor.draft, instructionFolds)
               : nav.tab === "Extensions" ? await extensionsPanel(pi, ctx, agentDir, expanded, editor.draft)
               : nav.tab === "Settings" ? controls.settings(ctx)

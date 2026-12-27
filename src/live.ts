@@ -1,9 +1,11 @@
 import { getCurrentSystemMessage, getSystemMessageText } from "@earendil-works/pi-ai";
-import { convertToLlm, estimateTokens, type ContextUsage, type SessionContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import { convertToLlm, estimateTokens, type ContextUsage, type SessionContext, type SessionEntry, type ToolInfo } from "@earendil-works/pi-coding-agent";
+import { ruleSource, type Owner, type Sources } from "./sources.ts";
 import type { Item, Navigation, Panel } from "./preview.ts";
 
 const format = (n: number) => n.toLocaleString("en-US");
 const firstLine = (text: string) => text.trimStart().slice(0, 120).split("\n", 1)[0];
+interface Part { owner: Owner; label: string; raw: string; chars: number }
 type LiveItem = Item & { liveTokens: number };
 const bySize = (a: LiveItem, b: LiveItem) => b.liveTokens - a.liveTokens;
 
@@ -25,25 +27,62 @@ export function firstRequestUsage(branch: SessionEntry[]) {
 }
 
 // Use only the active, edited projection. No transcript copy is kept between menu visits.
-export function liveSources(messages: SessionContext["messages"]) {
-  const groups = new Map<string, LiveItem[]>();
+export function liveSources(messages: SessionContext["messages"], sources?: Sources, tools: ToolInfo[] = []) {
+  const groups = new Map<string, { name: string; children: LiveItem[] }>();
   const calls = new Map<string, string>();
   let turn = 0, index = 0;
-  function add(source: string, label: string, raw: string, tokens: number) {
-    const entries = groups.get(source) ?? [];
-    entries.push({ id: `entry:${index++}`, label, raw, liveTokens: tokens,
+  function add(source: string, label: string, raw: string, tokens: number, owner?: Owner) {
+    const key = owner ? "extension:" + owner.id : source;
+    const group = groups.get(key) ?? { name: owner?.name ?? source, children: [] };
+    group.children.push({ id: `entry:${index++}`, label, raw, liveTokens: tokens,
       source: source + (turn ? ` · Turn ${turn}` : "") });
-    groups.set(source, entries);
+    groups.set(key, group);
+  }
+
+  // Split an existing estimate, never round every contribution up separately.
+  // Separators belong to the remainder (or the final entry if all are owned).
+  function split(total: number, label: string, rest: string, parts: Part[]) {
+    let used = 0;
+    for (const [i, part] of parts.entries()) {
+      const next = !rest && i === parts.length - 1 ? total : used + part.chars;
+      add(part.owner.name, part.label, part.raw, Math.ceil(next / 4) - Math.ceil(used / 4), part.owner);
+      used = next;
+    }
+    if (rest) add("Startup", label, rest, Math.ceil(total / 4) - Math.ceil(used / 4));
   }
 
   // Pi stores later prompt sections and tool changes as patches, not additional copies.
   const system = getCurrentSystemMessage(messages);
   if (system) {
     const prompt = getSystemMessageText(system);
-    if (prompt) add("Startup", "System instructions", prompt, Math.ceil(prompt.length / 4));
+    if (prompt) {
+      const sections = { ...system.sections };
+      const parts: Part[] = [];
+      for (const [key, raw] of Object.entries(sections)) {
+        if (!raw) continue;
+        const claim = sources?.sections.get(key);
+        if (claim) {
+          parts.push({ ...claim, raw, chars: raw.length });
+          delete sections[key];
+        } else if (sources && key === "rules") {
+          sections[key] = raw.split("\n").filter(line => {
+            const rule = ruleSource(sources, line);
+            if (rule) parts.push({ ...rule, raw: line, chars: line.length });
+            return !rule;
+          }).join("\n");
+        }
+      }
+      split(prompt.length, "System instructions", getSystemMessageText({ ...system, sections }), parts);
+    }
     if (system.toolsAdded?.length) {
-      const tools = JSON.stringify(system.toolsAdded);
-      add("Startup", "Tool declarations", JSON.stringify(system.toolsAdded, null, 2), Math.ceil(tools.length / 4));
+      const byName = new Map(tools.map(tool => [tool.name, tool.sourceInfo.path]));
+      const parts: Part[] = [];
+      const rest = system.toolsAdded.filter(tool => {
+        const owner = sources?.paths.get(byName.get(tool.name) ?? "");
+        if (owner) parts.push({ owner, label: tool.name, raw: JSON.stringify(tool, null, 2), chars: JSON.stringify(tool).length });
+        return !owner;
+      });
+      split(JSON.stringify(system.toolsAdded).length, "Tool declarations", rest.length ? JSON.stringify(rest, null, 2) : "", parts);
     }
   }
   for (const original of messages) {
@@ -82,21 +121,26 @@ export function liveSources(messages: SessionContext["messages"]) {
         break;
       }
       case "bashExecution": add("Bash", firstLine(original.command), raw, tokens); break;
-      case "custom": add("Custom", original.customType, raw, tokens); break;
+      case "custom": {
+        const claim = sources?.messages.get(original.customType);
+        add(claim ? original.customType : "Custom", claim?.label ?? original.customType, raw, tokens, claim?.owner);
+        break;
+      }
       case "compactionSummary": add("Summaries", "Compaction", raw, tokens); break;
       case "branchSummary": add("Summaries", "Branch", raw, tokens); break;
     }
   }
-  return [...groups].map(([name, children]) => {
+  return [...groups].map(([key, { name, children }]) => {
     children.sort(bySize);
     const liveTokens = children.reduce((sum, child) => sum + child.liveTokens, 0);
     const raw = children.map(child => `${format(child.liveTokens).padStart(8)}  ${child.label}`).join("\n");
-    return { id: `group:${name}`, label: `${name} (${children.length})`, source: name, raw, liveTokens, children };
+    return { id: `group:${key}`, label: `${name} (${children.length})`, source: name, raw, liveTokens, children };
   }).sort(bySize);
 }
 
-export function livePanel(messages: SessionContext["messages"], usage: ContextUsage | undefined, nav: Navigation): Panel {
-  const groups = liveSources(messages);
+export function livePanel(messages: SessionContext["messages"], usage: ContextUsage | undefined, nav: Navigation,
+  sources?: Sources, tools?: ToolInfo[]): Panel {
+  const groups = liveSources(messages, sources, tools);
   const total = groups.reduce((sum, group) => sum + group.liveTokens, 0);
   const state = nav.live ??= { split: true, flat: false, expanded: new Set<string>() };
   const items: Item[] = state.flat ? groups.flatMap(group => group.children.map(child => ({

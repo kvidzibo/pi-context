@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, ToolInfo } from "@earendil-works/pi-coding-agent";
+import { reserved } from "./sources.ts";
 import { applyDescriptions } from "./descriptions.ts";
 import { extensionInventory } from "./extensions.ts";
 import { currentProfile, customPrompt, projectGuidelines, provisionalPrompt, type PromptContext } from "./models.ts";
@@ -32,7 +33,6 @@ function startupMessages(ctx: ExtensionContext, snapshot?: StartupMessage[]): St
 
 interface PreviewSection { path: string; section: string; content: string }
 interface PreviewRules { path: string; promptGuidelines: string[] }
-const reserved = new Set(["preamble", "tools", "rules", "docs", "addendum", "project_context", "skills", "model", "cwd", "model_rules"]);
 
 // Ask only for declarative previews. Replaying before_agent_start can open
 // sockets, consume budgets or otherwise change the session.
