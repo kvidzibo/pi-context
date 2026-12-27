@@ -8,5 +8,6 @@
   2. **Reuse when appropriate**: Reuse suitable drafts; otherwise draft from scratch. <!-- id:reuse -->
 - **Visual drafts**: UI drafts: standalone HTML with screenshots of the running app, never mockups. <!-- id:visual-drafts -->
 - **Prefer icons**: Prefer UI icons. Reuse existing ones or match their style. <!-- id:prefer-icons -->
+- **Consider generic solutions**: Consider generic solutions first. Prefer the simplest approach that avoids unnecessary coupling and special cases. <!-- id:consider-generic-solutions -->
 - **Prefer existing patterns**: Prefer existing patterns and workflows unless switching offers major gains. <!-- id:prefer-existing-patterns -->
 - **Remove unnecessary code**: Remove unneeded code and features, including speculative ones. <!-- id:remove-unnecessary-code -->
