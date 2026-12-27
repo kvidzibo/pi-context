@@ -9,6 +9,65 @@ test("guideline previews preserve the warning and scope of an ambiguous prompt",
   assert.deepEqual(branches(messages, undefined, preview), branches(messages));
 });
 
+test("quoted project instructions stay in their message, not the file or another quote", () => {
+  const wrapper = '<project_instructions path="/a.md">\nKeep\nShared\n</project_instructions>';
+  const system = { role: "system", content: `<project_context>\n${wrapper}\n</project_context>` };
+  const quote = { role: "custom", customType: "quote", content: wrapper };
+  const other = { ...quote, customType: "other" };
+  const user = { role: "user", content: wrapper };
+  const messages = [system, quote, other, quote, user, quote, system];
+  const original = structuredClone(messages);
+  const nodes = flatten(branches(messages));
+  const lines = nodes.filter(node => node.raw === "Shared\n");
+  assert.deepEqual(lines.map(({ exclusion: e }) => [e.source, e.occurrence, e.count]), [
+    ["file:/a.md", 0, 1], ["message:quote", 0, 2], ["message:other", 0, 1], ["message:quote", 1, 2],
+  ]);
+  assert.equal(new Set(lines.map(node => node.id)).size, 4);
+  const trimmed = (message: typeof system) => ({ ...message, content: message.content.replace("Shared\n", "") });
+  assert.deepEqual(filterStartup(messages, [lines[3].exclusion], messages.slice(0, 4)),
+    [system, quote, other, trimmed(quote), user, quote, system]);
+  const quotes = nodes.filter(node => node.source === "message:quote" && node.raw === wrapper);
+  assert.deepEqual(filterStartup(messages, [quotes[0].exclusion]), [system, other, quote, user, quote, system]);
+  const saved = { source: "file:/a.md", text: "Shared\n", occurrence: 0, count: 1 };
+  assert.deepEqual(filterStartup(messages, [saved]), [trimmed(system), quote, other, quote, user, quote, trimmed(system)]);
+  assert.deepEqual(messages, original);
+});
+
+test("repeated sections and files share duplicate counts without retargeting on reorder", () => {
+  for (const tag of ["rules", 'project_instructions path="/a.md"']) {
+    const wrap = (name: string) => `<${tag}>\n${name}\nShared\n</${tag.split(" ")[0]}>`;
+    const a = wrap("Alpha"), b = wrap("Beta");
+    const system = (...parts: string[]) => [{ role: "system", content: parts.join("\n") }];
+    const single = branches(system(a))[0].children[0];
+    assert.deepEqual(filterStartup(system(a, a), [single.exclusion]), system(a, a));
+    for (const repeated of [system(a, a), system(a, b), system(b, a), [...system(a), ...system(a)]]) {
+      assert.deepEqual(filterStartup(repeated, [single.children[1].exclusion]), repeated);
+      const lines = flatten(branches(repeated)).filter(node => node.raw === "Shared\n");
+      assert.notEqual(lines[0].id, lines[1].id);
+      assert.deepEqual(lines.map(node => node.exclusion.count), [2, 2]);
+      assert.deepEqual(filterStartup(system(a), [lines[0].exclusion]), system(a));
+    }
+    const [first, second] = branches(system(a, a))[0].children;
+    assert.deepEqual([first.exclusion.occurrence, second.exclusion.occurrence], [0, 1]);
+    assert.deepEqual(filterStartup(system(a, a), [second.exclusion]), system(a, ""));
+    assert.deepEqual(filterStartup(system(a), [second.exclusion]), system(a));
+    const shared = branches(system(a, b))[0].children[0].children[1].exclusion;
+    assert.deepEqual(filterStartup(system(b, a), [shared]), system(b, a.replace("Shared\n", "")));
+    assert.deepEqual(filterStartup(system(b, a), [single.children[0].exclusion]), system(b, a.replace("Alpha\n", "")));
+  }
+});
+
+test("section patches replace rather than duplicate the head even before the first user", () => {
+  const system = (name: string, shared = "Shared\n") =>
+    ({ role: "system", content: "", sections: { rules: `<rules>\n${name}\n${shared}</rules>` } });
+  const saved = { source: "section:rules", text: "Shared\n", occurrence: 0, count: 1 };
+  const user = { role: "user", content: "Shared\n" };
+  const messages = [system("Head"), system("Before"), user, system("After")];
+  const lines = flatten(branches(messages)).filter(node => node.raw === saved.text);
+  assert.deepEqual(lines.map(node => node.exclusion), [saved, saved]);
+  assert.deepEqual(filterStartup(messages, [saved]), [system("Head", ""), system("Before", ""), user, system("After", "")]);
+});
+
 test("startup tree boundaries and filtering keep code examples opaque", () => {
   const examples = [
     { code: "```markdown\n# Example heading, not a real section\nexample text\n```\n", wrapped: false },

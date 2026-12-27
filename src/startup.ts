@@ -60,7 +60,13 @@ function fenceEnds(lines: string[]): Map<number, { end: number; closed: boolean 
 }
 
 /** Source-preserving reading tree. No YAML is ever converted back into instructions. */
-export function textBranch(raw: string, source = "prompt", label = "system", depth = 0, preview?: PromptPreview): Branch {
+export function textBranch(raw: string): Branch {
+  const root = parseBranch(raw);
+  assignExclusions([root]);
+  return root;
+}
+
+function parseBranch(raw: string, source = "prompt", label = "system", depth = 0, preview?: PromptPreview): Branch {
   const lines = (preview?.base ?? raw).match(/[^\n]*\n|[^\n]+$/g) ?? [];
   const fences = fenceEnds(lines);
   // Missing terminators make source tags ambiguous (including literal opening
@@ -102,7 +108,9 @@ export function textBranch(raw: string, source = "prompt", label = "system", dep
       }
       if (balance) end = i + 1;
       else {
-        const path = open[1] === "project_instructions" ? /\bpath="([^"]+)"/.exec(line)?.[1] : undefined;
+        // A wrapper quoted in a message, file or unrelated section belongs to that source.
+        const path = open[1] === "project_instructions" && (source === "prompt" || source === "section:project_context")
+          ? /\bpath="([^"]+)"/.exec(line)?.[1] : undefined;
         childSource = path ? `file:${path}` : source === "prompt" ? `section:${open[1]}` : source;
         name = path ? `file: ${quote(path)}` : `${open[1]}:`;
       }
@@ -125,7 +133,7 @@ export function textBranch(raw: string, source = "prompt", label = "system", dep
       if (end > start + 1 && !fence) {
         // Parse the body, retaining wrappers in the selectable parent range.
         const body = lines.slice(start + 1, open ? end - 1 : end).join("");
-        child = textBranch(body, childSource, name, depth + 1);
+        child = parseBranch(body, childSource, name, depth + 1);
         child.raw = text;
         child.label = name;
       } else child = { id: "", label: name, raw: text, source: childSource, exclusion: { source: childSource, text, occurrence: 0, count: 1 }, children: [] };
@@ -137,35 +145,60 @@ export function textBranch(raw: string, source = "prompt", label = "system", dep
   // Explicit preview boundaries are known even if a heading or malformed
   // fence in the base would otherwise absorb the following sections.
   if (preview) {
-    if (ambiguous && preview.sections.length) children.push(textBranch(preview.base));
+    if (ambiguous && preview.sections.length) children.push(parseBranch(preview.base));
     const rules = children.find(child => child.source === "section:rules");
     for (const rule of rules?.children ?? []) {
       const path = preview.guidelines.get(rule.raw.trimEnd());
       if (path) rule.previewPath = path;
     }
     for (const { path, raw } of preview.sections) {
-      const section = textBranch(raw).children[0];
+      const section = parseBranch(raw).children[0];
       if (section) children.push({ ...section, previewPath: path });
     }
   }
-  const root: Branch = children.length === 1 && children[0].raw === raw && children[0].source === source
+  return children.length === 1 && children[0].raw === raw && children[0].source === source
     ? { ...children[0], label }
     : { id: "", label, raw, source, exclusion: { source, text: raw, occurrence: 0, count: 1 }, children };
-  // Each source boundary owns its own match space; nested branches share that space.
-  function assign(node: Branch, owner: Branch, at: number) {
-    if (node.source !== owner.source) { owner = node; at = 0; }
-    const found = positions(owner.raw, node.raw);
-    node.exclusion = { source: node.source, text: node.raw, occurrence: Math.max(0, found.indexOf(at)), count: Math.max(1, found.length) };
-    node.id = hash(exclusionKey(node.exclusion));
-    let cursor = node.raw === owner.raw ? 0 : at;
-    for (const child of node.children) {
-      const next = owner.raw.indexOf(child.raw, cursor);
-      assign(child, owner, next);
-      cursor = next + child.raw.length;
+}
+
+// Count raw matches across all boundaries of one source, never across the
+// separators between them. A single boundary retains its saved keys.
+function assignExclusions(roots: Branch[]) {
+  const groups = new Map<string, Branch[]>();
+  function collect(node: Branch, parent?: Branch) {
+    if (node.source !== parent?.source) {
+      const group = groups.get(node.source) ?? [];
+      group.push(node);
+      groups.set(node.source, group);
     }
+    for (const child of node.children) collect(child, node);
   }
-  assign(root, root, 0);
-  return root;
+  for (const root of roots) collect(root);
+
+  for (const [source, owners] of groups) {
+    // Number shared lines consistently when distinct wrappers trade places.
+    // Identical wrappers and existing message exclusions retain insertion order.
+    if (source.startsWith("section:") || source.startsWith("file:")) {
+      owners.sort((a, b) => a.raw < b.raw ? -1 : a.raw > b.raw ? 1 : 0);
+    }
+    function assign(node: Branch, owner: Branch, at: number) {
+      let occurrence = 0, count = 0;
+      for (const other of owners) {
+        const found = positions(other.raw, node.raw);
+        if (other === owner) occurrence = count + Math.max(0, found.indexOf(at));
+        count += found.length;
+      }
+      node.exclusion = { source, text: node.raw, occurrence, count: Math.max(1, count) };
+      node.id = hash(exclusionKey(node.exclusion));
+      let cursor = at;
+      for (const child of node.children) {
+        const next = owner.raw.indexOf(child.raw, cursor);
+        if (child.source === source) assign(child, owner, next);
+        cursor = next + child.raw.length;
+      }
+    }
+    for (const owner of owners) assign(owner, owner, 0);
+  }
 }
 
 function promptParts(message: StartupMessage): string[] {
@@ -174,47 +207,36 @@ function promptParts(message: StartupMessage): string[] {
   return [content, ...Object.values(message.sections ?? {}).filter((text): text is string => text !== null)].filter(Boolean);
 }
 
-const messageSource = (message: StartupMessage) => message.role === "custom" ? `message:${message.customType ?? "custom"}` : "prompt";
-
-function prefix(messages: StartupMessage[]): StartupMessage[] {
-  const end = messages.findIndex((message) => message.role === "user");
-  return messages.slice(0, end < 0 ? undefined : end);
-}
-
-function customTrees(messages: StartupMessage[]): Map<StartupMessage, Branch> {
-  const roots = new Map<StartupMessage, Branch>();
-  for (const message of prefix(messages)) {
-    if (message.role !== "custom") continue;
-    const source = messageSource(message);
-    roots.set(message, textBranch(promptParts(message).join("\n\n"), source, `message: ${quote(message.customType ?? "custom")}`));
+function startupTrees(messages: StartupMessage[], preview?: PromptPreview, startup?: StartupMessage[]) {
+  const roots: (Branch | undefined)[] = [];
+  const shared: Branch[] = [];
+  for (const [index, message] of messages.entries()) {
+    if (message.role === "user") break;
+    if (message.role !== "system" && message.role !== "custom") continue;
+    if (message.role === "custom" && startup && !startup.some(initial => initial.role === "custom" &&
+      initial.customType === message.customType && initial.timestamp === message.timestamp)) continue;
+    const raw = promptParts(message).join("\n\n");
+    const type = message.customType ?? "custom";
+    const root = message.role === "system"
+      ? parseBranch(raw, "prompt", "system:", 0, index === 0 ? preview : undefined)
+      : parseBranch(raw, `message:${type}`, `message: ${quote(type)}`);
+    roots[index] = root;
+    // Pi appends plain content, but a section patch replaces earlier guidance
+    // by name, even when it precedes the first user message.
+    if (index > 0 && message.role === "system" && message.sections && !message.content) assignExclusions([root]);
+    else shared.push(root);
   }
-  const all = [...roots.values()];
-  for (let index = 0; index < all.length; index++) {
-    const root = all[index];
-    for (const node of flatten([root]).filter((node) => node.source === root.source)) {
-      let earlier = 0;
-      let count = 0;
-      for (let other = 0; other < all.length; other++) {
-        if (all[other].source !== root.source) continue;
-        const matches = positions(all[other].raw, node.raw).length;
-        count += matches;
-        if (other < index) earlier += matches;
-      }
-      node.exclusion = { ...node.exclusion, occurrence: earlier + node.exclusion.occurrence, count };
-      node.id = hash(exclusionKey(node.exclusion));
-    }
-  }
+  assignExclusions(shared);
   return roots;
 }
 
 export function branches(messages: StartupMessage[], override?: (tool: StartupTool) => StartupTool, preview?: PromptPreview): Branch[] {
   const result: Branch[] = [];
-  const custom = customTrees(messages);
-  for (const message of messages) {
-    if (message.role === "user") break;
-    if (message.role !== "system" && message.role !== "custom") continue;
-    const text = promptParts(message).join("\n\n");
-    if (text) result.push(custom.get(message) ?? textBranch(text, "prompt", "system:", 0, preview));
+  const roots = startupTrees(messages, preview);
+  for (const [index, root] of roots.entries()) {
+    if (!root) continue;
+    const message = messages[index];
+    if (root.raw) result.push(root);
     for (const tool of message.toolsAdded ?? []) {
       const raw = JSON.stringify(tool);
       const exclusion = { source: `tool:${tool.name}`, text: raw, occurrence: 0, count: 1 };
@@ -249,14 +271,11 @@ export function emptyToolSummary(node: Branch, off: Set<string>) {
 export function filterStartup<T extends StartupMessage>(messages: T[], disabled: Exclusion[], startup?: StartupMessage[]): T[] {
   if (!disabled.length) return messages;
   const keys = new Set(disabled.map(exclusionKey));
-  const custom = customTrees(startup ? prefix(messages).filter((message) => startup.some((initial) =>
-    initial.role === "custom" && initial.customType === message.customType && initial.timestamp === message.timestamp)) : messages);
-  let beforeUser = true;
-  return messages.flatMap((message) => {
-    if (message.role === "user") beforeUser = false;
-    const customRoot = beforeUser ? custom.get(message) : undefined;
-    if (message.role !== "system" && !customRoot) return message;
-    const root = customRoot ?? textBranch(promptParts(message).join("\n\n"));
+  const roots = startupTrees(messages, undefined, startup);
+  return messages.flatMap((message, index) => {
+    // Later system patches reapply exclusions independently of the startup prefix.
+    const root = roots[index] ?? (message.role === "system" ? textBranch(promptParts(message).join("\n\n")) : undefined);
+    if (!root) return message;
     const ranges: [number, number][] = [];
     function visit(node: Branch, start: number) {
       if (keys.has(exclusionKey(node.exclusion)) || emptyToolSummary(node, keys)) {
