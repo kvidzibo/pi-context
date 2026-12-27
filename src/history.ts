@@ -18,8 +18,10 @@ export interface Change { part: string; added: string[]; removed: string[] }
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // mkdtemp suffixes and remaining budgets differ on every launch. Six lowercase
-// letters are more likely a word.
-const temporary = new RegExp(`(${escape(tmpdir() + sep)}[\\w.-]*-)(?=[a-z]*[A-Z0-9])[A-Za-z0-9]{6}(?![\\w-])`, "g");
+// letters or digits are more likely a word or version.
+const temporary = new RegExp(`(${escape(tmpdir() + sep)}[\\w.-]*-)(?![a-z]{6}|\\d{6})[A-Za-z0-9]{6}(?![\\w-])`, "g");
+
+const isGlobal = (path: string, agentDir: string) => resolve(path).startsWith(resolve(agentDir) + sep);
 
 // Files can quote these tags, so only Pi's exact rendering is split. A section
 // rewritten by another extension is dropped rather than guessed at.
@@ -29,8 +31,8 @@ function globalInstructions(section: string, files: Source["files"], agentDir: s
   const all = render(files);
   const start = section.indexOf(all);
   const head = section.slice(0, start), tail = section.slice(start + all.length);
-  const globals = files.filter(({ path }) => resolve(path).startsWith(resolve(agentDir) + sep));
-  return start > 0 && globals.length && /^<project_context>\n[^\n]*\n\n$/.test(head) && tail === "\n</project_context>"
+  const globals = files.filter(({ path }) => isGlobal(path, agentDir));
+  return start > 0 && globals.length && head === "<project_context>\nProject-specific instructions and guidelines:\n\n" && tail === "\n</project_context>"
     ? head + render(globals) + tail : "";
 }
 
@@ -39,19 +41,22 @@ export function contextParts(messages: Messages, agentDir: string, { files, forc
   const system = getCurrentSystemMessage(filter(messages as StartupMessage[]) as Messages);
   if (!system) return;
   const sections = { ...system.sections };
-  if (sections.project_context) {
-    // Split the original text, then apply the preset's exclusions to what remains.
-    const split = (messages as StartupMessage[]).map(message => message.role === "system" && message.sections?.project_context
-      ? { ...message, sections: { ...message.sections, project_context: globalInstructions(message.sections.project_context, files, agentDir) } } : message);
-    sections.project_context = getCurrentSystemMessage(filter(split) as Messages)?.sections?.project_context ?? "";
+  const original = getCurrentSystemMessage(messages)?.sections?.project_context;
+  if (sections.project_context && original) {
+    const project_context = globalInstructions(original, files, agentDir);
+    // Exclusions can match the shorter text by accident: reapply them only if they changed the original.
+    sections.project_context = sections.project_context === original ? project_context
+      : filter([{ role: "system", content: "", sections: { project_context } }])[0].sections?.project_context ?? "";
   }
+  // A prompt rendered as plain text can't be split reliably.
+  const rendered = files.some(({ path }) => !isGlobal(path, agentDir) && (system.content as string).includes(`<project_instructions path="${path}">`));
   const parts: [string, string][] = [];
   const add = (name: string, raw: string) => {
     const text = raw.replace(temporary, "$1*").replace(/\b\d+s left\b/g, "*s left").trim();
     if (text) parts.push([name, text]);
   };
   // Section names have no spaces, so these keys cannot collide.
-  add("base prompt", forced ?? system.content as string);
+  add("base prompt", forced ?? (rendered ? "" : system.content as string));
   for (const [name, text] of Object.entries(forced === undefined ? sections : {})) {
     if (text && name !== "cwd") add(name, text);
   }
