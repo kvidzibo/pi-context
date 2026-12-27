@@ -3,10 +3,12 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { ExtensionAPI, ExtensionCommandContext, ToolInfo } from "@earendil-works/pi-coding-agent";
+import { createEventBus, type ExtensionAPI, type ExtensionCommandContext, type ToolInfo } from "@earendil-works/pi-coding-agent";
 import { modelPanel, currentProfile, modelRules, provisionalPrompt, replacementSource } from "../src/models.ts";
 import { extensionsPanel } from "../src/extensions.ts";
-import type { Exclusion } from "../src/preferences.ts";
+import { defaultPreset, type Exclusion } from "../src/preferences.ts";
+import { normalize } from "../src/normalize.ts";
+import { projectedStartup, startupContext } from "../src/projection.ts";
 import { analyse } from "../src/provenance.ts";
 import { branches, filterStartup, flatten } from "../src/startup.ts";
 import { startupPanel } from "../src/tree.ts";
@@ -74,6 +76,59 @@ test("model rules and replacement preview match injection, preserve project inst
   const other = structuredClone(options);
   await start({ systemPromptOptions: other }, ctx);
   assert.deepEqual(other, options, "legacy hook applies the profile instead");
+});
+
+test("Startup exclusions agree with normalized export and Pi section messages across Markdown boundaries", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-context-sections-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const events = createEventBus();
+  const pi = { events, getActiveTools: () => [], getAllTools: () => [], getCommands: () => [] };
+  const content = "# Advice\n## Nested\nTry <placeholder>\nKeep";
+  const hint = "<hint>\n" + content + "\n</hint>";
+  events.on("system-prompt:preview-v1", data => (data as { reply(value: unknown): void }).reply({
+    path: "/demo.ts", section: "hint", content,
+  }));
+  const cwd = "<cwd>\n/project\n</cwd>";
+  const user = { role: "user", content: hint };
+  for (const preamble of ["Keep\n# Style\nBe brief", "Keep\n```\n<example>"]) {
+    const project_context = '<project_context>\n<project_instructions path="/test.md">\n~~~\n<example>\n</project_instructions>\n</project_context>';
+    const earlier = "<earlier>\nPrior hook\n</earlier>";
+    const base = [preamble, project_context, cwd, earlier].join("\n\n");
+    const ctx = { cwd: dir, getSystemPrompt: () => base, getSystemPromptOptions: () => ({ cwd: "/project", customPrompt: preamble }),
+      sessionManager: { getBranch: () => [] } } as unknown as ExtensionCommandContext;
+    const preset = defaultPreset();
+    const profile = await currentProfile(ctx, dir);
+    const projected = projectedStartup(pi, ctx, dir, profile, preset, {});
+    const roots = branches(projected.messages, undefined, projected.preview);
+    // Startup breakdown and footer lifecycle events lack getSystemPromptOptions.
+    const lifecycle = projectedStartup(pi, { ...ctx, getSystemPromptOptions: undefined }, dir, profile, preset, {});
+    assert.deepEqual(branches(lifecycle.messages, undefined, lifecycle.preview), roots);
+    const panel = () => startupPanel(roots, [], preset.disabled, new Set(), () => {}, false);
+    const system = { role: "system", content: "", sections: { preamble, project_context, cwd, earlier, hint } };
+    const cases = [
+      ...(preamble.includes("# Style") ? [["# Style\nBe brief", "preamble"], ["Be brief", "preamble"]] : []),
+      [earlier, "earlier"], ["Prior hook\n", "earlier"],
+      ["Try <placeholder>\n", "hint"], ["## Nested\nTry <placeholder>\nKeep\n", "hint"], [hint, "hint"],
+    ];
+    for (const [raw, key] of cases) {
+      const node = flatten(roots).find(node => node.raw === raw)!;
+      assert.ok(node, raw);
+      preset.disabled = [node.exclusion];
+      assert.equal(panel().startupChars, roots[0].raw.length - raw.length);
+      const expected: Record<string, string> = { ...system.sections };
+      expected[key] = expected[key].replace(raw, "");
+      const request = filterStartup([system, user, system], preset.disabled);
+      assert.deepEqual(request, [{ ...system, sections: expected }, user, { ...system, sections: expected }]);
+      const exported = await startupContext(pi, ctx, dir, preset);
+      assert.deepEqual(normalize(exported.messages[0].content), normalize(Object.values(expected).filter(Boolean).join("\n\n")));
+      if (key === "hint") {
+        const changed = { ...system, sections: { ...system.sections, hint: hint.replace("<placeholder>", "/real") } };
+        assert.deepEqual(filterStartup([changed], preset.disabled), [changed]);
+        const opaque = { role: "system", content: roots[0].raw };
+        assert.deepEqual(filterStartup([opaque], preset.disabled), [opaque]);
+      }
+    }
+  }
 });
 
 test("a saved project instruction stays selectable and excluded when its last sibling disappears", () => {

@@ -11,7 +11,7 @@ import { launchPreset, localPresets, readCatalog, saveCatalog, type Catalog } fr
 import { withOutputLimit } from "./codemode.ts";
 import { real, currentLoadout } from "./reload.ts";
 import { loadToggles } from "./toggle.ts";
-import { modelKey, projectedStartup, startupContext } from "./projection.ts";
+import { modelKey, projectedStartup, projectionBase, startupContext } from "./projection.ts";
 import { modelRules, currentProfile, replacementSource } from "./models.ts";
 import type { Profile } from "./profile.ts";
 import { renderBreakdown, startupCosts, type Breakdown } from "./breakdown.ts";
@@ -50,7 +50,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   let base: string | undefined;
   const modelSection = /<model>\n[\s\S]*?\n<\/model>/;
   let loadout = currentLoadout();
-  modelRules(pi, agentDir, () => active, prompt => { base = prompt; });
+  modelRules(pi, agentDir, () => active, event => { base = projectionBase(pi, event); });
   let expanded = new Set<string>();
   let snapshot: StartupMessage[] | undefined;
   let forcedOriginal: string | undefined;
@@ -204,9 +204,10 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     if (firstCapture) {
       const first = event.messages.findIndex((message) => message.role === "user");
       snapshot = structuredClone(event.messages.slice(0, first < 0 ? undefined : first));
-      if (forcedOriginal !== undefined && snapshot[0]) {
-        snapshot[0].content = forcedOriginal;
-        delete snapshot[0].sections;
+      const system = snapshot.find(message => message.role === "system");
+      if (forcedOriginal !== undefined && system) {
+        system.content = forcedOriginal;
+        delete system.sections;
       }
       pi.appendEntry(SNAPSHOT, snapshot);
     }
