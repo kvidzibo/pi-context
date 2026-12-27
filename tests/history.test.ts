@@ -117,6 +117,25 @@ test("an empty baseline counts as first, and unusual section names are kept", as
     { part: "constructor", added: ["One"], removed: [] }, { part: "__proto__", added: ["Two"], removed: [] }]]]);
 });
 
+test("follows the preset's filtering of the whole prompt and later patches", async t => {
+  const { agentDir } = await setup(t);
+  const files = [{ path: join(agentDir, "AGENTS.md"), content: "Global" }, { path: "/work/AGENTS.md", content: "Local" }];
+  const blocks = files.map(f => `<project_instructions path="${f.path}">\n${f.content}\n</project_instructions>`);
+  const context = (...list: string[]) => `<project_context>\nGuidelines:\n\n${list.join("\n\n")}\n</project_context>`;
+  const head = system({ rules: "<rules>\nOld\n</rules>", docs: "<docs>\nDocs\n</docs>", project_context: context(...blocks) });
+  const disabled = [branches([head as StartupMessage])[0].exclusion];
+  const source = { files, filter: <T extends StartupMessage>(messages: T[]) => filterStartup(messages, disabled) };
+  assert.deepEqual(contextParts([head], agentDir, source), {});
+  assert.deepEqual(contextParts([head, system({ rules: "<rules>\nNew\n</rules>" })], agentDir, source), { rules: "<rules>\nNew\n</rules>" });
+  // Rewritten sections could repeat project text anywhere.
+  for (const [list, loaded] of [[[...blocks, blocks[1]], files], [blocks, files.slice(0, 1)]] as const) {
+    assert.deepEqual(contextParts([system({ project_context: context(...list) })], agentDir,
+      { files: [...loaded], filter: messages => messages }), {});
+  }
+  assert.deepEqual(contextParts([system({ rules: `Read ${tmpdir()}/build-source` })], agentDir, source),
+    { rules: `Read ${tmpdir()}/build-source` });
+});
+
 test("reordering sections is a change", async t => {
   const { agentDir, origin, log } = await setup(t);
   await contextHistory(agentDir)([system({ a: "A", b: "B" })], origin);

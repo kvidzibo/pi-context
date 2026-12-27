@@ -17,32 +17,34 @@ export interface Source {
 export interface Change { part: string; added: string[]; removed: string[] }
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-// mkdtemp suffixes and remaining budgets differ on every launch.
-const temporary = new RegExp(`(${escape(tmpdir() + sep)}[\\w.-]*-)[A-Za-z0-9]{6}(?![\\w-])`, "g");
+// mkdtemp suffixes and remaining budgets differ on every launch. Six lowercase
+// letters are more likely a word.
+const temporary = new RegExp(`(${escape(tmpdir() + sep)}[\\w.-]*-)(?=[a-z]*[A-Z0-9])[A-Za-z0-9]{6}(?![\\w-])`, "g");
 
-// Remove Pi's exact project blocks, last first since global files come first. Files can
-// quote these tags, so an altered section is dropped rather than guessed at.
+// Files can quote these tags, so only Pi's exact rendering is split. A section
+// rewritten by another extension is dropped rather than guessed at.
 function globalInstructions(section: string, files: Source["files"], agentDir: string) {
-  const projects = files.filter(({ path }) => !resolve(path).startsWith(resolve(agentDir) + sep));
-  if (projects.length === files.length) return "";
-  for (const { path, content } of projects.reverse()) {
-    const block = `<project_instructions path="${path}">\n${content}\n</project_instructions>`;
-    const at = section.lastIndexOf(block);
-    if (at < 0) return "";
-    section = section.slice(0, at).trimEnd() + section.slice(at + block.length);
-  }
-  return section;
+  const render = (list: Source["files"]) => list.map(({ path, content }) =>
+    `<project_instructions path="${path}">\n${content}\n</project_instructions>`).join("\n\n");
+  const all = render(files);
+  const start = section.indexOf(all);
+  const head = section.slice(0, start), tail = section.slice(start + all.length);
+  const globals = files.filter(({ path }) => resolve(path).startsWith(resolve(agentDir) + sep));
+  return start > 0 && globals.length && /^<project_context>\n[^\n]*\n\n$/.test(head) && tail === "\n</project_context>"
+    ? head + render(globals) + tail : "";
 }
 
 /** Effective system sections and tools, without text that varies by project or launch. */
 export function contextParts(messages: Messages, agentDir: string, { files, forced, filter }: Source): Parts | undefined {
-  const current = getCurrentSystemMessage(messages);
-  if (!current) return;
-  const project = current.sections?.project_context;
-  const [system] = filter([{ ...current, sections: current.sections && { ...current.sections,
-    // Excluding the whole section only matches its original text.
-    ...(project && { project_context: filter([current])[0].sections?.project_context
-      ? globalInstructions(project, files, agentDir) : "" }) } }]);
+  const system = getCurrentSystemMessage(filter(messages as StartupMessage[]) as Messages);
+  if (!system) return;
+  const sections = { ...system.sections };
+  if (sections.project_context) {
+    // Split the original text, then apply the preset's exclusions to what remains.
+    const split = (messages as StartupMessage[]).map(message => message.role === "system" && message.sections?.project_context
+      ? { ...message, sections: { ...message.sections, project_context: globalInstructions(message.sections.project_context, files, agentDir) } } : message);
+    sections.project_context = getCurrentSystemMessage(filter(split) as Messages)?.sections?.project_context ?? "";
+  }
   const parts: [string, string][] = [];
   const add = (name: string, raw: string) => {
     const text = raw.replace(temporary, "$1*").replace(/\b\d+s left\b/g, "*s left").trim();
@@ -50,7 +52,7 @@ export function contextParts(messages: Messages, agentDir: string, { files, forc
   };
   // Section names have no spaces, so these keys cannot collide.
   add("base prompt", forced ?? system.content as string);
-  for (const [name, text] of Object.entries(forced === undefined ? system.sections ?? {} : {})) {
+  for (const [name, text] of Object.entries(forced === undefined ? sections : {})) {
     if (text && name !== "cwd") add(name, text);
   }
   for (const { name, description, parameters } of system.toolsAdded ?? []) {
