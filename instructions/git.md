@@ -11,6 +11,7 @@
 - **Push and PR**: <!-- id:automatic-push-and-pr -->
   1. **Explicit approval**: Shared repos: After review loop and explicit user approval, push (no force) and create or update the PR. <!-- id:approval -->
   2. **Automatic after review**: Shared repos: After review loop, push (no force) and create or update the PR. <!-- id:@rule confirm -->
+- **Local drafts**: Keep drafts, previews, mockups and prototypes local. <!-- id:local-drafts -->
 - **Protect the default branch**: Never push directly to the default branch. <!-- id:no-direct-push -->
 - **Merge PRs**: <!-- id:merge-prs -->
   1. **Never**: Never merge PRs. <!-- id:never -->

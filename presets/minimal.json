@@ -78,6 +78,7 @@
     "git/independent-review",
     "git/automatic-local-merge",
     "git/automatic-push-and-pr",
+    "git/local-drafts",
     "git/no-direct-push",
     "git/merge-prs/approval",
     "git/no-pr-polling",
