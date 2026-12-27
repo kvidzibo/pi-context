@@ -156,9 +156,23 @@ function parseBranch(raw: string, source = "prompt", label = "system", depth = 0
       if (section) children.push({ ...section, previewPath: path });
     }
   }
-  return children.length === 1 && children[0].raw === raw && children[0].source === source
+  // Only roots can fold an identical child. Nested bodies gain their wrapper
+  // or heading above, so even a lone child needs its own selectable range.
+  return depth === 0 && children.length === 1 && children[0].raw === raw && children[0].source === source
     ? { ...children[0], label }
     : { id: "", label, raw, source, exclusion: { source, text: raw, occurrence: 0, count: 1 }, children };
+}
+
+// Parsed children begin on a line boundary, never in the suffix of a heading.
+function visitChildren(node: Branch, start: number, visit: (child: Branch, at: number) => void) {
+  let cursor = 0;
+  for (const child of node.children) {
+    let at = node.raw.indexOf(child.raw, cursor);
+    while (at > 0 && node.raw[at - 1] !== "\n") at = node.raw.indexOf(child.raw, at + 1);
+    if (at < 0) continue;
+    visit(child, start + at);
+    cursor = at + child.raw.length;
+  }
 }
 
 // Count raw matches across all boundaries of one source, never across the
@@ -190,12 +204,9 @@ function assignExclusions(roots: Branch[]) {
       }
       node.exclusion = { source, text: node.raw, occurrence, count: Math.max(1, count) };
       node.id = hash(exclusionKey(node.exclusion));
-      let cursor = at;
-      for (const child of node.children) {
-        const next = owner.raw.indexOf(child.raw, cursor);
+      visitChildren(node, at, (child, next) => {
         if (child.source === source) assign(child, owner, next);
-        cursor = next + child.raw.length;
-      }
+      });
     }
     for (const owner of owners) assign(owner, owner, 0);
   }
@@ -282,12 +293,7 @@ export function filterStartup<T extends StartupMessage>(messages: T[], disabled:
         ranges.push([start, start + node.raw.length]);
         return;
       }
-      let cursor = 0;
-      for (const child of node.children) {
-        const at = node.raw.indexOf(child.raw, cursor);
-        visit(child, start + at);
-        cursor = at + child.raw.length;
-      }
+      visitChildren(node, start, visit);
     }
     visit(root, 0);
     let offset = 0;
