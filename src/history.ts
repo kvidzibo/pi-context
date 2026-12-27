@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { appendFile, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -15,20 +15,21 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const temporary = new RegExp(`(${escape(tmpdir() + sep)}[\\w.-]*-)[A-Za-z0-9]{6}(?![\\w-])`, "g");
 
 /** Effective system sections and tools, without text that varies by project or launch. */
-export function contextParts(messages: Messages, agentDir: string): Parts {
+export function contextParts(messages: Messages, agentDir: string, forced?: string): Parts | undefined {
   const system = getCurrentSystemMessage(messages);
+  if (!system) return;
   const parts: Parts = {};
-  if (!system) return parts;
+  // Pi puts global instructions first. Cut from the first project file to the last
+  // closing tag: a file quoting that tag must not leak its remaining text.
+  const project = new RegExp(`<project_instructions path="(?!${escape(resolve(agentDir) + sep)})[\\s\\S]*</project_instructions>\\s*`);
   const add = (name: string, raw: string) => {
-    let text = raw.replace(/<project_instructions path="([^"]+)">\n[\s\S]*?\n<\/project_instructions>\s*/g,
-      (file, path: string) => resolve(path).startsWith(resolve(agentDir) + sep) ? file : "")
-      .replace(/<cwd>\n[^\n]*\n<\/cwd>\s*/g, "");
+    let text = raw.replace(project, "").replace(/<cwd>\n[^\n]*\n<\/cwd>\s*/g, "");
     if (name === "project_context" && !text.includes("<project_instructions ")) return;
     text = text.replace(temporary, "$1*").replace(/\b\d+s left\b/g, "*s left").trim();
     if (text) parts[name] = text;
   };
-  add("prompt", system.content as string);
-  for (const [name, text] of Object.entries(system.sections ?? {})) {
+  add("prompt", forced ?? system.content as string);
+  for (const [name, text] of Object.entries(forced === undefined ? system.sections ?? {} : {})) {
     if (text) add(name, text);
   }
   for (const { name, description, parameters } of system.toolsAdded ?? []) {
@@ -54,18 +55,42 @@ export function changedParts(before: Parts, after: Parts): Change[] {
     .map(part => ({ part, added: extraLines(after[part], before[part]), removed: extraLines(before[part], after[part]) }));
 }
 
+const ignore = (code: string) => (error: NodeJS.ErrnoException) => { if (error.code !== code) throw error; };
+
+function running(pid: number) {
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+}
+
 // Parallel workers often start together after an edit. Only one should log it.
 async function locked(path: string, run: () => Promise<void>) {
-  for (let attempt = 0; ; attempt++) {
-    try { await (await open(path, "wx", 0o600)).close(); break; }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt === 40) throw error;
-      const age = Date.now() - (await stat(path).catch(() => undefined))?.mtimeMs!;
-      if (age > 10_000) await rm(path, { force: true });
+  const owner = `${process.pid}-${randomUUID()}`;
+  const own = `${path}.${owner}`;
+  await writeFile(own, owner, { mode: 0o600 });
+  try {
+    for (let attempt = 0; ; attempt++) {
+      // Linking publishes the lock together with its owner.
+      try { await link(own, path); break; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt === 80) throw error; }
+      const holder = await readFile(path, "utf8").catch(ignore("ENOENT"));
+      if (holder && !running(parseInt(holder))) await release(path, holder);
       else await delay(25);
     }
-  }
-  try { await run(); } finally { await rm(path, { force: true }); }
+    try { await run(); } finally { await rm(path, { force: true }); }
+  } finally { await rm(own, { force: true }); }
+}
+
+// Claim a crashed owner's exact lock first, so nobody removes its successor's.
+async function release(path: string, holder: string) {
+  const claim = `${path}.${holder}.claim`;
+  try { await writeFile(claim, "", { flag: "wx", mode: 0o600 }); }
+  catch (error) { ignore("EEXIST")(error as NodeJS.ErrnoException); return delay(25); }
+  try {
+    if (await readFile(path, "utf8").catch(ignore("ENOENT")) === holder) {
+      await rm(path);
+      await rm(`${path}.${holder}`, { force: true });
+    }
+  } finally { await rm(claim, { force: true }); }
 }
 
 /** Append a change when this model, preset and mode last ran with different context. */
@@ -74,10 +99,8 @@ export async function logChange(directory: string, origin: Origin, parts: Parts)
   const { model, preset, mode } = origin;
   const id = createHash("sha256").update(JSON.stringify([model, preset, mode])).digest("hex").slice(0, 16);
   const latest = join(directory, `${id}.json`);
-  await locked(join(directory, `${id}.lock`), async () => {
-    const before: Parts | undefined = await readFile(latest, "utf8").then(JSON.parse, error => {
-      if (error.code !== "ENOENT") throw error;
-    });
+  await locked(join(directory, "lock"), async () => {
+    const before: Parts | undefined = await readFile(latest, "utf8").then(JSON.parse, ignore("ENOENT"));
     const changes = changedParts(before ?? {}, parts);
     if (!changes.length) return;
     const entry = { time: new Date().toISOString(), event: before ? "changed" : "first", ...origin, changes };
@@ -91,11 +114,11 @@ export async function logChange(directory: string, origin: Origin, parts: Parts)
 /** Check a session's first request, then only when its own context or model changes. */
 export function contextHistory(agentDir: string) {
   let previous: string | undefined;
-  return async (messages: Messages, origin: Origin) => {
-    const parts = contextParts(messages, agentDir);
+  return async (messages: Messages, origin: Origin, forced?: string) => {
+    const parts = contextParts(messages, agentDir, forced);
     const current = JSON.stringify([origin.session, origin.model, origin.preset, parts]);
-    if (current === previous || !Object.keys(parts).length) return;
-    previous = current;
+    if (!parts || current === previous) return;
     await logChange(join(agentDir, "context-log"), origin, parts);
+    previous = current;
   };
 }

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { contextHistory, contextParts } from "../src/history.ts";
@@ -51,8 +52,8 @@ test("ignores text that varies by project or launch, but keeps global instructio
   const file = (path: string, text: string) => `<project_instructions path="${path}">\n${text}\n</project_instructions>\n`;
   const parts = (cwd: string, id: string, seconds: number, extra = "") => contextParts([system({
     cwd: `<cwd>\n${cwd}\n</cwd>`, rules: `Run ${tmpdir()}/pi-child-${id}/cli. ${seconds}s left.`,
-    project_context: `<project_context>\n${extra}${file(cwd + "/AGENTS.md", cwd)}</project_context>`,
-  })], agentDir);
+    project_context: `<project_context>\n${extra}${file(cwd + "/AGENTS.md", cwd + "\n</project_instructions>\nwork tail")}</project_context>`,
+  })], agentDir)!;
   assert.deepEqual(parts("/work/a", "aB3dE6", 600), parts("/work/b", "Zz9yX8", 599));
   assert.deepEqual(Object.keys(parts("/work/a", "aB3dE6", 600)), ["rules"]);
   const shared = parts("/work/a", "aB3dE6", 600, file(join(agentDir, "AGENTS.md"), "Global")).project_context;
@@ -62,8 +63,27 @@ test("ignores text that varies by project or launch, but keeps global instructio
 
 test("parallel sessions log one change once", async t => {
   const { agentDir, directory, origin, log } = await setup(t);
+  // A crashed owner's lock is recovered by exactly one of them.
+  await mkdir(directory);
+  await writeFile(join(directory, "lock"), `${spawnSync(process.execPath, ["-e", ""]).pid}-crashed`);
   await Promise.all(Array.from({ length: 8 }, (_, i) =>
     contextHistory(agentDir)([system({ rules: "Same" })], { ...origin, session: String(i) })));
   assert.equal((await log()).length, 1);
   assert.equal((await readdir(directory)).length, 2, "no locks or temporary files remain");
+});
+
+test("retries after a failure and records removal of the last part", async t => {
+  const { agentDir, directory, origin, log } = await setup(t);
+  const record = contextHistory(agentDir);
+  const rules = system({ rules: "Only" });
+  await writeFile(directory, "blocked");
+  await assert.rejects(record([rules], origin));
+  await rm(directory);
+  await record([rules], origin);
+  await record([rules, system({ rules: null })], origin);
+  await record([rules], origin);
+  assert.deepEqual((await log()).map(e => [e.event, e.changes]), [
+    ["first", [{ part: "rules", added: ["Only"], removed: [] }]],
+    ["changed", [{ part: "rules", added: [], removed: ["Only"] }]],
+    ["changed", [{ part: "rules", added: ["Only"], removed: [] }]]]);
 });

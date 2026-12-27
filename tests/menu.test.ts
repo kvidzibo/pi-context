@@ -233,6 +233,8 @@ test("forced Startup restores only the system message in either order and keeps 
     assert.equal(systemPromptOptions.forceSystemPrompt, "Forced instructions");
     const messages = [...prefix, user, custom];
     assert.deepEqual((await app.emit("context_with_system", { messages })).messages, messages);
+    const logged = JSON.parse((await readFile(join(dir, "context-log", "changes.jsonl"), "utf8")).trim());
+    assert.deepEqual(logged.changes, [{ part: "prompt", added: ["Forced instructions"], removed: [] }]);
     const snapshot = app.entries.find(entry => entry.type === "context-startup")!;
     assert.deepEqual(snapshot.data, prefix.map(entry => entry === custom ? custom : { role: "system", content: forced, timestamp: 2 }));
     const resumed = setup(dir, [snapshot]);

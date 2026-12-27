@@ -57,6 +57,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   const recordHistory = contextHistory(agentDir);
   let historyFailed = false;
   let forcedOriginal: string | undefined;
+  let forcedPrompt: string | undefined;
   const persist = () => pi.appendEntry(STATE, { expanded: [...expanded] });
   const warn = (ctx: ExtensionContext, error: unknown) => ctx.ui.notify(terminalSafe(String(error)), "error");
 
@@ -82,6 +83,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     expanded = new Set();
     snapshot = undefined;
     forcedOriginal = undefined;
+    forcedPrompt = undefined;
     try { await readSettings(ctx); }
     catch (error) { warn(ctx, error); }
     const branch = ctx.sessionManager.getBranch();
@@ -195,6 +197,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     if (forcedOriginal !== undefined && active?.disabled.length) {
       event.systemPromptOptions.forceSystemPrompt = filterStartup([{ role: "system", content: forcedOriginal }], active.disabled)[0].content;
     }
+    forcedPrompt = event.systemPromptOptions.forceSystemPrompt;
   });
   function applyPreset<T extends StartupMessage>(input: T[]) {
     const filtered = filterStartup(input, active?.disabled ?? [], snapshot);
@@ -217,7 +220,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     // Read the context now: it can be stale once the write finishes.
     const origin = { model: modelKey(ctx.model), preset: active?.name ?? "Default", mode: ctx.mode,
       session: ctx.sessionManager.getSessionId(), cwd: ctx.cwd };
-    const recorded = recordHistory(messages, origin).catch(error => {
+    const recorded = recordHistory(messages, origin, forcedPrompt).catch(error => {
       if (historyFailed) return;
       historyFailed = true;
       warn(ctx, "Could not log context changes: " + error);
