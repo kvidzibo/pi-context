@@ -231,16 +231,22 @@ test("Minimal keeps new, changed and repeated summaries; projection and filterin
   }
 });
 
-test("linked Minimal keeps restored whole summaries editable as individual rows on the next save", async t => {
-  const dir = await mkdtemp(join(tmpdir(), "pi-summary-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const path = join(dir, "context-settings.json");
+function legacyMinimal() {
   const rows = [readRow, "bash: Execute bash commands (ls, grep, find, etc.)",
     "edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call",
     "write: Create or overwrite files"];
   const restored = (text: string) => ({ kind: "exclusion", value: false, entry: { source: "section:tools", text, occurrence: 0, count: 1 } });
-  const old = JSON.stringify({ version: 1, disabled: [], presets: [{ name: "Mine", models: [], link: { bundle: "minimal", approved: [],
-    overrides: [restored(summary(...rows)), restored(summary(...rows, "codemode: Run JavaScript that calls other tools"))] } }] });
+  const minimal = { name: "Mine", models: [], link: { bundle: "minimal", approved: [],
+    overrides: [restored(summary(...rows)), restored(summary(...rows, "codemode: Run JavaScript that calls other tools"))] } };
+  return { rows, minimal };
+}
+
+test("linked Minimal keeps restored whole summaries editable as individual rows on the next save", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-summary-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const { rows, minimal } = legacyMinimal();
+  const old = JSON.stringify({ version: 1, disabled: [], presets: [minimal] });
   await writeFile(path, old);
   const catalog = await readCatalog(path, dir);
   assert.equal(await readFile(path, "utf8"), old);
@@ -249,10 +255,31 @@ test("linked Minimal keeps restored whole summaries editable as individual rows 
   const messages = [{ role: "system", content: summary(...rows) }];
   assert.deepEqual(filterStartup(messages, mine.disabled), messages);
   await saveCatalog(path, catalog, catalog.presets);
+  await assert.rejects(saveCatalog(path, catalog, [...catalog.presets, preset()]), /another session/);
   const [saved] = (await readCatalog(path, dir)).presets;
   assert.deepEqual(saved, mine);
   assert.equal(filterStartup([{ role: "system", content: summary(followUp, ...rows) }], saved.disabled)[0].content, summary(...rows));
 });
+
+for (const position of ["before", "after"]) {
+  test(`preset saves are blocked when an unavailable link comes ${position} a migrating Minimal copy`, async t => {
+    const dir = await mkdtemp(join(tmpdir(), "pi-summary-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const path = join(dir, "context-settings.json");
+    const { minimal } = legacyMinimal();
+    const missing = { name: "Future", models: ["test/model"], link: { bundle: "future", approved: ["keep"],
+      overrides: [{ kind: "compactParameters", value: true }] } };
+    const presets = position === "before" ? [missing, minimal] : [minimal, missing];
+    const old = JSON.stringify({ version: 1, disabled: [], presets });
+    await writeFile(path, old);
+    const warnings: string[] = [];
+    const catalog = await readCatalog(path, dir, message => warnings.push(message));
+    assert.match(warnings[0], /Missing bundle for Future/);
+    assert.equal(catalog.presets[0].link!.overrides.length, 6);
+    await assert.rejects(saveCatalog(path, catalog, [...catalog.presets, preset()]), /Missing bundle for Future/);
+    assert.equal(await readFile(path, "utf8"), old);
+  });
+}
 
 test("implementation and light reports are mutually exclusive Worker options", () => {
   const light = loadBundles("/agent", []).find(b => b.id === "light-worker")!.preset;

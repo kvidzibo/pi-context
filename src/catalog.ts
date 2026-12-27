@@ -41,6 +41,7 @@ export async function readCatalog(settingsPath: string, agentDir: string,
   let presets: Preset[] = custom.filter(p => "agents" in p);
   let bundles = new Map<string, string>();
   let legacy: Catalog["legacy"];
+  let saveError: string | undefined;
   try {
     const shipped = loadBundles(agentDir, custom);
     bundles = new Map(shipped.map(({ id, preset }) => [preset.name, id]));
@@ -49,7 +50,8 @@ export async function readCatalog(settingsPath: string, agentDir: string,
       if ("agents" in p) { resolved.push(p); continue; }
       const base = shipped.find(b => b.id === p.link.bundle);
       if (!base) {
-        report(`Missing bundle for ${p.name}. Check your pi-context version before saving presets.`);
+        saveError = `Missing bundle for ${p.name}. Check your pi-context version before saving presets.`;
+        report(saveError);
         continue;
       }
       const linked = restoreToolRows(p, base.preset);
@@ -75,9 +77,10 @@ export async function readCatalog(settingsPath: string, agentDir: string,
     }
     presets = [...resolved, ...shipped.map(b => b.preset)];
   } catch (error) {
-    // A broken installation must not disable unrelated local presets. The settings
-    // conflict check still protects assignments to unavailable bundles on save.
-    report(`Bundled presets unavailable: ${error}`);
+    // Keep independent presets usable, but never replace links omitted by the fallback.
+    const message = `Bundled presets unavailable: ${error}`;
+    if (presets.length !== custom.length) saveError = message;
+    report(message);
   }
   if (config.invalidPresets !== undefined) report("Invalid presets in " + settingsPath + ". Using Default until repaired.");
   if (config.invalidBundledModels !== undefined) report("Unknown or invalid bundled assignments in " + settingsPath + ". Using local presets only.");
@@ -87,7 +90,7 @@ export async function readCatalog(settingsPath: string, agentDir: string,
     legacy ??= structuredClone({ previous: presets.filter(p => !bundles.has(p.name)).map(stored), previousBundles: {} });
     for (const p of presets) p.models = p.models.filter(key => !key.startsWith("/agent/"));
   }
-  return { presets, bundles, legacy, footer: config.footer };
+  return { presets, bundles, legacy, saveError, footer: config.footer };
 }
 
 // Only saved copies can launch. Template display names can change with local collisions.
@@ -116,9 +119,12 @@ export type Catalog = {
   presets: Preset[];
   bundles: Map<string, string>;
   legacy?: { previous: StoredPreset[]; previousBundles: BundleModels };
+  saveError?: string;
 };
 
-export async function saveCatalog(settingsPath: string, { presets, bundles, legacy }: Catalog, next: Preset[]) {
+export async function saveCatalog(settingsPath: string, { presets, bundles, legacy, saveError }: Catalog, next: Preset[]) {
+  // A migration snapshot can match the file even when the editor skipped a link.
+  if (saveError) throw new Error(saveError);
   const isBundled = (p: Preset) => bundles.has(p.name);
   const local = (list: Preset[]) => list.filter(p => !isBundled(p));
   if (next.some(p => isBundled(p) && p.models.length)) throw new Error("Cannot assign a bundled preset directly. Create a local copy.");
