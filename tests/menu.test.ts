@@ -402,14 +402,14 @@ test("group toggles skip New rules and save only individually acknowledged choic
     " ", up, " ", " ", down, "\r", "p", "\x13");
   await app.command();
   const screens = app.menus.join("\n");
-  assert.match(screens, /▸ Development +· +8 new +\d+ +0\/8/);
+  assert.match(screens, /▸ Development +· +13 new +\d+ +0\/13/);
   assert.match(screens, /Smallest correct change +16 +○ New/);
   assert.match(screens, /Visual drafts +\d+ +○ New/);
   assert.match(screens, /Prefer icons +\d+ +○ New/);
   assert.match(screens, /Remove unnecessary code +\d+ +○ New/);
-  assert.match(screens, /▾ Development +· +7 new +\d+ +0\/8.*\n +› +Smallest correct change +16 +○ Off/);
-  assert.match(screens, /› +▾ Development +· +7 new +\d+ +1\/8/);
-  assert.match(screens, /▾ Development +· +7 new +\d+ +1\/8.*\n +› +Smallest correct change +16 +Full/);
+  assert.match(screens, /▾ Development +· +12 new +\d+ +0\/13.*\n +› +Smallest correct change +16 +○ Off/);
+  assert.match(screens, /› +▾ Development +· +12 new +\d+ +1\/13/);
+  assert.match(screens, /▾ Development +· +12 new +\d+ +1\/13.*\n +› +Smallest correct change +16 +Full/);
   assert.doesNotMatch(screens, /Inspect the implementation +\d+ +(○ Off|● On)/);
   assert.match(screens, /Make the smallest correct change\. Preserve unrelated work\./);
   const settings = join(dir, "context-settings.json");
@@ -436,7 +436,7 @@ test("group toggles skip New rules and save only individually acknowledged choic
   resumed.previewKeys("\t", "\t", "\r", down, " ", "\x1b", "\x1b");
   await resumed.command();
   assert.ok(resumed.menus.some(screen => /Smallest correct change +16 +Full/.test(screen) &&
-    /Inspect the implementation +\d+ +○ New/.test(screen) && /Reasoning +· +4 new/.test(screen)));
+    /Inspect the implementation +\d+ +○ New/.test(screen) && /Reasoning +· +5 new/.test(screen)));
   assert.deepEqual((await loadPreferences(settings)).presets![0], { ...saved, models: ["test/model"] });
 });
 
@@ -1069,7 +1069,7 @@ test("Customize saves only overrides, assigns by name and resets a single inheri
   assert.equal(confirmations, 2);
   assert.match(app.menus.at(-1)!, /Save draft · Mine/);
   assert.deepEqual(await readdir(dir), []);
-  app.previewKeys(down, "\r", "\t", "\r", down, " ", save, ...currentModelKeys);
+  app.previewKeys(down, "\r", "\t", "\r", down, " ", " ", save, ...currentModelKeys); // Full → Short → Off
   await app.command();
   const [local] = (await loadPreferences(path)).presets!;
   assert.deepEqual(local.models, ["test/model"]);

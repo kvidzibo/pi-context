@@ -4,3 +4,5 @@
 - **Never weaken tests**: Never weaken assertions, skip tests or hide errors to pass checks. <!-- id:never-weaken-tests -->
 - **Establish a baseline**: Check for pre-existing failures before blaming your changes. <!-- id:establish-a-baseline -->
 - **Verify before retrying**: Before retrying interrupted or uncertain operations with side effects, check for success. <!-- id:verify-before-retrying -->
+- **Focus test coverage**: Add focused tests for uncovered behavior and bugs. Avoid redundant tests. <!-- id:focus-test-coverage -->
+- **Check prerequisites**: Check tools, access and environment before costly work. <!-- id:check-prerequisites -->

@@ -22,3 +22,4 @@
   1. **Suggest bump**: If needed, suggest the next version per repo conventions or SemVer. Don't apply it. <!-- id:suggest -->
   2. **Ask before bumping**: Get approval before needed version bumps. Follow repo conventions or SemVer. <!-- id:approval -->
   3. **Automatic when needed**: Bump versions when needed, following repo conventions or SemVer. <!-- id:@rule confirm -->
+- **Commit task changes only**: Commit only task changes. <!-- id:commit-task-changes-only -->

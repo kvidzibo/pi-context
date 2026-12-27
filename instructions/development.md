@@ -10,3 +10,8 @@
 - **Prefer icons**: Prefer UI icons. Reuse existing ones or match their style. <!-- id:prefer-icons -->
 - **Prefer existing patterns**: Prefer existing patterns and workflows unless switching offers major gains. <!-- id:prefer-existing-patterns -->
 - **Remove unnecessary code**: Remove unneeded code and features, including speculative ones. <!-- id:remove-unnecessary-code -->
+- **Fix recurring defects**: Fix recurring defects at the source and check related paths. <!-- id:fix-recurring-defects -->
+- **Update documentation**: Update documentation when documented behavior or essential workflows change. <!-- id:update-documentation -->
+- **Limit cleanup**: Limit optional cleanup to files touched by the task. <!-- id:limit-cleanup -->
+- **Preserve existing UI**: Preserve unrelated layout, styling, controls and behavior. Redesign only when requested. <!-- id:preserve-existing-ui -->
+- **Show UI validation**: Verify UI changes in the running app and embed final validation screenshots in the reply. <!-- id:show-ui-validation -->

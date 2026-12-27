@@ -31,15 +31,23 @@ test("launch tool selection is a nonempty list of distinct core tool names", () 
   assert.deepEqual(expandPreset(portablePreset(p, "/agent").preset, "/agent").launchTools, p.launchTools);
 });
 
-test("Minimal uses shorter rules and leaves progress updates and context guidance opt-in", () => {
+test("Minimal enables safeguards while leaving additional workflows opt-in", () => {
   const minimal = loadBundles("/agent", []).find(b => b.id === "minimal")!.preset;
   const rules = bundledTexts(minimal.bundledRules!);
-  assert.ok(rules.includes("Make the smallest correct change."));
+  assert.ok(rules.includes("Make the smallest correct change. Preserve unrelated work."));
+  for (const id of ["development/inspect-the-existing-ui", "communication/avoid-silent-fallbacks",
+    "verification/never-weaken-tests", "verification/verify-before-retrying",
+    "environment/project-python-environments", "environment/protect-concurrent-work"]) {
+    assert.ok(minimal.bundledRules!.includes(id), id);
+  }
   assert.ok(rules.some(rule => rule.endsWith("For skipped preference questions, state and use the default.")));
-  const optional = bundledTexts(["communication/progress-updates", "communication/rule-drafting"]);
-  assert.equal(optional.length, 2);
+  const optional = bundledTexts(["communication/progress-updates", "communication/rule-drafting",
+    "development/fix-recurring-defects", "development/update-documentation", "development/limit-cleanup",
+    "development/preserve-existing-ui", "development/show-ui-validation", "git/commit-task-changes-only",
+    "verification/focus-test-coverage", "verification/check-prerequisites", "reasoning/pause-stalled-work"]);
+  assert.equal(optional.length, 11);
   for (const rule of optional) assert.ok(!rules.includes(rule));
-  const [rule] = optional;
+  const [rule] = bundledTexts(["communication/progress-updates"]);
   assert.match(rule, /roughly every 60 seconds\. Skip updates when nothing changes\. Continue without waiting for a reply\./);
 });
 
@@ -734,9 +742,9 @@ test("enabling Git uses conservative choices; only automatic variants require co
   for (const rule of (await git()).children!) await rule.enter!();
   assert.ok((await git()).children!.every(rule => rule.value === "off"));
   await (await git()).space!();
-  assert.equal((await git()).value, "9/9");
+  assert.equal((await git()).value, "10/10");
   assert.deepEqual((await git()).children!.map(rule => rule.value), [
-    "Always", "Before commit", "Explicit approval", "Explicit approval", "on", "on", "Never", "on", "Suggest bump",
+    "Always", "Before commit", "Explicit approval", "Explicit approval", "on", "on", "Never", "on", "Suggest bump", "on",
   ]);
   assert.equal(prompts.length, 0);
   await (await row("versioning")).enter!();

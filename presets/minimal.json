@@ -58,8 +58,9 @@
     }
   ],
   "bundledRules": [
-    "development/smallest-correct-change/short",
+    "development/smallest-correct-change",
     "development/inspect-the-implementation",
+    "development/inspect-the-existing-ui",
     "development/prefer-icons",
     "development/prefer-existing-patterns",
     "development/remove-unnecessary-code",
@@ -69,9 +70,12 @@
     "reasoning/verify-current-information",
     "communication/use-local-file-links",
     "communication/number-questions/short",
+    "communication/avoid-silent-fallbacks",
     "verification/complete-substantial-tasks",
     "verification/work-around-blockers",
     "verification/verify-in-the-intended-runtime",
+    "verification/never-weaken-tests",
+    "verification/verify-before-retrying",
     "git/separate-feature-worktrees",
     "git/independent-review",
     "git/automatic-local-merge",
@@ -84,7 +88,8 @@
     "environment/isolated-ui-sessions",
     "environment/android-resource-management",
     "environment/project-python-environments",
-    "environment/workspace-boundaries"
+    "environment/workspace-boundaries",
+    "environment/protect-concurrent-work"
   ],
   "codemode": { "maxOutputTokens": 3000 },
   "compactParameters": true,

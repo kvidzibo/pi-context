@@ -132,7 +132,9 @@ Each estimate projects startup for the **same current model and project**, inclu
 
 **[Bundled · Minimal](presets/minimal.json)** keeps Pi’s Codemode batching rule and enables development rules including **automatic local merges, version bumps, pushes and PR creation**. It hides duplicate tool summaries **line by line** for stock core tools, Codemode, Review, Pinote and Pi Child. Switching tasks, adding an image or reordering tools no longer brings the whole list back. New or changed lines stay visible. When every row and the stock footer are excluded, the empty `<tools>` wrapper goes too. Expand **Startup → Tool descriptions** to restore individual lines. Linked copies that restored a previous stock list keep those lines visible across tool combinations. Your tool list and Pi version affect savings; Minimal can be larger than Default.
 
-Minimal selects the **Short** variants of **Smallest correct change** and **Number questions and recommend options**. [Progress updates and Minimize agent context](instructions/communication.md) are opt-in under **Instructions → Communication**.
+Minimal uses **Full** for **Smallest correct change** and **Short** for **Number questions and recommend options**. It asks the agent to inspect existing UI, protect concurrent work, avoid silent fallbacks, keep tests intact and check whether uncertain operations succeeded before retrying. [Progress updates and Minimize agent context](instructions/communication.md) are opt-in under **Instructions → Communication**.
+
+For additional safeguards, open **Instructions**. **Development** offers root-cause fixes, documentation updates, cleanup limits, UI preservation and validation screenshots. **Verification** offers focused tests and prerequisite checks. **Git → Commit task changes only** and **Reasoning → Pause stalled work** are also opt-in.
 
 **[Bundled · Worker](presets/worker.json)** adds rules for [implementation workers](#agent-presets) covering scope, verification, concurrent work and security. It skips Pi’s stock preamble, docs, redundant tool guidance and the exact OpenAI Codex GPT-6.3 Astra identification. Other model names and changed text stay visible.
 
