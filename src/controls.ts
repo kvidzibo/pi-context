@@ -29,6 +29,15 @@ export function startupDelta(chars: number, defaultChars: number) {
   return { difference, percent: baseline ? Math.round(100 * difference / baseline) : undefined };
 }
 
+// pi-review chooses its prompt with this flag. Other worker fields vary per run.
+function reviewVariant(worker: string | undefined) {
+  if (!worker) return;
+  try {
+    const files = JSON.parse(worker)?.files;
+    if (typeof files === "boolean") return files ? "review:files" : "review:code";
+  } catch { /* Unrecognized worker metadata: use the ordinary history. */ }
+}
+
 const STATE = "context-controls";
 const SNAPSHOT = "context-startup";
 const BREAKDOWN = "pi-context:breakdown";
@@ -55,6 +64,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   let expanded = new Set<string>();
   let snapshot: StartupMessage[] | undefined;
   const recordHistory = contextHistory(agentDir);
+  const variant = reviewVariant(process.env.PI_REVIEW_WORKER);
   let historyFailed = false;
   let forcedOriginal: string | undefined;
   let historySource: Source | undefined;
@@ -220,7 +230,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     const messages = applyPreset(event.messages);
     // Read the context now: it can be stale once the write finishes.
     const origin = { model: modelKey(ctx.model), preset: active?.name ?? "Default", mode: ctx.mode,
-      session: ctx.sessionManager.getSessionId(), cwd: ctx.cwd };
+      variant: ctx.mode === "print" ? variant : undefined, session: ctx.sessionManager.getSessionId(), cwd: ctx.cwd };
     // Without the loaded file list, project instructions can't be told apart.
     const recorded = historySource && recordHistory(event.messages, origin, historySource).catch(error => {
       if (historyFailed) return;

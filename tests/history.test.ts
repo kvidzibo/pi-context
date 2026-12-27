@@ -56,6 +56,17 @@ test("logs changes and reverts across sessions, and patches within one", async t
   assert.equal((await stat(join(directory, (await files())[0]))).mode & 0o777, 0o600);
 });
 
+test("identical context in a session still establishes a baseline for each history key", async t => {
+  const { agentDir, origin, log } = await setup(t);
+  const record = contextHistory(agentDir);
+  const messages = [system({ rules: "Same" })];
+  await record(messages, origin);
+  await record(messages, { ...origin, mode: "print" });
+  await record(messages, { ...origin, mode: "print", variant: "custom" });
+  assert.deepEqual((await log()).map(e => [e.mode, e.variant, e.event]).sort(), [
+    ["print", undefined, "first"], ["print", "custom", "first"], ["tui", undefined, "first"]]);
+});
+
 test("ignores text that varies by project or launch, but keeps global instructions", async t => {
   const { agentDir } = await setup(t);
   const wrap = (path: string, content: string) => `<project_instructions path="${path}">\n${content}\n</project_instructions>`;
