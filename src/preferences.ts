@@ -1,9 +1,9 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
-import { dirname, isAbsolute } from "node:path";
+import { readFile } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { bundleIds, globalProfile, validBundledRules } from "./instructions.ts";
 import { storedOverrideKey } from "./links.ts";
+import { updateLocked } from "./locked-file.ts";
 
 export interface Exclusion {
   source: string;
@@ -312,41 +312,12 @@ export async function saveFooter(path: string, patch: Partial<FooterSettings> | 
 }
 
 async function updatePreferences(path: string, update: (latest: Preferences) => void) {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const lockPath = `${path}.lock`;
-  const lock = await open(lockPath, "wx", 0o600).catch((error: unknown) => {
-    if (hasCode(error, "EEXIST")) {
-      throw new Error(`Preferences are busy: lock exists at ${lockPath}`);
-    }
-    throw error;
-  });
-  let temporaryPath: string | undefined;
-  try {
+  await updateLocked(path, async () => {
     const preferences = await loadPreferences(path);
     update(preferences);
     const { invalidPresets, invalidBundledModels, ...latest } = preferences;
     const presets = invalidPresets !== undefined ? invalidPresets : latest.presets;
     const bundledModels = invalidBundledModels !== undefined ? invalidBundledModels : latest.bundledModels;
-    const candidate = `${path}.${randomUUID()}.tmp`;
-    const temporary = await open(candidate, "wx", 0o600);
-    temporaryPath = candidate;
-    try {
-      await temporary.writeFile(`${JSON.stringify({ ...latest, presets, bundledModels }, null, 2)}\n`, "utf8");
-      await temporary.sync();
-    } finally {
-      await temporary.close();
-    }
-    await rename(temporaryPath, path);
-    temporaryPath = undefined;
-  } finally {
-    try {
-      if (temporaryPath !== undefined) await unlink(temporaryPath);
-    } finally {
-      try {
-        await lock.close();
-      } finally {
-        await unlink(lockPath);
-      }
-    }
-  }
+    return `${JSON.stringify({ ...latest, presets, bundledModels }, null, 2)}\n`;
+  });
 }

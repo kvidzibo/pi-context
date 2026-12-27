@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { stringify } from "yaml";
+import { column, openFence } from "./fence.ts";
 import { normalize } from "./normalize.ts";
 import type { Exclusion } from "./preferences.ts";
 
@@ -45,18 +46,28 @@ function positions(text: string, part: string): number[] {
 function fenceEnds(lines: string[]): Map<number, { end: number; closed: boolean }> {
   const ends = new Map<number, { end: number; closed: boolean }>();
   for (let i = 0; i < lines.length; i++) {
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(lines[i]);
-    if (!marker) continue;
-    const close = new RegExp(`^ {0,3}${marker[1][0]}{${marker[1].length},}\\s*$`);
+    const closes = openFence(lines[i], true);
+    if (!closes) continue;
+    // A deeply indented block ends with its indentation, even without a closer. It cannot hide later boundaries.
+    const indented = (line: string) => column(/^[ \t]*/.exec(line)![0]) > 3;
+    const nested = indented(lines[i]);
     let end = i + 1;
-    let closed = false;
-    while (end < lines.length) {
-      if (close.test(lines[end++])) { closed = true; break; }
+    let closed = nested;
+    while (end < lines.length && !(nested && lines[end].trim() && !indented(lines[end]))) {
+      if (closes(lines[end++])) { closed = true; break; }
     }
     ends.set(i, { end, closed });
     i = end - 1;
   }
   return ends;
+}
+
+const unsplitLabel = "Unsplit context (ambiguous source delimiters)";
+
+/** Whether parsed nodes hold this file wrapper itself, or an unsplit prompt containing it, not a quote of it. */
+export function holdsFile(nodes: Branch[], path: string, wrapper: string) {
+  return nodes.some(node => node.source === "file:" + path ? node.raw === wrapper
+    : node.source === "prompt" && node.label === unsplitLabel && node.raw.includes(wrapper));
 }
 
 /** Source-preserving reading tree. No YAML is ever converted back into instructions. */
@@ -145,7 +156,7 @@ function parseBranch(raw: string, source = "prompt", label = "system", depth = 0
     }
     i = end;
   }
-  if (ambiguous) label = "Unsplit context (ambiguous source delimiters)";
+  if (ambiguous) label = unsplitLabel;
   // Only roots can fold an identical child. Nested bodies gain their wrapper
   // or heading above, so even a lone child needs its own selectable range.
   return depth === 0 && children.length === 1 && children[0].raw === raw && children[0].source === source

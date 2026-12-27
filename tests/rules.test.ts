@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { defaultFolder, loadFolders, resolveRulesDir, saveFolders } from "../src/config.ts";
+import { defaultFolder, loadFolders, resolveRulesDir, saveFolder } from "../src/config.ts";
 import { listRules, matches, parseRules, patternOf, rulesFor } from "../src/rules.ts";
 
 const temp = (t: { after(fn: () => void): void }) => {
@@ -76,13 +76,27 @@ test("rules folder setting persists, resets, and rejects relative paths", async 
   assert.equal(defaultFolder(agentDir, "rulesDir"), join(agentDir, "model-rules"));
   assert.equal(resolveRulesDir("rules"), undefined);
   assert.equal(resolveRulesDir("~/rules", "/home/me"), "/home/me/rules");
-  await saveFolders(agentDir, { rulesDir: "/srv/rules" });
+  await saveFolder(agentDir, {}, "rulesDir", "/srv/rules");
   assert.deepEqual(JSON.parse(readFileSync(join(agentDir, "pi-model-rules.json"), "utf8")), { rulesDir: "/srv/rules" });
   assert.deepEqual(await loadFolders(agentDir), { rulesDir: "/srv/rules" });
-  await saveFolders(agentDir, { ...await loadFolders(agentDir), agentsDir: "/srv/agents" });
+  // A second session still holds the folders from before the first save.
+  await saveFolder(agentDir, {}, "agentsDir", "/srv/agents");
   assert.deepEqual(await loadFolders(agentDir), { rulesDir: "/srv/rules", agentsDir: "/srv/agents" });
-  await saveFolders(agentDir, {});
+  const both = await loadFolders(agentDir);
+  await saveFolder(agentDir, both, "rulesDir", undefined);
+  await assert.rejects(saveFolder(agentDir, both, "rulesDir", "/srv/other"), /changed in another session/);
+  assert.deepEqual(await loadFolders(agentDir), { agentsDir: "/srv/agents" });
+  await saveFolder(agentDir, both, "agentsDir", undefined);
   assert.deepEqual(await loadFolders(agentDir), {});
   writeFileSync(join(agentDir, "pi-model-rules.json"), '{"rulesDir": "relative"}');
   await assert.rejects(loadFolders(agentDir), /Invalid config/);
+  await assert.rejects(saveFolder(agentDir, both, "agentsDir", "/new"), /changed in another session/);
+  for (const broken of ['{"rulesDir": "relative"}', "broken", "{}"]) {
+    writeFileSync(join(agentDir, "pi-model-rules.json"), broken);
+    await saveFolder(agentDir, {}, "rulesDir", "/fixed");
+    await saveFolder(agentDir, {}, "agentsDir", "/agents");
+    assert.deepEqual(await loadFolders(agentDir), { rulesDir: "/fixed", agentsDir: "/agents" });
+  }
+  writeFileSync(join(agentDir, "pi-model-rules.json.lock"), "");
+  await assert.rejects(saveFolder(agentDir, await loadFolders(agentDir), "rulesDir", "/x"), /busy/);
 });

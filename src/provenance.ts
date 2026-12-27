@@ -1,6 +1,7 @@
 import { readFile, realpath } from "node:fs/promises";
 import type { BuildSystemPromptOptions, ToolInfo } from "@earendil-works/pi-coding-agent";
 import type { Exclusion } from "./preferences.ts";
+import { flatten, holdsFile, textBranch } from "./startup.ts";
 
 /** Evidence, not guessed ownership. Read only files already supplied by Pi's resource metadata. */
 export async function analyse(disabled: Exclusion[], options: BuildSystemPromptOptions, tools: ToolInfo[],
@@ -13,9 +14,15 @@ export async function analyse(disabled: Exclusion[], options: BuildSystemPromptO
         : [{ status: "Tool registration unavailable; no file attribution inferred." }] };
     }
     const text = item.text.replace(/^<project_instructions[^>]*>\r?\n/, "").replace(/\r?\n<\/project_instructions>\s*$/, "");
+    // Matching text elsewhere is a coincidence. Only a whole prompt or context section can contain files.
+    const nodes = item.source === "prompt" || item.source === "section:project_context" ? flatten([textBranch(item.text)]) : undefined;
     const files = (options.contextFiles ?? []).flatMap(original => {
       const file = replacement?.original === original.path ? replacement : original;
-      if (item.source.startsWith("file:") && item.source !== "file:" + original.path) return [];
+      if (nodes) {
+        const wrapper = `<project_instructions path="${original.path}">\n${file.content}\n</project_instructions>`;
+        return holdsFile(nodes, original.path, wrapper) ? [file] : [];
+      }
+      if (item.source !== "file:" + original.path) return [];
       return file.content.includes(text.trim()) || (file.content.trim() && item.text.includes(file.content.trim())) ? [file] : [];
     });
     const origins = await Promise.all(files.map(async (file) => {
@@ -36,7 +43,8 @@ export async function analyse(disabled: Exclusion[], options: BuildSystemPromptO
           ? { warning: "Generated file: inspect its documented sources and regeneration command; do not edit the output directly.", sourceHeader: file.content.split("\n").slice(0, 20).join("\n") } : {}),
       };
     }));
-    const rules = tools.filter((tool) => tool.promptGuidelines?.some((rule) => item.text.includes(rule)));
+    const hasRules = item.source === "section:rules" || (item.source === "prompt" && /^<rules>$/m.test(item.text));
+    const rules = hasRules ? tools.filter((tool) => tool.promptGuidelines?.some((rule) => item.text.includes(rule))) : [];
     return {
       ...evidence,
       origins: origins.length ? origins

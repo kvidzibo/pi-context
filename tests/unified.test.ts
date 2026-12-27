@@ -47,6 +47,13 @@ test("model rules and replacement preview match injection, preserve project inst
   const report = await analyse([node.exclusion], { ...options, cwd: dir }, [], source);
   assert.equal((report[0].origins[0] as { path: string }).path, override);
   assert.equal(replacementSource(dir, p, branches([{ role: "system", content: prompt }])), undefined);
+  // An unterminated fence in a later file leaves one unsplit prompt, still holding the replacement.
+  const unsplit = branches([{ role: "system", content: preview.replace("\nStay\n", "\n```\nStay\n") }]);
+  assert.equal(flatten(unsplit).length, 1);
+  const whole = await analyse([unsplit[0].exclusion], { ...options, cwd: dir }, [], replacementSource(dir, p, unsplit));
+  assert.deepEqual(whole[0].origins.map(origin => "path" in origin && origin.path), [override]);
+  const quoted = `Example\n~~~xml\n<project_instructions path="${path}">\n${await readFile(override, "utf8")}\n</project_instructions>\n~~~\n\n${prompt}`;
+  assert.equal(replacementSource(dir, p, branches([{ role: "system", content: quoted }])), undefined);
   const run = structuredClone(options);
   await start({ systemPromptOptions: run }, ctx);
   assert.equal(run.contextFiles[0].content, await readFile(override, "utf8"));
@@ -215,4 +222,26 @@ test("tool totals count children once, group exclusions are exact and do not dis
   await first.items[0].space!();
   assert.match((await extensions()).items[0].value!, /off$/);
   assert.deepEqual(disabled, []);
+});
+
+test("shared folder edits from two open panels both survive, and a conflict is reported", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-context-folders-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let input = "";
+  const ctx = { getSystemPromptOptions: () => ({}), getSystemPrompt: () => "", ui: { input: async () => input } } as unknown as ExtensionCommandContext;
+  const open = async () => {
+    const { items } = await modelPanel(ctx, dir);
+    return (id: string, path: string) => { input = path; return items.find(item => item.id === id)!.enter!(); };
+  };
+  const saved = async () => JSON.parse(await readFile(join(dir, "pi-model-rules.json"), "utf8"));
+  let [a, b] = [await open(), await open()];
+  await a("rulesDir", "/a1");
+  await b("agentsDir", "/b1");
+  assert.deepEqual(await saved(), { rulesDir: "/a1", agentsDir: "/b1" });
+  [a, b] = [await open(), await open()];
+  await a("rulesDir", "");
+  await b("agentsDir", "/b2");
+  assert.deepEqual(await saved(), { agentsDir: "/b2" });
+  await assert.rejects(async () => a("agentsDir", "/a2"), /changed in another session/);
+  assert.deepEqual(await saved(), { agentsDir: "/b2" });
 });

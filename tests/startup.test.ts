@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { normalize } from "../src/normalize.ts";
 import { branches, filterStartup, flatten } from "../src/startup.ts";
 
 test("guideline previews preserve the warning and scope of an ambiguous prompt", () => {
@@ -169,4 +170,38 @@ test("startup tree boundaries and filtering keep code examples opaque", () => {
       assert.strictEqual(filterStartup(messages, [nodes[0].exclusion])[1], messages[1]);
     }
   }
+});
+
+test("fences opened on list marker lines stay opaque without disabling other exclusions", () => {
+  const saved = { source: "file:/a.md", text: "Omit\n", occurrence: 0, count: 1 };
+  const wrap = (body: string) => [{ role: "system", content:
+    `<project_context>\n<project_instructions path="/a.md">\n${body}</project_instructions>\n</project_context>` }];
+  for (const [first, indent, close] of [
+    ["- ```md", "  ", "```"], ["* ~~~", "  ", "~~~~"], ["1. ```", "   ", "```"], ["10) ~~~md", "    ", "~~~"],
+    ["  - ```", "    ", "```"], ["- 1. ```", "     ", "```"], ["-\t```", "\t", "```"], ["- ````", "  ", "````"], ["- ```", "", "```"],
+    ["- Parent\n    - ~~~sh", "      ", "~~~"], ["1. Parent\n\t- ```", "\t  ", "```"],
+  ]) {
+    const example = `${first}\n${indent}# Example\n${indent}<tag>\n${indent}${close}\n`;
+    const body = `# Rules\n${example}# Next\nOmit\n`;
+    const nodes = flatten(branches(wrap(body)));
+    assert.deepEqual(nodes.filter(node => node.label.startsWith("heading:")).map(node => node.raw),
+      [`# Rules\n${example}`, "# Next\nOmit\n"], first);
+    assert.ok(nodes.some(node => node.raw === example.replace(/^.*Parent\n/, "")), first);
+    assert.deepEqual(filterStartup(wrap(body), [saved]), wrap(body.replace("Omit\n", "")));
+    const view = JSON.stringify(normalize(wrap(body)[0].content + "\n\n<docs>\nRead\n</docs>"));
+    assert.match(view, /"tag":"docs"/, first);
+  }
+  // Inline code is not a fence, so it cannot swallow the rest of the prompt.
+  // Neither is a marker in an indented example.
+  for (const line of ["- ```npm test``` first", "-\t\t~~~sh", "-     ```", "Text\n\n    - ```"]) {
+    const body = `${line}\n\n# Next\nOmit\n`;
+    assert.deepEqual(filterStartup(wrap(body), [saved]), wrap(body.replace("Omit\n", "")), line);
+  }
+  // An unclosed nested fence ends with its indentation.
+  const nested = wrap("- Parent\n    - ~~~sh\n      echo hello\n# Next\nOmit\n");
+  assert.deepEqual(filterStartup(nested, [{ ...saved, text: "      echo hello\n" }]), nested);
+  assert.deepEqual(filterStartup(nested, [saved]), wrap("- Parent\n    - ~~~sh\n      echo hello\n# Next\n"));
+  const open = wrap("- ```\n  # Example\nOmit\n");
+  assert.match(branches(open)[0].label, /ambiguous source delimiters/);
+  assert.deepEqual(filterStartup(open, [saved]), open);
 });

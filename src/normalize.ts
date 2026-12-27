@@ -1,4 +1,5 @@
 import { parseDocument } from "yaml";
+import { openFence } from "./fence.ts";
 import { codeSpan, markdown, markdownContainer } from "./markdown.ts";
 
 const MAX_DEPTH = 64;
@@ -71,16 +72,15 @@ function normalizeText(text: string, depth: number): unknown {
   if (whole) return normalize(whole.value, depth + 1);
   const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
   const stack: Frame[] = [{ sections: [], text: "" }];
-  let fence: string | undefined;
+  let fence: ReturnType<typeof openFence>;
   let span: number | undefined;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const trimmed = line.trim();
     const frame = stack[stack.length - 1];
-    const marker = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line.trimEnd());
     if (fence) {
       frame.text += line;
-      if (marker && marker[2][0] === fence[0] && marker[2].length >= fence.length && !marker[3].trim()) fence = undefined;
+      if (fence(line)) fence = undefined;
       continue;
     }
     if (span !== undefined) {
@@ -88,9 +88,10 @@ function normalizeText(text: string, depth: number): unknown {
       span = codeSpan(line, span);
       continue;
     }
-    if (marker) {
+    const opened = openFence(line);
+    if (opened) {
       frame.text += line;
-      if (markdownContainer(frame.text) !== "html") fence = marker[2];
+      if (markdownContainer(frame.text) !== "html") fence = opened;
       continue;
     }
     if (/^(?: {4}|\t)/.test(line)) {
