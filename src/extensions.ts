@@ -4,7 +4,8 @@ import type { ExtensionAPI, ExtensionCommandContext, ResolvedResource, ToolInfo 
 import { terminalSafe } from "./capture.ts";
 import { confirmAction, tokens, type Item, type Panel } from "./preview.ts";
 import { outputLimitItem } from "./codemode.ts";
-import { coreTool, extensionName } from "./tree.ts";
+import { coreTool } from "./sources.ts";
+import { extensionName } from "./tree.ts";
 import { loadToggles } from "./toggle.ts";
 
 function extensionSources(pi: Pick<ExtensionAPI, "getCommands">, tools: ToolInfo[], resources: ResolvedResource[], additionalPaths: string[] = []) {

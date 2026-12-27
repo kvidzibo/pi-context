@@ -285,7 +285,9 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       if (!action) return;
       if (!disabled.length) { ctx.ui.notify("No disabled branches.", "info"); return; }
       const known = new Set(flatten(roots).map((node) => exclusionKey(node.exclusion)));
-      const report = (await analyse(disabled, ctx.getSystemPromptOptions(), pi.getAllTools(), replacement)).map((item, index) => ({
+      // The panel may show a remembered replacement rather than the live core tool.
+      const registered = new Map([...pi.getAllTools(), ...tools].map(tool => [tool.name, tool]));
+      const report = (await analyse(disabled, ctx.getSystemPromptOptions(), [...registered.values()], replacement)).map((item, index) => ({
         ...item, startupMatch: known.has(exclusionKey(disabled[index])) ? "exact" : "unmatched — source changed or unavailable",
       }));
       if (action === actions[0]) {

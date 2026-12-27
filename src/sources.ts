@@ -1,6 +1,11 @@
 import { isAbsolute } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, SourceInfo } from "@earendil-works/pi-coding-agent";
 import type { Branch } from "./startup.ts";
+import { launchToolNames } from "./preferences.ts";
+
+export function coreTool(name: string, source: SourceInfo) {
+  return source.path === "builtin:" + name && launchToolNames.includes(name);
+}
 
 export interface Owner { id: string; name: string; path: string }
 interface Contribution { owner: Owner; label: string }

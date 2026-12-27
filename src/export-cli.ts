@@ -11,7 +11,8 @@ import { requestText } from "./capture.ts";
 import { namedPreset, presetNames, readCatalog } from "./catalog.ts";
 import { startupContext } from "./projection.ts";
 import { isContext } from "./cli.ts";
-import { extensionAllowed, real } from "./reload.ts";
+import { userExtensionPaths } from "./launch.ts";
+import { extensionAllowed } from "./reload.ts";
 
 // In print mode Pi's built-in /mcp status command waits for background tool
 // registration. Call only that handler, never a replacement or the prompt pipeline.
@@ -86,8 +87,7 @@ export async function exportContext(args: string[], extensionFactories: InlineEx
     builtinExtensions: extensionFactories.flatMap(e => typeof e !== "function" && e.builtin ? [e.name] : []) });
   const { extensions } = await manager.resolve(async () => "skip");
   const allowed = extensionAllowed(preset);
-  const additionalExtensionPaths = extensions.filter(r => r.enabled && r.metadata.scope === "user" &&
-    (allowed(real(r.path)) || isContext(real(r.path)))).map(r => r.path);
+  const additionalExtensionPaths = userExtensionPaths(extensions).filter(path => allowed(path) || isContext(path));
   const events = createEventBus();
   const services = await createAgentSessionServices({ cwd, agentDir, settingsManager,
     resourceLoaderOptions: { eventBus: events, noExtensions: true, additionalExtensionPaths, extensionFactories } });

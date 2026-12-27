@@ -6,6 +6,12 @@ import type { Exclusion } from "./preferences.ts";
 export async function analyse(disabled: Exclusion[], options: BuildSystemPromptOptions, tools: ToolInfo[],
   replacement?: { original: string; path: string; content: string }) {
   return Promise.all(disabled.map(async (item) => {
+    const evidence = { source: item.source, text: item.text, occurrence: item.occurrence + 1, matches: item.count };
+    if (item.source.startsWith("tool:")) {
+      const tool = tools.find(tool => item.source === "tool:" + tool.name);
+      return { ...evidence, origins: tool ? [{ tool: tool.name, ...tool.sourceInfo }]
+        : [{ status: "Tool registration unavailable; no file attribution inferred." }] };
+    }
     const text = item.text.replace(/^<project_instructions[^>]*>\r?\n/, "").replace(/\r?\n<\/project_instructions>\s*$/, "");
     const files = (options.contextFiles ?? []).flatMap(original => {
       const file = replacement?.original === original.path ? replacement : original;
@@ -30,11 +36,10 @@ export async function analyse(disabled: Exclusion[], options: BuildSystemPromptO
           ? { warning: "Generated file: inspect its documented sources and regeneration command; do not edit the output directly.", sourceHeader: file.content.split("\n").slice(0, 20).join("\n") } : {}),
       };
     }));
-    const tool = tools.find((tool) => item.source === `tool:${tool.name}`);
     const rules = tools.filter((tool) => tool.promptGuidelines?.some((rule) => item.text.includes(rule)));
     return {
-      source: item.source, text: item.text, occurrence: item.occurrence + 1, matches: item.count,
-      origins: origins.length ? origins : tool ? [{ tool: tool.name, ...tool.sourceInfo }]
+      ...evidence,
+      origins: origins.length ? origins
         : rules.length ? rules.map((tool) => ({ tool: tool.name, ...tool.sourceInfo, status: "matching tool guideline" }))
         : [{ status: "Origin not exposed by Pi: built-in, CLI prompt, or extension-generated text. Inspect the named section; no file attribution inferred." }],
     };

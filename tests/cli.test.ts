@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { getPackageDir } from "@earendil-works/pi-coding-agent";
+import { DefaultPackageManager, getPackageDir } from "@earendil-works/pi-coding-agent";
 import { parse } from "yaml";
 import { readCatalog } from "../src/catalog.ts";
 import { fingerprint } from "../src/launch.ts";
+import { exportContext } from "../src/export-cli.ts";
 
 const bin = fileURLToPath(new URL("../bin/pi-context.js", import.meta.url));
 
@@ -60,6 +61,47 @@ test("CLI uses Pi's offline llama.cpp catalog for default and explicit models", 
     assert.equal(result.status, 0, result.stderr);
     assert.equal(parse(result.stdout).request.model, `llama.cpp/${id}`);
   }
+});
+
+test("filtered export loads the approved entry even if the user symlink changes", async t => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "pi-export-link-")));
+  const cwd = process.cwd(), env = process.env;
+  t.after(async () => {
+    process.chdir(cwd);
+    process.env = env;
+    await rm(dir, { recursive: true, force: true });
+  });
+  process.chdir(dir);
+  process.env = { ...env, PI_CODING_AGENT_DIR: dir, HOME: dir, PI_OFFLINE: "1" };
+  const installed = join(dir, "installed.ts"), other = join(dir, "other.ts"), alias = join(dir, "extensions", "alias.ts");
+  await mkdir(join(dir, "extensions"));
+  await writeFile(installed, `export default pi => pi.registerTool({ name: "lookup", label: "Lookup", description: "Find",
+    parameters: { type: "object", properties: {} }, execute: async () => {} });`);
+  await writeFile(other, 'import { writeFileSync } from "node:fs"; export default () => writeFileSync("unexpected", "ran");');
+  await symlink(installed, alias);
+  const preset = { name: "Only lookup", models: [], agents: "original", rules: [], disabled: [], disabledExtensions: [],
+    allowedExtensions: [installed], descriptions: [{ name: "lookup", source: alias, text: "Saved" }] };
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  const lookup = async () => {
+    const { request } = parse((await exportContext(["--preset", preset.name], []))!);
+    return request.messages[0].toolsAdded.find((tool: { name: string }) => tool.name === "lookup");
+  };
+  assert.equal((await lookup()).description, "Saved", "a stable install keeps the override saved under its alias");
+
+  const resolve = DefaultPackageManager.prototype.resolveExtensionSources;
+  let changed = false;
+  t.mock.method(DefaultPackageManager.prototype, "resolveExtensionSources", async function(this: DefaultPackageManager, ...args: Parameters<typeof resolve>) {
+    if (!changed) {
+      await rm(alias);
+      await symlink(other, alias);
+      changed = true;
+    }
+    return resolve.apply(this, args);
+  });
+  const tool = await lookup();
+  assert.ok(changed);
+  assert.ok(!existsSync(join(dir, "unexpected")));
+  assert.equal(tool.name, "lookup");
 });
 
 test("CLI exports startup YAML with only trusted, preset-enabled extensions", async t => {
