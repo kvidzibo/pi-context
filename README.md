@@ -385,13 +385,13 @@ At each turn's end, a display-only transcript entry lists saved paths. These ent
 
 To see when a model’s instructions or tools changed, read the numbered JSON files in `$PI_CODING_AGENT_DIR/context-log/` (normally `~/.pi/agent/context-log/`). Logging is automatic in every mode and starts with the first request after installing this version. Each model, preset and mode combination has its own folder. A file is added when a session’s first request differs from the latest file, or when its context changes later, whatever the cause: preset edits, rule files, the global AGENTS.md, extensions or Pi updates. A session already running with older context adds nothing until its own context changes.
 
-Each file has the time, model, preset, mode, session ID, working directory, the full `context`, and `changes`: the added and removed lines per prompt section or tool. `event` is `first` for a new combination, then `changed`. A changed part with no added or removed lines was reordered or differs only in blank lines. To list changes for one model:
+Each file has the time, model, preset, mode, session ID, working directory, the full `context`, and `changes`: the added and removed lines per prompt section or tool. `event` is `first` for a new combination, then `changed`. A changed part with no added or removed lines was reordered or differs only in blank lines. `part order` lists sections or tools that moved relative to each other. To list changes for one model:
 
 ```bash
 jq -r 'select(.model == "provider/id" and .event == "changed") | [.time, .preset, .session, ([.changes[].part] | join(", "))] | @tsv' ~/.pi/agent/context-log/*/*.json | sort
 ```
 
-The log reflects context after preset exclusions and description overrides. It leaves out conversation and extension messages, project instruction files outside the agent directory, working directories, random temporary-path suffixes and remaining time budgets, since these vary without the setup changing. Changes made by extensions loaded after pi-context are not visible.
+The log reflects context after preset exclusions and description overrides. It leaves out conversation and extension messages, project instruction files outside the agent directory, working directories, random temporary-path suffixes and remaining time budgets, since these vary without the setup changing. A prompt forced by another extension is logged as is, including any project text it contains. If another extension rewrites the project instructions section, that section is omitted. Changes made by extensions loaded after pi-context are not visible.
 
 ### Output formats
 

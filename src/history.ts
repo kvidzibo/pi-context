@@ -3,47 +3,55 @@ import { link, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
+import type { StartupMessage } from "./startup.ts";
 
 type Messages = Parameters<typeof getCurrentSystemMessage>[0];
 type Parts = Record<string, string>;
 export interface Origin { model: string; preset: string; mode: string; session: string; cwd: string }
-/** Prompt inputs the transcript doesn't expose: loaded instruction files and any forced prompt. */
-export interface Source { files: { path: string; content: string }[]; forced?: string }
+/** What the transcript doesn't expose: loaded instruction files, any forced prompt and the preset's filter. */
+export interface Source {
+  files: { path: string; content: string }[];
+  forced?: string;
+  filter<T extends StartupMessage>(messages: T[]): T[];
+}
 export interface Change { part: string; added: string[]; removed: string[] }
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // mkdtemp suffixes and remaining budgets differ on every launch.
 const temporary = new RegExp(`(${escape(tmpdir() + sep)}[\\w.-]*-)[A-Za-z0-9]{6}(?![\\w-])`, "g");
 
+// Remove Pi's exact project blocks, last first since global files come first. Files can
+// quote these tags, so an altered section is dropped rather than guessed at.
+function globalInstructions(section: string, files: Source["files"], agentDir: string) {
+  const projects = files.filter(({ path }) => !resolve(path).startsWith(resolve(agentDir) + sep));
+  if (projects.length === files.length) return "";
+  for (const { path, content } of projects.reverse()) {
+    const block = `<project_instructions path="${path}">\n${content}\n</project_instructions>`;
+    const at = section.lastIndexOf(block);
+    if (at < 0) return "";
+    section = section.slice(0, at).trimEnd() + section.slice(at + block.length);
+  }
+  return section;
+}
+
 /** Effective system sections and tools, without text that varies by project or launch. */
-export function contextParts(messages: Messages, agentDir: string, { files, forced }: Source): Parts | undefined {
-  const system = getCurrentSystemMessage(messages);
-  if (!system) return;
+export function contextParts(messages: Messages, agentDir: string, { files, forced, filter }: Source): Parts | undefined {
+  const current = getCurrentSystemMessage(messages);
+  if (!current) return;
+  const project = current.sections?.project_context;
+  const [system] = filter([{ ...current, sections: current.sections && { ...current.sections,
+    // Excluding the whole section only matches its original text.
+    ...(project && { project_context: filter([current])[0].sections?.project_context
+      ? globalInstructions(project, files, agentDir) : "" }) } }]);
   const parts: [string, string][] = [];
-  const isGlobal = ({ path }: Source["files"][number]) => resolve(path).startsWith(resolve(agentDir) + sep);
-  const globals = files.filter(isGlobal).map(({ path, content }) =>
-    `<project_instructions path="${path}">\n${content}\n</project_instructions>`);
-  const project = files.filter(file => !isGlobal(file)).map(({ path }) => `<project_instructions path="${path}">\n`);
-  // Pi puts global instructions first. Cut from the first project file after them to the
-  // last closing tag: files can quote these tags without leaking or hiding other text.
-  const withoutProject = (text: string) => {
-    const after = Math.max(0, ...globals.map(block => text.indexOf(block) < 0 ? 0 : text.indexOf(block) + block.length));
-    const starts = project.map(tag => text.indexOf(tag, after)).filter(at => at >= 0);
-    const close = "</project_instructions>";
-    const end = text.lastIndexOf(close);
-    return starts.length ? text.slice(0, Math.min(...starts)) + (end < 0 ? "" : text.slice(end + close.length).trimStart()) : text;
-  };
   const add = (name: string, raw: string) => {
-    let text = name === "project_context" || name === "base prompt" ? withoutProject(raw) : raw;
-    text = text.replace(/<cwd>\n[^\n]*\n<\/cwd>\s*/g, "");
-    if (name === "project_context" && !text.includes("<project_instructions ")) return;
-    text = text.replace(temporary, "$1*").replace(/\b\d+s left\b/g, "*s left").trim();
+    const text = raw.replace(temporary, "$1*").replace(/\b\d+s left\b/g, "*s left").trim();
     if (text) parts.push([name, text]);
   };
   // Section names have no spaces, so these keys cannot collide.
   add("base prompt", forced ?? system.content as string);
   for (const [name, text] of Object.entries(forced === undefined ? system.sections ?? {} : {})) {
-    if (text) add(name, text);
+    if (text && name !== "cwd") add(name, text);
   }
   for (const { name, description, parameters } of system.toolsAdded ?? []) {
     add(`tool:${name}`, `${description}\n${JSON.stringify(parameters, null, 2)}`);
@@ -64,9 +72,13 @@ function extraLines(text = "", other = "") {
 
 export function changedParts(before: Parts, after: Parts): Change[] {
   const text = (parts: Parts, part: string) => Object.hasOwn(parts, part) ? parts[part] : undefined;
-  return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+  const changes = [...new Set([...Object.keys(before), ...Object.keys(after)])]
     .filter(part => text(before, part) !== text(after, part))
     .map(part => ({ part, added: extraLines(text(after, part), text(before, part)), removed: extraLines(text(before, part), text(after, part)) }));
+  const shared = (parts: Parts, other: Parts) => Object.keys(parts).filter(part => Object.hasOwn(other, part));
+  const [from, to] = [shared(before, after), shared(after, before)];
+  if (from.some((part, index) => part !== to[index])) changes.push({ part: "part order", added: to, removed: from });
+  return changes;
 }
 
 /** Save a change when this model, preset and mode last recorded different context. */

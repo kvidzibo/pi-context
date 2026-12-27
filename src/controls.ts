@@ -198,7 +198,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       event.systemPromptOptions.forceSystemPrompt = filterStartup([{ role: "system", content: forcedOriginal }], active.disabled)[0].content;
     }
     const { contextFiles, forceSystemPrompt } = event.systemPromptOptions;
-    historySource = { files: contextFiles ?? [], forced: forceSystemPrompt };
+    historySource = { files: contextFiles ?? [], forced: forceSystemPrompt, filter: applyPreset };
   });
   function applyPreset<T extends StartupMessage>(input: T[]) {
     const filtered = filterStartup(input, active?.disabled ?? [], snapshot);
@@ -222,7 +222,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     const origin = { model: modelKey(ctx.model), preset: active?.name ?? "Default", mode: ctx.mode,
       session: ctx.sessionManager.getSessionId(), cwd: ctx.cwd };
     // Without the loaded file list, project instructions can't be told apart.
-    const recorded = historySource && recordHistory(messages, origin, historySource).catch(error => {
+    const recorded = historySource && recordHistory(event.messages, origin, historySource).catch(error => {
       if (historyFailed) return;
       historyFailed = true;
       warn(ctx, "Could not log context changes: " + error);

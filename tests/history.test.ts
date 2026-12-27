@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { branches, filterStartup, type StartupMessage } from "../src/startup.ts";
 import { contextHistory as history, contextParts, type Origin } from "../src/history.ts";
 
 type Messages = Parameters<typeof contextParts>[0];
@@ -13,7 +14,7 @@ const system = (sections: Record<string, string | null>, tools: string[] = []) =
 
 const contextHistory = (agentDir: string) => {
   const record = history(agentDir);
-  return (messages: Messages, origin: Origin) => record(messages, origin, { files: [] });
+  return (messages: Messages, origin: Origin) => record(messages, origin, { files: [], filter: messages => messages });
 };
 
 async function setup(t: test.TestContext) {
@@ -57,18 +58,30 @@ test("logs changes and reverts across sessions, and patches within one", async t
 
 test("ignores text that varies by project or launch, but keeps global instructions", async t => {
   const { agentDir } = await setup(t);
-  const file = (path: string, text: string) => `<project_instructions path="${path}">\n${text}\n</project_instructions>\n`;
-  const globalText = `Global\n${file("/work/a/AGENTS.md", "Example")}After example`;
-  const parts = (cwd: string, id: string, seconds: number, extra = "") => contextParts([system({
-    cwd: `<cwd>\n${cwd}\n</cwd>`, rules: `Run ${tmpdir()}/pi-child-${id}/cli. ${seconds}s left.`,
-    project_context: `<project_context>\n${extra}${file(cwd + "/AGENTS.md", cwd + "\n</project_instructions>\nwork tail")}</project_context>`,
-  })], agentDir, { files: [
-    { path: join(agentDir, "AGENTS.md"), content: globalText }, { path: cwd + "/AGENTS.md", content: "" }] })!;
-  assert.deepEqual(parts("/work/a", "aB3dE6", 600), parts("/work/b", "Zz9yX8", 599));
-  assert.deepEqual(Object.keys(parts("/work/a", "aB3dE6", 600)), ["rules"]);
-  const shared = parts("/work/a", "aB3dE6", 600, file(join(agentDir, "AGENTS.md"), globalText)).project_context;
-  assert.match(shared, /Global[\s\S]*Example[\s\S]*After example/);
-  assert.doesNotMatch(shared, /work tail/);
+  const wrap = (path: string, content: string) => `<project_instructions path="${path}">\n${content}\n</project_instructions>`;
+  const global = { path: join(agentDir, "AGENTS.md"), content: `Global\n${wrap("/work/a/AGENTS.md", "Example")}\nAfter example` };
+  const context = (cwd: string, id: string, seconds: number, files: { path: string; content: string }[], exclude?: (raw: string) => boolean) => {
+    const messages = [system({ cwd: `<cwd>\n${cwd}\n</cwd>`, rules: `Run ${tmpdir()}/pi-child-${id}/cli. ${seconds}s left.`,
+      project_context: `<project_context>\nGuidelines:\n\n${files.map(f => wrap(f.path, f.content)).join("\n\n")}\n</project_context>` })];
+    const flat = (nodes: ReturnType<typeof branches>): typeof nodes => nodes.flatMap(node => [node, ...flat(node.children)]);
+    const disabled = exclude ? flat(branches(messages as StartupMessage[])).filter(node => exclude(node.raw)).slice(0, 1).map(node => node.exclusion) : [];
+    assert.equal(disabled.length, exclude ? 1 : 0);
+    return contextParts(messages, agentDir, { files, filter: list => filterStartup(list, disabled) })!;
+  };
+  // A project file can quote closing tags, or the global file itself.
+  const local = (cwd: string) => ({ path: cwd + "/AGENTS.md", content: `Local\n${wrap(global.path, global.content)}\nLocal tail` });
+  assert.deepEqual(context("/work/a", "aB3dE6", 600, [local("/work/a")]), context("/work/b", "Zz9yX8", 599, [local("/work/b")]));
+  assert.deepEqual(Object.keys(context("/work/a", "aB3dE6", 600, [local("/work/a")])), ["rules"]);
+  const both = [global, local("/work/a")];
+  const shared = context("/work/a", "aB3dE6", 600, both);
+  assert.equal(shared.project_context, context("/work/a", "aB3dE6", 600, [global]).project_context);
+  assert.match(shared.project_context, /Global[\s\S]*Example[\s\S]*After example/);
+  assert.doesNotMatch(shared.project_context, /Local/);
+  const section = context("/work/a", "aB3dE6", 600, both, raw => raw.startsWith("<project_context>"));
+  assert.deepEqual(Object.keys(section), ["rules"]);
+  const line = context("/work/a", "aB3dE6", 600, both, raw => raw === "After example\n");
+  assert.match(line.project_context, /Global[\s\S]*Example/);
+  assert.doesNotMatch(line.project_context, /After example|Local/);
 });
 
 test("parallel sessions log one change once", async t => {
@@ -102,4 +115,11 @@ test("an empty baseline counts as first, and unusual section names are kept", as
   await contextHistory(agentDir)([system({ constructor: "One", ["__proto__"]: "Two" })], origin);
   assert.deepEqual((await log()).map(e => [e.event, e.changes]), [["first", []], ["changed", [
     { part: "constructor", added: ["One"], removed: [] }, { part: "__proto__", added: ["Two"], removed: [] }]]]);
+});
+
+test("reordering sections is a change", async t => {
+  const { agentDir, origin, log } = await setup(t);
+  await contextHistory(agentDir)([system({ a: "A", b: "B" })], origin);
+  await contextHistory(agentDir)([system({ b: "B", a: "A" })], origin);
+  assert.deepEqual((await log())[1].changes, [{ part: "part order", added: ["b", "a"], removed: ["a", "b"] }]);
 });
