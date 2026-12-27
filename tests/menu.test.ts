@@ -936,6 +936,83 @@ test("Extensions saves a Codemode default for the assigned preset and restores P
   assert.ok(app.menus.some(view => /Output limit.*3,250 tokens/.test(view)));
 });
 
+for (const linked of [false, true]) {
+  test(`model selection cannot rebase an open ${linked ? "linked" : "independent"} draft onto another session's edits`, async t => {
+    const dir = await mkdtemp(join(tmpdir(), "pi-stale-draft-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const path = join(dir, "context-settings.json");
+    const settings = (models: string[], allowedExtensions?: string[]) => {
+      const preset = linked
+        ? { link: { bundle: "minimal", approved: [], overrides: allowedExtensions ? [{ kind: "allowedExtensions", value: allowedExtensions }] : [] } }
+        : { agents: "original", rules: [], disabled: [], disabledExtensions: [], allowedExtensions };
+      return JSON.stringify({ version: 1, disabled: [], presets: [{ name: "A", models, ...preset }] });
+    };
+    await writeFile(path, settings(["test/model"]));
+    const app = setup(dir);
+    await app.emit("session_start");
+    const updated = settings(["test/other"], ["/trusted.ts"]);
+    app.ctx.ui.input = async () => {
+      await writeFile(path, updated);
+      Object.assign(app.ctx, { model: { provider: "test", id: "other" } });
+      await app.emit("model_select");
+      return "read";
+    };
+    // Reopening a dirty linked draft must not adopt the refreshed revision either.
+    app.previewKeys("\r", ...fromEnd(1), ...fromEnd(0), ...(linked ? ["\x1b", "\r"] : []), "\x13");
+    await app.command();
+    assert.match(app.notices.at(-1)!, /changed in another session/);
+    assert.equal(await readFile(path, "utf8"), updated);
+    assert.match(app.menus.at(-1)!, /Save draft · A/);
+  });
+}
+
+test("saving a named copy from Default uses the refreshed catalog", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-save-default-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const app = setup(dir);
+  await app.emit("session_start");
+  const external = { name: "A", models: ["test/other"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  app.ctx.ui.input = async () => {
+    await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [external] }));
+    await app.emit("model_select");
+    app.ctx.ui.input = async () => "New";
+    return undefined;
+  };
+  app.previewKeys("\r", "\x13", "\x1b", "\r", "\x13");
+  await app.command();
+  const [original, copy] = (await loadPreferences(path)).presets!;
+  assert.deepEqual(original, external);
+  assert.equal(copy?.name, "New");
+});
+
+test("reopening a clean preset uses refreshed settings and successive saves advance the draft revision", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-save-draft-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const preset = { name: "A", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  const app = setup(dir);
+  await app.emit("session_start");
+  const external = { ...preset, models: ["test/model", "test/other"], launchTools: ["bash"] };
+  const tools = ["read", "grep"];
+  app.ctx.ui.input = async () => {
+    await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [external] }));
+    await app.emit("model_select");
+    app.ctx.ui.input = async title => {
+      assert.ok(title.includes(`Launch tools · ${tools.length === 2 ? "bash" : "read"}`));
+      await app.emit("model_select");
+      return tools.shift();
+    };
+    return undefined;
+  };
+  const edit = ["\r", ...fromEnd(0)];
+  app.previewKeys(...edit, "\x1b", ...edit, "\x13", ...edit, "\x13");
+  await app.command();
+  assert.deepEqual(app.notices, ["Saved A.", "Saved A."]);
+  assert.deepEqual((await loadPreferences(path)).presets, [{ ...external, launchTools: ["grep"] }]);
+});
+
 test("Startup edits launch tools in a named draft and blank restores Pi defaults", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-launch-tools-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

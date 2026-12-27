@@ -57,6 +57,12 @@ async function confirmBundle(ctx: ExtensionCommandContext, p: Preset, action: "C
   return confirmAction(ctx, [...lines, ...automation(p).map(a => a.text)].join("\n"), action);
 }
 
+function bundle({ presets, bundles }: Catalog, id: string) {
+  const base = presets.find(p => bundles.get(p.name) === id);
+  if (!base) throw new Error("Missing bundled preset: " + id);
+  return base;
+}
+
 function assignmentName(presets: Preset[], key: string) {
   return presets.find(p => p.models.includes(key))?.name ?? "Default";
 }
@@ -96,47 +102,59 @@ function chooseAssignmentModel(pi: ExtensionAPI, ctx: ExtensionCommandContext) {
 
 export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, controls: Controls, nav: Navigation, finish: () => void) {
   const current = modelKey(ctx.model);
-  let draft = controls.active && structuredClone(controls.active);
+  // model_select replaces the live catalog, not the revision this draft edits.
+  let draftCatalog = controls.catalog;
+  let draft = structuredClone(controls.active);
+  function resetDraft(preset: Preset | undefined) {
+    draftCatalog = controls.catalog;
+    draft = structuredClone(preset);
+  }
   if (!controls.pending() && draft) nav.selected.Presets = "preset:" + draft.name;
   const folds = new Set<string>();
-  const saved = () => controls.presets.find(p => p.name === draft?.name);
+  const saved = (catalog = draftCatalog) => catalog.presets.find(p => p.name === draft?.name);
   const dirty = () => !!draft && !isDeepStrictEqual(draft, saved());
+  // Reopening a refreshed row should pick up external edits unless we'd lose local ones.
+  const resume = (catalog: Catalog, p?: Preset) => p?.name === draft?.name && (catalog === draftCatalog || dirty());
   const discard = async () => !dirty() || await confirmAction(ctx,
     `Discard changes to ${draft!.name}?\nThe saved settings will not change.`, "Discard changes", "Keep editing");
-  async function askName(title: string) {
+  async function askName(catalog: Catalog, title: string) {
     const name = (await ctx.ui.input(title + "\nChoose a unique name other than Default."))?.trim();
     if (name === undefined) return;
-    if (!validName(name) || controls.presets.some(p => p.name.toLowerCase() === name.toLowerCase())) {
+    if (!validName(name) || catalog.presets.some(p => p.name.toLowerCase() === name.toLowerCase())) {
       throw new Error("Enter a unique name other than Default.");
     }
     return name;
   }
-  async function edit(preset?: Preset, copy?: "Customize" | "Duplicate") {
+  async function edit(catalog: Catalog, preset?: Preset, copy?: "Customize" | "Duplicate") {
     const linked = copy === "Customize";
-    if (copy && preset && controls.isBundled(preset) && !await confirmBundle(ctx, preset, copy)) return;
-    if (!copy && preset?.name === draft?.name) { nav.tab = "Startup"; return; }
-    const name = copy ? await askName(preset ? `${copy} ${preset.name} · ${linked ? "name your linked copy" : "assignments stay with the original"}`
+    if (copy && preset && catalog.bundles.has(preset.name) && !await confirmBundle(ctx, preset, copy)) return;
+    if (!copy && resume(catalog, preset)) { nav.tab = "Startup"; return; }
+    const name = copy ? await askName(catalog, preset ? `${copy} ${preset.name} · ${linked ? "name your linked copy" : "assignments stay with the original"}`
       : "New preset · start from Default") : undefined;
     if ((copy && !name) || !await discard()) return;
-    if (name && linked && preset) draft = customize(preset, controls.bundleId(preset)!, name);
+    if (name && linked && preset) draft = customize(preset, catalog.bundles.get(preset.name)!, name);
     else if (name) {
       draft = { ...structuredClone(preset ?? defaultPreset()), name, models: [] };
       delete draft.link;
     } else draft = structuredClone(preset);
+    draftCatalog = catalog;
     folds.clear();
     nav.tab = "Startup";
     delete nav.selected.Startup;
   }
   async function save() {
+    if (!draft) draftCatalog = controls.catalog; // Default has no draft until Save as.
     const previous = saved();
     const value = draft ?? defaultPreset();
-    const name = draft?.name ?? await askName("Save a named copy · Default stays unchanged");
+    const name = draft?.name ?? await askName(draftCatalog, "Save a named copy · Default stays unchanged");
     if (!name) return;
     if (previous?.models.length && !await ctx.ui.confirm(`Save changes to ${previous.name}?`,
       `Affects assignments: ${previous.models.join(", ")}\nLaunch tools: ${launchToolsValue(value)}. ${launchToolsScope}`)) return;
     const next = structuredClone({ ...value, name });
-    if (next.link) next.link = editedLink(next, controls.bundle(next.link.bundle)).link;
-    await controls.commit(ctx, previous ? controls.presets.map(p => p === previous ? next : p) : [...controls.presets, next]);
+    if (next.link) next.link = editedLink(next, bundle(draftCatalog, next.link.bundle)).link;
+    const { presets } = draftCatalog;
+    const updated = previous ? presets.map(p => p === previous ? next : p) : [...presets, next];
+    draftCatalog = await controls.commit(ctx, updated, draftCatalog);
     draft = structuredClone(next);
     nav.tab = "Presets";
     nav.selected.Presets = "preset:" + name;
@@ -150,13 +168,13 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     const next = await pickAssignment(ctx, key, catalog);
     if (!next) return;
     await controls.commit(ctx, next, catalog);
-    draft = structuredClone(key === current ? controls.active : saved());
+    resetDraft(key === current ? controls.active : saved(controls.catalog));
     folds.clear();
     nav.selected.Presets = "preset:" + (controls.active?.name ?? "Default");
   }
-  function linkInfo(p: Preset) {
+  function linkInfo(catalog: Catalog, p: Preset) {
     if (!p.link) return;
-    const base = controls.bundle(p.link.bundle);
+    const base = bundle(catalog, p.link.bundle);
     const local = p === draft ? editedLink(p, base) : linkedSettings(p);
     const count = local.link.overrides.length;
     const { pending } = resolveLink(local, base);
@@ -164,8 +182,8 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     const summary = `↳ ${base.name.replace(/^Bundled · /, "")} · ${overrides}`;
     return { base, local, pending, overrides, summary };
   }
-  async function changeLink(p: Preset, review: boolean) {
-    const { base, local, pending } = structuredClone(linkInfo(p)!);
+  async function changeLink(catalog: Catalog, p: Preset, review: boolean) {
+    const { base, local, pending } = structuredClone(linkInfo(catalog, p)!);
     const { link } = local;
     if (review) {
       const answer = await ctx.ui.select(`New or changed instructions in ${p.name} (currently off)\n` +
@@ -193,16 +211,19 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       link.approved.push(...restored.map(a => a.fingerprint));
     }
     if (p !== draft && !await discard()) return;
+    draftCatalog = catalog;
     draft = resolveLink(local, base).preset;
     folds.clear();
     nav.tab = "Startup";
     delete nav.selected.Startup;
   }
-  async function manage(id?: string) {
-    const p = controls.presets.find(item => "preset:" + item.name === id);
-    const target = id === "save" || (p && draft?.name === p.name) ? draft : p;
-    const info = target && linkInfo(target);
-    const options = !p ? ["New from Default"] : controls.isBundled(p) ? ["Customize", "View", "Duplicate"]
+  async function manage(catalog: Catalog, id?: string) {
+    const p = catalog.presets.find(item => "preset:" + item.name === id);
+    const target = id === "save" || (p && resume(catalog, p)) ? draft : p;
+    const source = target === draft ? draftCatalog : catalog;
+    const info = target && linkInfo(source, target);
+    const bundled = p && catalog.bundles.has(p.name);
+    const options = !p ? ["New from Default"] : bundled ? ["Customize", "View", "Duplicate"]
       : ["Edit", "Duplicate", "Export preset", "Rename", "Delete"];
     if (info?.local.link.overrides.length) options.splice(1, 0, "Reset to inherited");
     if (info?.pending.length) options.splice(1, 0, "Review updates");
@@ -210,7 +231,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     const restore = "Restore previous extension settings";
     if (id?.startsWith("preset:")) {
       if (hasExtensionUndo(ctx.cwd, controls.agentDir)) options.push(restore);
-      else if (p?.disabledExtensions.length && !controls.isBundled(p)) options.push(apply);
+      else if (p?.disabledExtensions.length && !bundled) options.push(apply);
     }
     if (dirty()) options.push("Save draft", "Discard draft");
     const choice = await ctx.ui.select(p ? "Manage preset  /  " + p.name : "Presets", options);
@@ -230,16 +251,16 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     }
     if (choice === "Save draft") return save();
     if (choice === "Discard draft") {
-      if (await discard()) draft = structuredClone(controls.active);
+      if (await discard()) resetDraft(controls.active);
       return;
     }
-    if (choice === "Edit" || choice === "View") return edit(p);
+    if (choice === "Edit" || choice === "View") return edit(catalog, p);
     if (target && (choice === "Reset to inherited" || choice === "Review updates")) {
-      return changeLink(target, choice === "Review updates");
+      return changeLink(source, target, choice === "Review updates");
     }
-    if (choice === "Customize") return edit(p, "Customize");
-    if (!p || choice === "Duplicate") return edit(p, "Duplicate");
-    if (controls.isBundled(p)) return;
+    if (choice === "Customize") return edit(catalog, p, "Customize");
+    if (!p || choice === "Duplicate") return edit(catalog, p, "Duplicate");
+    if (bundled) return;
     if (choice === "Export preset") {
       if (draft?.name === p.name && dirty()) throw new Error("Save or discard the draft before exporting.");
       return exportPreset(ctx, p, controls.agentDir);
@@ -248,17 +269,19 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     if (choice === "Delete") {
       const impact = p.models.length ? p.models.join(", ") + " will use Default." : "No model assignments.";
       if (!await confirmAction(ctx, `Delete ${p.name}?\n${impact}\nExternal references by name will stop working.`, "Delete preset")) return;
-      await controls.commit(ctx, controls.presets.filter(item => item !== p));
+      await controls.commit(ctx, catalog.presets.filter(item => item !== p), catalog);
     } else {
-      const name = await askName(`Rename ${p.name} · update external preset names separately`);
+      const name = await askName(catalog, `Rename ${p.name} · update external preset names separately`);
       if (!name) return;
-      await controls.commit(ctx, controls.presets.map(item => item === p ? { ...item, name } : item));
+      await controls.commit(ctx, catalog.presets.map(item => item === p ? { ...item, name } : item), catalog);
       nav.selected.Presets = "preset:" + name;
     }
-    draft = structuredClone(controls.active);
+    resetDraft(controls.active);
     folds.clear();
   }
   async function overview(): Promise<Panel> {
+    const catalog = controls.catalog;
+    const { presets } = catalog;
     const active = controls.active?.name ?? "Default";
     const items: Item[] = [];
     if (controls.pending()) {
@@ -281,17 +304,18 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         source: "Unsaved changes", raw: `Launch tools: ${launchToolsValue(draft)}\nSave before assigning to a model.`, enter: save });
     }
     // Keep the saved order within each group. A matching name alone is not a link.
-    const independent = controls.presets.filter(p => !p.link && !controls.isBundled(p));
+    const isBundled = (p: Preset) => catalog.bundles.has(p.name);
+    const independent = presets.filter(p => !p.link && !isBundled(p));
     const list = [defaultPreset(), ...independent];
-    for (const template of controls.presets.filter(controls.isBundled)) {
-      const id = controls.bundleId(template);
-      list.push(template, ...controls.presets.filter(p => p.link?.bundle === id));
+    for (const template of presets.filter(isBundled)) {
+      const id = catalog.bundles.get(template.name);
+      list.push(template, ...presets.filter(p => p.link?.bundle === id));
     }
     const estimates = await Promise.all(list.map((p, i) => controls.estimate(ctx, i ? p : undefined)));
     list.forEach((p, i) => {
       const { chars, error, instructions, declarations, messages, overridden } = estimates[i];
-      const bundled = controls.isBundled(p);
-      const info = linkInfo(p);
+      const bundled = isBundled(p);
+      const info = linkInfo(catalog, p);
       const { difference, percent } = startupDelta(chars, estimates[0].chars);
       const delta = percent ?? difference;
       const details = [error, info && `Follows ${info.base.name} · ${info.overrides}`, ...(info?.local.link.overrides.map(overrideLabel) ?? []),
@@ -321,14 +345,14 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         chars, value: (i ? (delta > 0 ? "+" : "") + delta + (percent === undefined ? " tok" : "%") : "base") + (error ? " ⚠" : ""),
         source: "≈ " + tokens(chars) + " startup tokens · " + (bundled ? "Read-only template" : p.models.length ? p.models.join(", ") : i ? "Unassigned" : "All other models"),
         raw: describe(extensions), preview: describe(extensions.map(extensionName)),
-        enter: () => bundled ? edit(p, "Customize") : edit(i ? p : undefined) });
+        enter: () => bundled ? edit(catalog, p, "Customize") : edit(catalog, i ? p : undefined) });
     });
     items[firstPreset].section = ["Presets", "≈ Startup tokens  vs base"];
-    items.push({ id: "new", enterLabel: "create", badge: "action", label: "+ New preset", source: "Start from Default", raw: "Edit Startup, Instructions and Extensions, then Ctrl+S to save.", enter: () => edit(undefined, "Duplicate") });
+    items.push({ id: "new", enterLabel: "create", badge: "action", label: "+ New preset", source: "Start from Default", raw: "Edit Startup, Instructions and Extensions, then Ctrl+S to save.", enter: () => edit(catalog, undefined, "Duplicate") });
     const firstModel = items.length;
-    const assigned = controls.presets.flatMap(p => p.models);
+    const assigned = presets.flatMap(p => p.models);
     for (const key of new Set([current, ...assigned].filter(Boolean))) {
-      const name = assignmentName(controls.presets, key);
+      const name = assignmentName(presets, key);
       items.push({ id: "model:" + key, label: key, value: name, badge: key === current ? "current" : undefined,
         enterLabel: "assign", hint: "Choose a saved preset or Default. The assignment saves immediately.",
         source: "Assign preset", raw: key + " → " + name, enter: () => assign(key) });
@@ -339,7 +363,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         if (key) await assign(key);
       } });
     items[firstModel].section = ["Model assignments", "Preset"];
-    return { title: "Active preset  " + active, summary: current || "This project", items, actions: manage,
+    return { title: "Active preset  " + active, summary: current || "This project", items, actions: id => manage(catalog, id),
       save: dirty() ? save : undefined };
   }
   return {
@@ -359,7 +383,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       if (draft) {
         panel.title = "Editing preset  " + draft.name;
         panel.unsaved = dirty();
-        if (draft.link) panel.banner = linkInfo(draft)!.summary;
+        if (draft.link) panel.banner = linkInfo(draftCatalog, draft)!.summary;
       }
       if (nav.tab === "Instructions" && pi.getCommands().some(c => c.source === "extension" && c.name === "pi-model-rules")) {
         panel.note = "Standalone pi-model-rules controls injection. Disable it and reload to use pi-context settings.";
@@ -384,7 +408,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
           }
         }
       }
-      if (draft && controls.isBundled(draft)) {
+      if (draft && draftCatalog.bundles.has(draft.name)) {
         panel.title = draft.name + "  ·  Read-only";
         panel.banner = "Presets → Enter to create a linked copy, or a → Duplicate for an independent copy.";
         panel.hint = panel.actions = undefined;
