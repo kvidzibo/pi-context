@@ -46,13 +46,6 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   });
   let showSnapshot = false;
   let catalog: Catalog = { presets: [], bundles: new Map() };
-  const isBundled = (p: Preset) => catalog.bundles.has(p.name);
-  const bundleId = (p: Preset) => catalog.bundles.get(p.name);
-  function bundle(id: string) {
-    const base = catalog.presets.find(p => bundleId(p) === id);
-    if (!base) throw new Error("Missing bundled preset: " + id);
-    return base;
-  }
   let active: Preset | undefined;
   let base: string | undefined;
   const modelSection = /<model>\n[\s\S]*?\n<\/model>/;
@@ -306,23 +299,24 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     return result;
   }
   return {
-    panel, settings: footer.panel, estimate, pending, applyPreset, isBundled, bundle, bundleId, agentDir,
+    panel, settings: footer.panel, estimate, pending, applyPreset, agentDir,
     startupContext: (ctx: ExtensionCommandContext, preset?: Preset) => startupContext(pi, ctx, agentDir, preset, sources()),
     get showingSnapshot() { return showSnapshot && !!snapshot; },
     hideSnapshot() { showSnapshot = false; },
     get loadout() { return loadout; },
     get active() { return active; },
-    get presets() { return catalog.presets; },
     get catalog() { return catalog; },
     async refresh(ctx: ExtensionContext) {
       showSnapshot = false;
       await readSettings(ctx);
       await select(ctx);
     },
-    async commit(ctx: ExtensionContext, next: Preset[], previous = catalog) {
+    async commit(ctx: ExtensionContext, next: Preset[], previous: Catalog) {
       const presets = await saveCatalog(settingsPath, previous, next);
-      catalog = { presets, bundles: previous.bundles };
+      const saved = { presets, bundles: previous.bundles };
+      catalog = saved;
       await select(ctx);
+      return saved;
     },
   };
 }
