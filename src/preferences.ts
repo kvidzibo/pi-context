@@ -86,6 +86,10 @@ function validAssignments(keys: unknown, models: Set<string>) {
   return Array.isArray(keys) && keys.every(m => isEditor(m) && m.includes("/") && unique(models, m));
 }
 
+export function validModels(value: unknown): value is string[] {
+  return validAssignments(value, new Set());
+}
+
 function validBundles(value: unknown, models: Set<string>): value is BundleModels {
   return !!value && typeof value === "object" && !Array.isArray(value) && Object.entries(value).every(([id, keys]) =>
     bundleIds.includes(id) && validAssignments(keys, models));
@@ -188,6 +192,8 @@ export interface Preferences {
   footer?: Partial<FooterSettings>;
   presets?: StoredPreset[];
   bundledModels?: BundleModels;
+  /** Models that reach tools only through codemode scripts, whatever the preset. */
+  codemodeOnly?: string[];
   /** Opaque on purpose: unrelated writes must preserve malformed preset data. */
   invalidPresets?: unknown;
   invalidBundledModels?: unknown;
@@ -241,6 +247,7 @@ export async function loadPreferences(path: string): Promise<Preferences> {
   const bundledModels = "bundledModels" in value ? value.bundledModels : undefined;
   const result: Preferences = { version: 1, disabled: value.disabled };
   if ("editor" in value && isEditor(value.editor)) result.editor = value.editor;
+  if ("codemodeOnly" in value && validModels(value.codemodeOnly)) result.codemodeOnly = value.codemodeOnly;
   if ("footer" in value && value.footer && typeof value.footer === "object" && !Array.isArray(value.footer)) {
     const footer = value.footer as Record<string, unknown>;
     result.footer = {};
@@ -309,6 +316,16 @@ export async function saveFooter(path: string, patch: Partial<FooterSettings> | 
     saved = latest.footer = patch ? { ...latest.footer, ...patch } : undefined;
   });
   return { ...footerDefaults, ...saved };
+}
+
+export async function saveCodemodeOnly(path: string, model: string, on: boolean) {
+  let saved: string[] = [];
+  await updatePreferences(path, latest => {
+    const others = latest.codemodeOnly?.filter(key => key !== model) ?? [];
+    saved = on ? [...others, model] : others;
+    latest.codemodeOnly = saved.length ? saved : undefined;
+  });
+  return saved;
 }
 
 async function updatePreferences(path: string, update: (latest: Preferences) => void) {

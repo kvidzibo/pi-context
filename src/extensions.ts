@@ -1,9 +1,12 @@
+import { join } from "node:path";
 import { extensionAllowed, real, selfPaths } from "./reload.ts";
 import type { Preset } from "./preferences.ts";
 import type { ExtensionAPI, ExtensionCommandContext, ResolvedResource, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { terminalSafe } from "./capture.ts";
 import { confirmAction, tokens, type Item, type Panel } from "./preview.ts";
 import { isPiCodemode, outputLimitItem } from "./codemode.ts";
+import { codemodeOnlyItem, isContextCodemode, readCodemodeOnly } from "./codemode-only.ts";
+import { chooseModel } from "./presets.ts";
 import { coreTool } from "./sources.ts";
 import { extensionName } from "./tree.ts";
 import { loadToggles } from "./toggle.ts";
@@ -50,6 +53,10 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
   const allowlist = preset?.allowedExtensions !== undefined;
   const saved = preset?.allowedExtensions ?? preset?.disabledExtensions ?? [];
   const savedLabel = allowlist ? " · allowlisted" : " · saved exclusion";
+  // Pi-context's own codemode does nothing until a model needs it.
+  if (!readCodemodeOnly(join(agentDir, "context-settings.json")).length) {
+    for (const [key, { path, tools }] of entries) if (!tools.length && !saved.includes(key) && isContextCodemode(path)) entries.delete(key);
+  }
   function togglePath(key: string) {
     if (!preset) return;
     const next = saved.includes(key) ? saved.filter(p => p !== key) : [...saved, key];
@@ -69,7 +76,8 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
     const listed = saved.includes(key);
     const off = allowlist ? !listed : listed;
     const builtin = path.startsWith("builtin:");
-    if (tools.some(isPiCodemode)) children.push(outputLimitItem(ctx, preset));
+    if (tools.some(isPiCodemode)) children.push(outputLimitItem(ctx, preset), codemodeOnlyItem(ctx, agentDir, path,
+      () => chooseModel(pi, ctx, "Codemode only", "add model", "Choose a model that calls tools only from scripts")));
     const state = builtin && !allowlist ? "built-in" : !resource ? "read-only"
       : preset && !resource.enabled ? "off in Pi" : resource.enabled && !off ? "on" : "off";
     const editable = resource && (!builtin || allowlist) && (resource.enabled || listed);

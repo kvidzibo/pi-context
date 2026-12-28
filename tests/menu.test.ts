@@ -1611,8 +1611,8 @@ test("Pi's Codemode loadout keeps its return hints and nested tool catalog after
   t.after(() => rm(dir, { recursive: true, force: true }));
   let code!: ToolDefinition;
   await createCodemodeExtension({ mode: "on", inlineBudget: 500 })({
-    registerTool(tool: ToolDefinition) { code = tool; },
-  } as ExtensionAPI);
+    registerTool(tool: ToolDefinition) { code = tool; }, on() {},
+  } as unknown as ExtensionAPI);
   const execute = async () => { throw new Error("Loadout must not execute tools"); };
   const read = { ...createReadToolDefinition(dir), execute };
   const other = { ...read, name: "other" };
@@ -1632,7 +1632,9 @@ test("Pi's Codemode loadout keeps its return hints and nested tool catalog after
   await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
   await app.emit("session_start");
   const toolsAdded = [read, code].map(tool => ({
-    name: tool.name, description: loadout.descriptions![tool.name], parameters: tool.parameters,
+    name: tool.name, parameters: tool.parameters,
+    // Pi before 1.9 listed nested tools in codemode's own description.
+    description: loadout.descriptions![tool.name] ?? tool.description.trim() + "\n\nNested tools:\n- other",
   }));
   const messages = [{ role: "system", content: "", toolsAdded }];
   const result = (await app.emit("context_with_system", { messages })).messages[0].toolsAdded;

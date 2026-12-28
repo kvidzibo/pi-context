@@ -25,6 +25,7 @@ export async function resolveUserResources(cwd: string, agentDir: string, settin
 export function extensionFilter(resource: ResolvedResource, agentDir: string) {
   const { metadata, path } = resource;
   const packaged = metadata.origin === "package";
+  if (path.startsWith("builtin:")) return { source: undefined, pattern: path };
   return {
     source: packaged ? metadata.source : undefined,
     pattern: relative(metadata.baseDir ?? (packaged ? dirname(path) : agentDir), path),

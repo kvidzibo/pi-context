@@ -84,6 +84,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     footer.configure(next.footer);
   }
   registerLauncher(pi, agentDir, async () => localPresets(await readCatalog(settingsPath, agentDir)), () => active);
+  pi.events.on("pi-context:codemode-v1", data => (data as { reply: (preset?: Preset) => void }).reply(active));
   const { PI_CONTEXT_FINGERPRINT: launched, PI_CONTEXT_PRESET } = launchEnvironment();
   const name = launched && PI_CONTEXT_PRESET;
   async function restore(ctx: ExtensionContext, startup = false) {
@@ -243,7 +244,8 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   pi.registerEntryRenderer<{ report: string }>("context-analysis", (entry, _options, theme) =>
     new Text(theme.fg("dim", (entry.data?.report ?? "").split("\n").map(terminalSafe).join("\n")), 1, 0));
 
-  const sources = () => ({ base, forced: forcedOriginal !== undefined, snapshot, omitted: loadout.omitted });
+  const sources = () => ({ base, forced: forcedOriginal !== undefined, snapshot, omitted: loadout.omitted,
+    codemodeOnly: catalog.codemodeOnly });
   // All alternatives use the same live project, prompt and tool inventory.
   // Never compare an old session snapshot against a new preset projection.
   async function project(ctx: ExtensionContext, preset?: Preset) {
@@ -341,7 +343,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     },
     async commit(ctx: ExtensionContext, next: Preset[], previous: Catalog) {
       const presets = await saveCatalog(settingsPath, previous, next);
-      const saved = { presets, bundles: previous.bundles };
+      const saved = { presets, bundles: previous.bundles, codemodeOnly: catalog.codemodeOnly };
       catalog = saved;
       await select(ctx);
       return saved;

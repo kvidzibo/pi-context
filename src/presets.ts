@@ -79,7 +79,7 @@ async function pickAssignment(ctx: ExtensionCommandContext, key: string, catalog
     [...new Set([...p.models, key])] : p.models.filter(m => m !== key) }));
 }
 
-function chooseAssignmentModel(pi: ExtensionAPI, ctx: ExtensionCommandContext) {
+export function chooseModel(pi: ExtensionAPI, ctx: ExtensionCommandContext, title: string, action: string, message: string) {
   // Pi exposes the session registry to extensions, not the ModelRuntime used by /model.
   const registry = ctx.modelRegistry;
   const catalog: Pick<ModelRuntime, "getAvailableSnapshot" | "getModel" | "getError" | "refresh"> = {
@@ -94,10 +94,10 @@ function chooseAssignmentModel(pi: ExtensionAPI, ctx: ExtensionCommandContext) {
     const selector = new ModelSelectorComponent(tui, ctx.model, catalog as ModelRuntime, ctx.scopedModels,
       model => done(modelKey(model)), () => done(undefined), undefined, undefined, preferred);
     // Put the assignment hint before the bottom border, in place of /model’s save-default hint.
-    selector.children.splice(-1, 0, new Text(theme.fg("dim", "  Assign model  ·  ") + keyHint("tui.select.confirm", "choose preset")
+    selector.children.splice(-1, 0, new Text(theme.fg("dim", "  " + title + "  ·  ") + keyHint("tui.select.confirm", action)
       + theme.fg("dim", "  ·  ") + keyHint("tui.select.cancel", "cancel"), 0, 0));
     return selector;
-  }, { blocked: { kind: "question", message: "Choose a model to assign a preset" } });
+  }, { blocked: { kind: "question", message } });
 }
 
 export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, controls: Controls, nav: Navigation, finish: () => void) {
@@ -359,7 +359,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     }
     items.push({ id: "assign", enterLabel: "choose model", badge: "action", label: "+ Assign model", source: "All unassigned models use Default",
       raw: "Select an available provider/model, then choose its preset.", enter: async () => {
-        const key = await chooseAssignmentModel(pi, ctx);
+        const key = await chooseModel(pi, ctx, "Assign model", "choose preset", "Choose a model to assign a preset");
         if (key) await assign(key);
       } });
     items[firstModel].section = ["Model assignments", "Preset"];

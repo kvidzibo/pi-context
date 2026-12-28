@@ -34,6 +34,14 @@ In a local preset, open **Extensions → builtin:codemode → Output limit**. Pr
 
 The limit applies to returned text, not images, individual nested calls or direct tools. Pi estimates four characters per token, keeps the start and end of long output, and saves the full text to a temporary file. The notice adds a few tokens. An explicit first-line `// @options: {"max_output_tokens": 5000}` overrides the preset; a timeout alone preserves the preset limit.
 
+## Codemode only
+
+Pi's codemode can hide direct tools, so a model reaches them only from scripts. Pi has one setting for all models; pi-context can choose it **per model**. Open **Extensions → codemode → Codemode only** and add a model. The list is saved immediately as `codemodeOnly` in `context-settings.json`, applies to all presets, and takes effect in each session after `/reload`. Other models follow Pi's `codemode.mode`. This doesn't enable Codemode itself: add `"+codemode"` to Pi's `defaultTools`.
+
+While the list has a model, pi-context registers Pi's codemode itself through its `codemode` extension and turns `builtin:codemode` off in Pi's user settings. Removing the last model turns the built-in back on. If another extension also registers codemode, disable it first. In presets with an extension allowlist, enable the new `codemode` entry after `/reload`.
+
+Pi lists the hidden tools in a `<codemode>` prompt section instead. Presets apply there too: shorter tool and parameter descriptions, and excluded guidelines. Estimates and exports show the section for the current model. To edit a hidden tool's description, open Startup with a model that isn't listed. Requires Pi 1.9 or later.
+
 ## Bottom bar
 
 Open **`/pi-context` → Settings** (**Shift+Tab** from Presets). **Current** shows each field’s value even when hidden. Changes update the footer immediately and are saved for all sessions, independently of preset edits.

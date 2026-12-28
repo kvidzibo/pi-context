@@ -8,5 +8,5 @@
     "skipLibCheck": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["index.ts", "src/**/*.ts", "tests/**/*.ts", "eval/**/*.ts"]
+  "include": ["index.ts", "codemode/**/*.ts", "src/**/*.ts", "tests/**/*.ts", "eval/**/*.ts"]
 }

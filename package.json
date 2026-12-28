@@ -1,6 +1,6 @@
 {
   "name": "@kvidzibo/pi-context",
-  "version": "0.61.0",
+  "version": "0.62.0",
   "license": "MIT",
   "publishConfig": {
     "access": "public",
@@ -19,6 +19,7 @@
   },
   "files": [
     "bin",
+    "codemode",
     "index.ts",
     "src",
     "instructions",
@@ -37,7 +38,8 @@
   ],
   "pi": {
     "extensions": [
-      "./index.ts"
+      "./index.ts",
+      "./codemode/index.ts"
     ]
   },
   "scripts": {
@@ -50,9 +52,9 @@
     "@earendil-works/pi-tui": ">=1.5.0"
   },
   "devDependencies": {
-    "@earendil-works/pi-ai": "1.5.0",
-    "@earendil-works/pi-coding-agent": "1.5.0",
-    "@earendil-works/pi-tui": "1.5.0",
+    "@earendil-works/pi-ai": "1.12.0",
+    "@earendil-works/pi-coding-agent": "1.12.0",
+    "@earendil-works/pi-tui": "1.12.0",
     "@types/node": "^22.0.0",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0"

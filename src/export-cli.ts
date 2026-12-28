@@ -73,7 +73,7 @@ export async function exportContext(args: string[], extensionFactories: InlineEx
   const ref = model === undefined ? undefined : /^([^/\s]+)\/(\S+)$/.exec(model);
   if (ref === null) throw new Error("Expected a provider/id model.");
   const cwd = process.cwd(), agentDir = resolve(getAgentDir());
-  const { presets } = await readCatalog(join(agentDir, "context-settings.json"), agentDir);
+  const { presets, codemodeOnly } = await readCatalog(join(agentDir, "context-settings.json"), agentDir);
   const name = requested ?? await choosePreset(presetNames(presets));
   if (name === undefined) return;
   const preset = namedPreset(presets, name);
@@ -115,7 +115,7 @@ export async function exportContext(args: string[], extensionFactories: InlineEx
       await session.bindExtensions({ mode: "print", onError: e => warnings.push(`${e.extensionPath}: ${e.error}`) });
       const ctx = session.extensionRunner.createCommandContext();
       await waitForMcp(loaded, ctx, warnings);
-      const data = await startupContext({ ...loaded.runtime, events }, ctx, agentDir, preset);
+      const data = await startupContext({ ...loaded.runtime, events }, ctx, agentDir, preset, { codemodeOnly });
       data.warnings.push(...warnings);
       const yaml = requestText(data, "Normalized YAML");
       if (!output) return yaml;
