@@ -103,11 +103,12 @@ test("export keeps the default model when a provider registration refresh finish
     import { writeFileSync } from "node:fs";
     import { syncBuiltinESMExports } from "node:module";
     const { readFile } = fs;
-    let held;
+    let held, reordered = false;
     fs.readFile = async (path, ...args) => {
-      if (!String(path).endsWith("models.json")) return readFile(path, ...args);
+      if (reordered || !String(path).endsWith("models.json")) return readFile(path, ...args);
       const first = held;
       const gate = held = Promise.withResolvers();
+      if (first) reordered = true;
       try { return await readFile(path, ...args); } finally {
         if (first) {
           writeFileSync(${JSON.stringify(join(home, "reordered"))}, "");
@@ -115,9 +116,9 @@ test("export keeps the default model when a provider registration refresh finish
         } else {
           // Let a refresh started in the same turn overlap; a lone read continues.
           await new Promise(resolve => setImmediate(resolve));
-          if (held !== gate) await gate.promise;
+          if (reordered) await gate.promise;
+          else held = undefined;
         }
-        held = undefined;
       }
     };
     syncBuiltinESMExports();`);
