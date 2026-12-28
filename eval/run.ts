@@ -132,12 +132,12 @@ function currentSetup(ref: string, limits: number[], model = models.astra): Setu
   return { extension: git(repo, "rev-parse", ref + "^{commit}").trim(), pi, ...bridge, ...model, harness: harness.digest("hex"), limits };
 }
 
-function unpackExtension(out: string, commit: string) {
+function unpackExtension(out: string, { extension: commit, codemodeOnly }: Setup) {
   const dir = join(out, "extension");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(join(dir, "node_modules"), { recursive: true });
   execFileSync("tar", ["-xf", "-"], { cwd: dir,
-    input: execFileSync("git", ["archive", commit, "index.ts", "codemode", "src", "presets", "instructions", "package.json"], { cwd: repo, maxBuffer: 1e8 }) });
+    input: execFileSync("git", ["archive", commit, "index.ts", ...codemodeOnly ? ["codemode"] : [], "src", "presets", "instructions", "package.json"], { cwd: repo, maxBuffer: 1e8 }) });
   return dir;
 }
 
@@ -194,7 +194,7 @@ async function live(out: string, limits: number[], names: string[], reps: number
   }
   const setup: Setup = JSON.parse(read(file));
   if (!isDeepStrictEqual(setup, currentSetup(ref ?? setup.extension, limits, model))) throw new Error("Pi, the eval, its model, limits or --ref changed since this run started. Choose another --out.");
-  const extension = unpackExtension(out, setup.extension);
+  const extension = unpackExtension(out, setup);
   const groups = Array.from({ length: reps }, (_, i) => i + 1).flatMap(rep => names.map(name => ({ name, rep })));
   // Read transcripts only once their session has ended: it can still change them.
   let cost = spent(out), ok = true;
