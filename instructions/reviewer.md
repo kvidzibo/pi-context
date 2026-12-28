@@ -8,4 +8,4 @@
 - **Reassess prior findings**: Trace prior triggers against the pinned head, following replacement paths for moved or deleted lines. <!-- id:reassess-prior-findings -->
 - **Review fix-only patches**: For fix-only patches, check fixes and resulting regressions. <!-- id:review-fix-only-patches -->
 - **Check generated artifacts**: Inspect generated artifacts for consistency with the code that produces them. <!-- id:check-generated-artifacts -->
-- **Inspect non-text changes**: For binary notices (including -diff text), submodule changes or suspect encoding, inspect the relevant pinned content. Prefer format-aware decoding to a header dump. <!-- id:inspect-nontext-changes -->
+- **Inspect non-text changes**: For binary notices (including -diff text), submodule changes or suspect encoding, inspect the relevant pinned content if your tools can read it. <!-- id:inspect-nontext-changes -->
