@@ -84,7 +84,6 @@
     "git/no-pr-polling",
     "git/versioning",
     "environment/isolated-ui-sessions",
-    "environment/android-resource-management",
     "environment/project-python-environments",
     "environment/workspace-boundaries"
   ],
