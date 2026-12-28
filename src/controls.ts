@@ -161,7 +161,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
         if (pi.getCommands().some(c => c.source === "extension" && c.name === "pi-context")) {
           pi.sendUserMessage("/pi-context live", { expandPromptTemplates: true });
         }
-      }), { placement: "belowEditor" });
+      }, ctx), { placement: "belowEditor" });
     }
     table = undefined;
     showStartup = ctx.mode === "tui" && event.reason === "startup" && !pi.getSettings().quietStartup;

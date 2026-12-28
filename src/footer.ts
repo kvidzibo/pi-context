@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from "node:util";
-import { FooterComponent, SettingsManager, type CompactionSettings, type ContextUsage, type ExtensionAPI, type ExtensionContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import { FooterComponent, SettingsManager, type AgentSession, type CompactionSettings, type ContextUsage, type ExtensionAPI, type ExtensionContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { allocateImageId, Container, getCapabilities, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
 import type { startupDelta } from "./controls.ts";
 import { footerIconsPng } from "./footer-icons.ts";
@@ -16,7 +16,7 @@ const fields: Record<keyof FooterSettings, [string, string]> = {
   windowSize: ["Context limit", "Auto-compaction threshold, or the full window when no positive threshold applies."],
   percentUsed: ["Percentage used", "Share of the context limit in use."],
   usageBar: ["Usage bar", "Show how much of the context limit is in use."],
-  compactions: ["Compactions", "Completed compactions on this branch. Hidden until the first compaction."],
+  compactions: ["Compactions", "Completed compactions on this branch. The icon is dimmed while auto-compaction is off; click it to switch."],
 };
 const signed = (n: number) => (n < 0 ? "−" : n > 0 ? "+" : "") + Math.abs(n).toLocaleString("en-US");
 const wholeK = (n: number) => n < 1000 ? String(n) : Math.round(n / 1000) + "k";
@@ -38,7 +38,9 @@ function contextLimit(window: number, model: ExtensionContext["model"], compacti
 function kittyIcons() {
   const placement = `q=2,C=1,c=2,r=1,i=${allocateImageId()},w=80,h=76`;
   const upload = (x: number) => `\x1b_Ga=T,f=100,${placement},x=${x};${footerIconsPng}\x1b\\`;
-  return { layers: upload(0), press: upload(80), second: `\x1b_Ga=p,${placement},x=80;\x1b\\` };
+  const again = (x: number) => `\x1b_Ga=p,${placement},x=${x};\x1b\\`;
+  // Press is first on the row without Layers, and second after it.
+  return { layers: upload(0), on: { first: upload(80), second: again(80) }, off: { first: upload(160), second: again(160) } };
 }
 
 // Prefix the text fallback with an invisible marker so neighboring glyphs are untouched.
@@ -60,9 +62,11 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
   }
   // Invisible separators distinguish our usage from identical text in neighboring statuses.
   const marker = "\u2063";
+  const pressMarker = "\u2064";
   let clickable = false;
   const tracksUsage = () => show.tokensUsed || show.percentUsed || show.usageBar;
   const tracksLimit = () => show.windowSize || show.percentUsed || show.usageBar;
+  const tracksSettings = () => tracksLimit() || show.compactions;
   const live = () => show.windowSize || tracksUsage();
 
   // Neither idle !commands nor Pi's /settings auto-compact toggle emit a refresh
@@ -78,11 +82,11 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
   }
   function watch(ctx: ExtensionContext) {
     stopWatching();
-    if (closed || ctx.mode !== "tui" || !live()) return;
+    if (closed || ctx.mode !== "tui" || !(live() || show.compactions)) return;
     timer = setInterval(() => {
       try {
         if (tracksUsage() && ctx.sessionManager.getLeafId() !== renderedLeaf && ctx.isIdle()) render(ctx);
-        else if (tracksLimit()) {
+        else if (tracksSettings()) {
           const { compaction } = getSettings();
           if (compaction?.enabled !== renderedAutoCompact) paint(ctx, compaction);
         }
@@ -106,7 +110,7 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
       windowSize: limit != null ? wholeK(limit) : "",
       percentUsed: percent == null ? "" : percent.toFixed(1) + "%",
       usageBar: percent == null ? "" : "━".repeat(filled) + "·".repeat(12 - filled),
-      compactions: compactions ? String(compactions) : "",
+      compactions: String(compactions),
     };
   }
 
@@ -114,23 +118,24 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     if (closed || ctx.mode !== "tui") return;
     if (tracksUsage()) renderedLeaf = ctx.sessionManager.getLeafId();
     renderedUsage = live() ? ctx.getContextUsage() : undefined;
-    paint(ctx, tracksLimit() ? getSettings().compaction : undefined);
+    paint(ctx, tracksSettings() ? getSettings().compaction : undefined);
   }
 
   function paint(ctx: ExtensionContext, compaction?: CompactionSettings) {
     const theme = ctx.ui.theme;
     const context = renderedUsage;
     renderedAutoCompact = compaction?.enabled;
+    const auto = compaction?.enabled ?? true;
     const limit = context && tracksLimit() ? contextLimit(context.contextWindow, ctx.model, compaction) : undefined;
     const v = values(context, limit);
     // Usage can cross the threshold before Pi compacts. Allow for the whole window.
     const countWidth = context ? Math.max(4, wholeK(context.contextWindow).length) : 4;
     for (const key of footerKeys) if (!show[key]) v[key] = "";
     textLayers = v.icon && theme.fg("warning", v.icon);
-    textPress = v.compactions && theme.fg("warning", pressGlyph);
+    textPress = v.compactions && theme.fg(auto ? "warning" : "dim", pressGlyph);
     const kitty = (v.icon || v.compactions) && getCapabilities().images === "kitty"
       ? icons ??= kittyIcons() : undefined;
-    placement = kitty && v.compactions ? (v.icon ? kitty.second : kitty.press) : "";
+    placement = kitty && v.compactions ? kitty[auto ? "on" : "off"][v.icon ? "second" : "first"] : "";
     const press = placement ? placement + iconCells : textPress;
     if (v.icon) v.icon = kitty ? kitty.layers + iconCells : textLayers;
     counter = v.compactions && press + " " + v.compactions;
@@ -145,7 +150,8 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     const percent = v.percentUsed && theme.fg("accent", v.percentUsed.padStart(6, "\u00a0"));
     const usage = [bar, pair(count, percent)].filter(Boolean).join(" ");
     const meter = clickable && usage ? marker + usage + marker : usage;
-    const status = [startup, meter, counter].filter(Boolean).join(" ");
+    const toggle = clickable && counter ? pressMarker + counter + pressMarker : counter;
+    const status = [startup, meter, toggle].filter(Boolean).join(" ");
     // Without a preset or click marker, protect leading padding from Pi's trim().
     ctx.ui.setStatus("pi-context", status.startsWith("\u00a0") ? "\u2060" + status : status || undefined);
   }
@@ -168,7 +174,7 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     // Pi cleans up only one image ID per row. Yield it to any other extension,
     // regardless of sort order, using text in our two-cell slots instead.
     if (!icons || !line.includes("\x1b_G")) return line;
-    const others = line.replace(icons.layers, "").replace(icons.press, "").replace(icons.second, "");
+    const others = line.replace(icons.layers, "").replace(placement, "");
     // Fullscreen skips highlighting on image rows. Use the same two-cell
     // text fallbacks while selection reaches the bottom status line. Inspect
     // bounds only: hasActiveSelection() copies the entire selected transcript.
@@ -176,14 +182,28 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     const end = typeof bounds === "function" ? bounds.call(tui)?.end : undefined;
     const selected = end && !end.scrollView && end.row === tui.terminal.rows - 1;
     if (!selected && !others.includes("\x1b_G")) return line;
-    return line.replace(icons.layers + "\u00a0", textLayers)
-      .replace(icons.press + iconCells, textPress + "\u00a0")
-      .replace(icons.second + iconCells, textPress + "\u00a0");
+    line = line.replace(icons.layers + "\u00a0", textLayers);
+    return placement ? line.replace(placement + iconCells, textPress + "\u00a0") : line;
+  }
+
+  // Extensions can read Pi's settings but not change them. Do what /settings does,
+  // through the session held by Pi's footer.
+  function toggleAutoCompact(footer: FooterComponent, ctx: ExtensionContext) {
+    const session: Partial<AgentSession> | undefined = Reflect.get(footer, "session");
+    if (typeof session?.setAutoCompactionEnabled !== "function") return false;
+    const enabled = !session.autoCompactionEnabled;
+    session.setAutoCompactionEnabled(enabled);
+    if (session.autoCompactionEnabled !== enabled) {
+      ctx.ui.notify(`Saved for other projects. This project’s settings keep auto-compaction ${enabled ? "off" : "on"}.`, "warning");
+    }
+    footer.setAutoCompactEnabled(!!session.autoCompactionEnabled);
+    paint(ctx, getSettings().compaction);
+    return true;
   }
 
   // setStatus only accepts text. Use a zero-row widget to find Pi's mounted footer
   // and receive component-local clicks without replacing it or taking over terminal input.
-  function clicks(tui: TUI, open: () => void) {
+  function clicks(tui: TUI, open: () => void, ctx: ExtensionContext) {
     const widget = { render: () => [], invalidate() {} };
     // Pi's dock ends with the editor slot, below-editor widgets and the footer.
     const [editor, , bottom] = tui.children.slice(-3);
@@ -198,7 +218,7 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     function restoreRender() {
       if (bottom.render === renderFooter) bottom.render = previousRender;
     }
-    const footer: Component | undefined = bottom.children.find(child => child instanceof FooterComponent);
+    const footer: (FooterComponent & Component) | undefined = bottom.children.find(child => child instanceof FooterComponent);
     if (!footer) return { ...widget, dispose: restoreRender };
 
     const previous = footer.handleMouse;
@@ -223,6 +243,12 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
         const start = visibleWidth(stats.slice(0, meter.index));
         if (x < start || x >= start + meter[0].length) return;
       } else if (y >= 2) {
+        // Match the whole counter: a preset name or another status may contain the marker.
+        const at = counter ? line.indexOf(pressMarker + counter + pressMarker) : -1;
+        const press = visibleWidth(line.slice(0, at));
+        if (at >= 0 && x >= press && x < press + visibleWidth(counter)) {
+          return toggleAutoCompact(footer, ctx) ? { handled: true } : undefined;
+        }
         const [before, usage, after] = line.split(marker);
         if (!usage) return;
         const start = visibleWidth(before);

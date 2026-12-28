@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { homedir, tmpdir } from "node:os";
-import { createEventBus, createCodemodeExtension, createReadToolDefinition, FooterComponent, initTheme, SessionManager, type AgentSession, type ExtensionAPI, type ExtensionCommandContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { createEventBus, createCodemodeExtension, createReadToolDefinition, FooterComponent, initTheme, SessionManager, SettingsManager, type AgentSession, type ExtensionAPI, type ExtensionCommandContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import contextInspector from "../src/index.ts";
 import { createFooter } from "../src/footer.ts";
 import { instructionLibrary } from "../src/instructions.ts";
@@ -563,7 +563,7 @@ test("Default ignores matching instructions and legacy exclusions after unassign
   app.ctx.ui.select = async () => "Default";
   app.previewKeys(...currentModelKeys);
   await app.command();
-  assert.equal(app.statuses.get("pi-context"), undefined);
+  assert.equal(otherFields(app.statuses.get("pi-context")), undefined);
   app.previewKeys("p", "\t", "\t", "\x1b[B");
   await app.command();
   const [preview, startup, rules, global] = app.menus.slice(-5, -1);
@@ -604,7 +604,8 @@ test("Default startup stays read-only across legacy sessions, snapshots, forced 
     await app.emit("before_agent_start", { systemPrompt: messages[0].content, systemPromptOptions });
     assert.equal(systemPromptOptions.forceSystemPrompt, messages[0].content);
     assert.deepEqual((await app.emit("context_with_system", { messages })).messages, messages);
-    assert.deepEqual([...app.statuses], [["other", "ready"]]);
+    assert.deepEqual([...app.statuses.keys()].sort(), ["other", "pi-context"]);
+    assert.equal(otherFields(app.statuses.get("pi-context")), undefined);
   }
   app.ctx.ui.input = async () => "Copy";
   app.previewKeys("\t", " ", "\x1b[F", " ", "a", "a", "\x13");
@@ -912,11 +913,11 @@ test("edit and assign a preset, compare with Default and switch models after a c
   app.previewKeys(...currentModelKeys);
   await app.command();
   assert.deepEqual((await loadPreferences(settings)).presets![0].models, ["test/model"]);
-  assert.deepEqual([...app.statuses], [["pi-context", "󰌨 Light −4 tok (−100%)"]]);
+  assert.deepEqual([...app.statuses].map(([key, text]) => [key, otherFields(text)]), [["pi-context", "󰌨 Light −4 tok (−100%)"]]);
   assert.equal((await app.emit("context_with_system", { messages })).messages[0].content, "");
   Object.assign(app.ctx, { model: { provider: "other", id: "model" } });
   await app.emit("model_select");
-  assert.equal(app.statuses.size, 0);
+  assert.deepEqual([...app.statuses.values()].map(otherFields), [undefined]);
   assert.deepEqual((await app.emit("context_with_system", { messages })).messages, messages);
   const resumed = setup(dir, app.sessionEntries);
   await resumed.emit("session_start");
@@ -927,7 +928,7 @@ test("edit and assign a preset, compare with Default and switch models after a c
   resumed.previewKeys("\t", " ", "\x13");
   await resumed.command();
   assert.deepEqual((await resumed.emit("context_with_system", { messages })).messages, messages, "save replaces the exclusion list");
-  assert.equal(resumed.statuses.get("pi-context"), "󰌨 Light 0 tok (0%)");
+  assert.equal(otherFields(resumed.statuses.get("pi-context")), "󰌨 Light 0 tok (0%)");
 });
 
 test("legacy Minimal assignments use a distinct linked copy and migrate only on explicit save", async t => {
@@ -1363,17 +1364,17 @@ test("the footer compares live presets against clean Default even after snapshot
   const app = setup(dir);
   app.ctx.getSystemPrompt = () => prompt;
   await app.emit("session_start");
-  assert.equal(app.statuses.get("pi-context"), "󰌨 Full −1 tok (−50%)");
+  assert.equal(otherFields(app.statuses.get("pi-context")), "󰌨 Full −1 tok (−50%)");
   await app.emit("context_with_system", { messages: [
     { role: "system", content: "unrelated snapshot" }, { role: "custom", customType: "note", content: "1234" },
   ] });
-  assert.equal(app.statuses.get("pi-context"), "󰌨 Full −1 tok (−33%)");
+  assert.equal(otherFields(app.statuses.get("pi-context")), "󰌨 Full −1 tok (−33%)");
   await app.command();
   assert.match(app.menus.at(-1)!, /Full.*-33%/);
   const resumed = setup(dir, [{ type: "context-controls", data: { disabled: [root.exclusion] } }]);
   resumed.ctx.getSystemPrompt = () => prompt;
   await resumed.emit("session_start");
-  assert.equal(resumed.statuses.get("pi-context"), "󰌨 Full −1 tok (−50%)");
+  assert.equal(otherFields(resumed.statuses.get("pi-context")), "󰌨 Full −1 tok (−50%)");
   const systemPromptOptions = { forceSystemPrompt: prompt };
   await resumed.emit("before_agent_start", { systemPrompt: prompt, systemPromptOptions });
   assert.equal(systemPromptOptions.forceSystemPrompt, "two\n");
@@ -1748,7 +1749,7 @@ test("the reload warning remains when returning to Default clears the preset del
   await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [root.exclusion], presets: [preset] }));
   await app.emit("session_start");
   assert.equal(app.statuses.get("pi-context-preset"), "⚠ /pi-context · reload extensions");
-  assert.equal(app.statuses.get("pi-context"), "󰌨 Full 0 tok (0%)");
+  assert.equal(otherFields(app.statuses.get("pi-context")), "󰌨 Full 0 tok (0%)");
   app.ctx.reload = async () => {
     currentLoadout().disabled.push(path);
     await app.emit("session_start");
@@ -1759,7 +1760,7 @@ test("the reload warning remains when returning to Default clears the preset del
   Object.assign(app.ctx, { model: { provider: "other", id: "model" } });
   await app.emit("model_select");
   assert.equal(app.statuses.get("pi-context-preset"), "⚠ /pi-context · reload extensions");
-  assert.equal(app.statuses.get("pi-context"), undefined);
+  assert.equal(otherFields(app.statuses.get("pi-context")), undefined);
 });
 
 test("only clicks on the rendered context meters dispatch the Live tab", async t => {
@@ -1789,14 +1790,14 @@ test("only clicks on the rendered context meters dispatch the Live tab", async t
   assert.deepEqual(app.requests, [], "never send the command as a prompt if it is unavailable");
   app.commands.push({ name: "pi-context", source: "extension" });
   const start = visibleWidth(other + " ");
-  const end = start + visibleWidth(app.statuses.get("pi-context")!);
+  const end = start + visibleWidth(usage);
   app.editorSlot.clear();
   app.editorSlot.addChild(new Container());
   assert.equal(click(1, 1), undefined, "do not replace a native dialog");
   assert.equal(click(start, 2), undefined);
   app.editorSlot.clear();
   app.editorSlot.addChild(prompt);
-  for (const x of [5, start - 1, end, end + 1]) assert.equal(click(x, 2), undefined);
+  for (const x of [5, start - 1, end]) assert.equal(click(x, 2), undefined);
   assert.equal(click(start, 2, 100, "right"), undefined);
   assert.equal(click(0, 0), undefined);
   assert.equal(click(12, 1), undefined, "auto indicator");
@@ -1833,7 +1834,7 @@ test("only clicks on the rendered context meters dispatch the Live tab", async t
   wrapped.handleMouse = prior;
   const meter = createFooter(join(dir, "context-settings.json"), () => app.settings);
   let opens = 0;
-  const widget = meter.clicks({ children: [app.editorSlot, new Container(), app.footer] } as any, () => opens++);
+  const widget = meter.clicks({ children: [app.editorSlot, new Container(), app.footer] } as any, () => opens++, app.ctx);
   for (const x of [4, 14]) assert.ok(wrapped.handleMouse({ type: "click", x, y: 3, button: "left", width: 50 })?.handled);
   assert.equal(opens, 1);
   assert.ok("dispose" in widget);
@@ -1841,8 +1842,63 @@ test("only clicks on the rendered context meters dispatch the Live tab", async t
   assert.equal(wrapped.handleMouse, prior);
 });
 
+// Every status ends with the compaction count, zero in tests about the other fields.
+function otherFields(status = "") {
+  return status.replace(/ ?\u2064?\u2062󰡍 0\u2064?$/, "") || undefined;
+}
+
+test("clicking the Press icon switches auto-compaction in Pi and dims the icon", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-compact-click-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const app = setup(dir);
+  app.ctx.sessionManager = SessionManager.inMemory();
+  app.ctx.ui.theme.fg = (color: string, text: string) => color === "dim" ? "[2m" + text + "[22m" : text;
+  const pi = SettingsManager.inMemory();
+  app.settings.compaction = pi.getSettings().compaction;
+  let locked = false;
+  const native: Component = new FooterComponent({ ...app.ctx, state: {},
+    get autoCompactionEnabled() { return pi.getCompactionEnabled(); },
+    setAutoCompactionEnabled(enabled: boolean) {
+      if (!locked) pi.setCompactionEnabled(enabled);
+      app.settings.compaction = pi.getSettings().compaction;
+    },
+  } as unknown as AgentSession, {
+    getGitBranch: () => null, getExtensionStatuses: () => app.statuses,
+    getAvailableProviderCount: () => 1, onBranchChange: () => () => {},
+  });
+  app.footer.addChild(native);
+  app.editorSlot.addChild({ getText: () => "", onSubmit() {}, render: () => [], invalidate() {} } as Component);
+  await app.emit("session_start");
+  t.after(() => app.emit("session_shutdown"));
+  const click = (x: number, button = "left") => native.handleMouse?.({ type: "click", button, x, y: 2, width: 80 } as TuiMouseEvent);
+  const status = () => app.statuses.get("pi-context")!;
+  const width = visibleWidth(status());
+  assert.equal(footerText(status()), "󰡍 0");
+  assert.ok(!status().includes("[2m") && native.render(80)[1].includes("(auto)"));
+  assert.equal(click(width), undefined);
+  assert.equal(click(0, "right"), undefined);
+  assert.equal(pi.getCompactionEnabled(), true);
+  assert.ok(click(0)?.handled);
+  assert.equal(pi.getCompactionEnabled(), false);
+  assert.ok(status().includes("[2m") && !native.render(80)[1].includes("(auto)"));
+  assert.equal(visibleWidth(status()), width);
+  assert.ok(click(width - 1)?.handled);
+  assert.equal(pi.getCompactionEnabled(), true);
+  assert.ok(!status().includes("[2m") && native.render(80)[1].includes("(auto)"));
+  assert.deepEqual([app.notices, app.requests], [[], []]);
+  app.statuses.delete("pi-context");
+  app.statuses.set("aaa", "A\u2064B");
+  await app.emit("session_tree");
+  assert.equal(click(1), undefined, "another status can contain the marker");
+  assert.equal(pi.getCompactionEnabled(), true);
+  locked = true;
+  click(3);
+  assert.match(app.notices.join(), /This project’s settings keep auto-compaction on/);
+  assert.ok(!status().includes("[2m") && native.render(80)[1].includes("(auto)"));
+});
+
 function footerText(text: string) {
-  return stripVTControlCharacters(text).replaceAll("\u00a0", " ").replaceAll("\u2060", "").replaceAll("\u2062", "");
+  return stripVTControlCharacters(text).replaceAll("\u00a0", " ").replaceAll("\u2060", "").replace(/[\u2062\u2064]/g, "");
 }
 
 test("Pi keeps whole-k token counts aligned through digit changes and compaction", t => {
@@ -1855,7 +1911,7 @@ test("Pi keeps whole-k token counts aligned through digit changes and compaction
   statuses.set("zzz", "next");
   const footer = createFooter("unused", () => piSettings);
   t.after(() => footer.shutdown());
-  const settings = { icon: false, tokenDelta: false, percentDelta: false, tokensUsed: true, windowSize: true };
+  const settings = { icon: false, tokenDelta: false, percentDelta: false, tokensUsed: true, windowSize: true, compactions: false };
   footer.configure(settings);
   const min = { name: "Min", difference: 0, percent: 0 };
   function render(tokens: number | null, contextWindow = 272000) {
@@ -1895,12 +1951,12 @@ test("the footer counts only saved compactions on the active branch, even withou
   const app = setup(dir);
   const session = SessionManager.inMemory();
   app.ctx.sessionManager = session;
-  const status = () => app.statuses.has("pi-context") ? footerText(app.statuses.get("pi-context")!) : undefined;
+  const status = () => footerText(app.statuses.get("pi-context")!);
   const root = session.appendMessage({ role: "user", content: "first", timestamp: 1 });
   await app.emit("session_start");
-  assert.equal(status(), undefined);
+  assert.equal(status(), "󰡍 0");
   await app.emit("session_compact_failed", { aborted: true });
-  assert.equal(status(), undefined);
+  assert.equal(status(), "󰡍 0");
   session.appendCompaction("first summary", root, 20000);
   await app.emit("session_compact", { reason: "manual" });
   assert.equal(status(), "󰡍 1");
@@ -1911,7 +1967,7 @@ test("the footer counts only saved compactions on the active branch, even withou
   assert.equal(status(), "󰡍 2");
   session.branch(root);
   await app.emit("session_tree");
-  assert.equal(status(), undefined);
+  assert.equal(status(), "󰡍 0");
   // Boundary drafts commit after turn_end, without a session_compact event.
   await app.emit("turn_end");
   session.appendCompaction("boundary summary", root, 20000);
@@ -1944,7 +2000,7 @@ test("bottom bar toggles persist independently of presets and update live usage 
   const preset = { name: "Focus", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
   await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [preset], editor: "vim" }));
   const app = setup(dir);
-  const status = () => app.statuses.get("pi-context");
+  const status = () => otherFields(app.statuses.get("pi-context"));
   app.ctx.getContextUsage = () => ({ tokens: 42300, contextWindow: 128000, percent: 33.046875 });
   await app.emit("session_start");
   assert.equal(status(), "󰌨 Focus 0 tok (0%)");
@@ -1960,7 +2016,7 @@ test("bottom bar toggles persist independently of presets and update live usage 
   const resumed = setup(dir);
   resumed.ctx.getContextUsage = app.ctx.getContextUsage;
   await resumed.emit("session_start");
-  assert.equal(resumed.statuses.get("pi-context"), status());
+  assert.equal(otherFields(resumed.statuses.get("pi-context")), status());
   app.settings.compaction = { reserveTokens: 8000, modelOverrides: { "test/model": { reserveTokens: 28000 } } };
   await app.emit("turn_end");
   assert.equal(footerText(status()!), "Focus 0% ━━━━━·······  42k / 100k ( 42.3%)");
@@ -2006,11 +2062,11 @@ test("bottom bar ignores invalid fields and does not apply a failed save", async
   app.previewKeys("\x1b[Z", "r");
   await app.command();
   assert.match(app.notices.join(" "), /Preferences are busy/);
-  assert.equal(footerText(app.statuses.get("pi-context")!), " 30.0%");
+  assert.equal(footerText(otherFields(app.statuses.get("pi-context"))!), " 30.0%");
   assert.equal(await readFile(path, "utf8"), content);
   app.ctx.getContextUsage = () => undefined;
   await app.emit("turn_end");
-  assert.equal(app.statuses.has("pi-context"), false);
+  assert.equal(otherFields(app.statuses.get("pi-context")), undefined);
 });
 
 test("Pi's auto-compact toggle repaints the meter both idle and during a turn", t => {
@@ -2023,7 +2079,7 @@ test("Pi's auto-compact toggle repaints the meter both idle and during a turn", 
     reads++;
     return { tokens: 140000, contextWindow: 272000, percent: 51.47 };
   };
-  const status = () => footerText(statuses.get("pi-context")!);
+  const status = () => footerText(otherFields(statuses.get("pi-context"))!);
   footer.configure({ windowSize: true });
   footer.update(ctx);
   assert.equal(status(), "256k limit");
@@ -2059,12 +2115,12 @@ test("idle bash output refreshes the footer once without a model turn", async t 
   };
   t.mock.timers.enable({ apis: ["setInterval"] });
   await app.emit("session_start");
-  assert.equal(footerText(app.statuses.get("pi-context")!), "   0 tok");
+  assert.equal(footerText(otherFields(app.statuses.get("pi-context"))!), "   0 tok");
   const bash = { role: "bashExecution" as const, command: "echo test", output: "test", exitCode: 0,
     cancelled: false, truncated: false, timestamp: 1 };
   session.appendMessage(bash);
   t.mock.timers.tick(1000);
-  assert.equal(footerText(app.statuses.get("pi-context")!), "  4k tok");
+  assert.equal(footerText(otherFields(app.statuses.get("pi-context"))!), "  4k tok");
   t.mock.timers.tick(1000);
   assert.equal(reads, 2);
   await app.emit("session_shutdown");
@@ -2191,7 +2247,7 @@ test("Kitty renders the bundled Layers icon in two cells without moving the text
   const messages = [{ role: "system", content: "1234" }];
   const preset = { name: "Lean", models: ["test/model"], rules: [], agents: "original",
     disabled: [branches(messages)[0].exclusion], disabledExtensions: [] };
-  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset], footer: { compactions: false } }));
   const app = setup(dir);
   app.ctx.getSystemPrompt = () => messages[0].content;
   await app.emit("session_start");
@@ -2232,7 +2288,7 @@ test("fullscreen selection highlights the Kitty status without moving its click 
   screen.setLayoutRoot(new VStack([{ component: new ScrollView(new Container(), { primary: true }), basis: 0, grow: 1 }, ...screen.children]));
   const footer = createFooter("unused", () => settings);
   const open = t.mock.fn();
-  const widget = footer.clicks(screen, open);
+  const widget = footer.clicks(screen, open, ctx);
   t.after(() => { screen.stop(); if ("dispose" in widget) widget.dispose(); footer.shutdown(); });
   footer.configure({ tokensUsed: true, windowSize: true });
   footer.restoreBranch(session.getBranch());
@@ -2283,7 +2339,7 @@ test("Kitty removes both placements on branch changes and never draws a partial 
   bottom.addChild({ render: () => ["custom footer"], invalidate() {} });
   tui.addChild(bottom);
   const footer = createFooter("unused", () => settings);
-  const widget = footer.clicks(tui, () => {});
+  const widget = footer.clicks(tui, () => {}, ctx);
   t.after(() => { if ("dispose" in widget) widget.dispose(); footer.shutdown(); });
   const preset = { name: "Minimal", difference: 0, percent: 0 };
   footer.restoreBranch(session.getBranch());
@@ -2335,12 +2391,24 @@ test("Kitty removes both placements on branch changes and never draws a partial 
   tui.draw();
 
   output = "";
+  settings.compaction = { enabled: false };
+  footer.update(ctx, preset);
+  tui.draw();
+  assert.ok(output.includes("x=160;") && !output.includes("x=80;"), "dimmed Press");
+
+  output = "";
   session.branch(root);
   footer.restoreBranch(session.getBranch());
-  footer.configure();
+  footer.update(ctx, preset);
+  tui.draw();
+  assert.ok(output.includes("x=160;") && output.includes(" 0"));
+
+  output = "";
+  footer.configure({ compactions: false });
   footer.update(ctx, preset);
   tui.draw();
   assert.ok(output.includes(deleteKittyImage(Number(ids[0][1]))));
+  assert.ok(!output.includes("x=160;"));
   assert.ok(!output.includes("x=80;"));
 });
 
@@ -2357,7 +2425,7 @@ test("native text footer omits a truncated Press glyph and partial digits", t =>
     getAvailableProviderCount: () => 1, onBranchChange: () => () => {},
   }));
   const footer = createFooter("unused", () => settings);
-  const widget = footer.clicks({ children: [new Container(), new Container(), bottom] } as any, () => {});
+  const widget = footer.clicks({ children: [new Container(), new Container(), bottom] } as any, () => {}, ctx);
   t.after(() => { if ("dispose" in widget) widget.dispose(); footer.shutdown(); });
   footer.restoreBranch(session.getBranch());
   footer.update(ctx);
