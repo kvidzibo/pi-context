@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { DefaultPackageManager, getPackageDir } from "@earendil-works/pi-coding-agent";
 import { parse } from "yaml";
 import { readCatalog } from "../src/catalog.ts";
@@ -85,6 +85,48 @@ test("CLI uses Pi's offline llama.cpp catalog for default and explicit models", 
     assert.equal(result.status, 0, result.stderr);
     assert.equal(parse(result.stdout).request.model, `llama.cpp/${id}`);
   }
+});
+
+test("export keeps the default model when a provider registration refresh finishes loading last", async t => {
+  const home = await mkdtemp(join(tmpdir(), "context-refresh-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const provider = "llama.cpp", baseUrl = "http://127.0.0.1:1";
+  await writeFile(join(home, "models-store.json"), JSON.stringify({ [provider]: { models: [{
+    id: "local", name: "local", provider, api: "openai-completions", baseUrl, reasoning: false, input: ["text"],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 16384, maxTokens: 4096,
+  }] } }));
+  await writeFile(join(home, "settings.json"), JSON.stringify({ defaultProvider: provider, defaultModel: "local" }));
+  // Pi reads models.json when refreshing. Of overlapping reads, deliver the first (registration) after
+  // the second (awaited by Pi), so the registration refresh supersedes the awaited one.
+  const preload = join(home, "preload.mjs");
+  await writeFile(preload, `import fs from "node:fs/promises";
+    import { writeFileSync } from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const { readFile } = fs;
+    let held;
+    fs.readFile = async (path, ...args) => {
+      if (!String(path).endsWith("models.json")) return readFile(path, ...args);
+      const first = held;
+      const gate = held = Promise.withResolvers();
+      try { return await readFile(path, ...args); } finally {
+        if (first) {
+          writeFileSync(${JSON.stringify(join(home, "reordered"))}, "");
+          setImmediate(first.resolve);
+        } else {
+          // Let a refresh started in the same turn overlap; a lone read continues.
+          await new Promise(resolve => setImmediate(resolve));
+          if (held !== gate) await gate.promise;
+        }
+        held = undefined;
+      }
+    };
+    syncBuiltinESMExports();`);
+  const result = spawnSync(process.execPath, ["--import", pathToFileURL(preload).href, bin, "export", "--preset", "Default"],
+    { cwd: home, timeout: 15000, encoding: "utf8", env: { HOME: home, PATH: process.env.PATH,
+      PI_CODING_AGENT_DIR: home, PI_PACKAGE_DIR: getPackageDir(), LLAMA_BASE_URL: baseUrl } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(existsSync(join(home, "reordered")), "refreshes no longer overlap");
+  assert.equal(parse(result.stdout).request.model, "llama.cpp/local");
 });
 
 test("filtered export loads the approved entry even if the user symlink changes", async t => {
