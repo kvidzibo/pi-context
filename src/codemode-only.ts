@@ -1,9 +1,12 @@
 import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { createCodemodeExtension, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext, type ToolInfo } from "@earendil-works/pi-coding-agent";
+import { terminalSafe } from "./capture.ts";
+import { localPresets, readCatalog } from "./catalog.ts";
 import { declarationOverride } from "./descriptions.ts";
 import { saveCodemodeOnly, validModels, type Preset } from "./preferences.ts";
 import type { Item } from "./preview.ts";
+import { real } from "./reload.ts";
 import { loadToggles } from "./toggle.ts";
 
 /** Synchronous, because extensions must register tools while they load. The menu reports unreadable settings. */
@@ -60,6 +63,19 @@ export function codemodeSection(pi: Partial<Pick<ExtensionAPI, "getPendingNamesp
   return sections.codemode ?? "";
 }
 
+// Built-in and own codemode are separate allowlist entries. Name the presets that allow the previous provider but not the new one.
+async function blockedPresets(ctx: ExtensionCommandContext, agentDir: string, settingsPath: string, source: string, listed: boolean) {
+  const { resources } = await loadToggles(ctx.cwd, agentDir, true);
+  const own = resources.filter(r => r.enabled && isContextCodemode(r.path)).map(r => real(r.path));
+  const builtin = resources.filter(r => r.enabled && r.path === "builtin:codemode").map(r => r.path);
+  const next = listed ? own : builtin;
+  if (!next.length) return [];
+  const previous = listed ? ["builtin:codemode", real(source)] : own;
+  const presets = localPresets(await readCatalog(settingsPath, agentDir, () => {}));
+  return presets.filter(({ allowedExtensions: allowed }) => allowed?.some(path => previous.includes(path)) && !allowed.some(path => next.includes(path)))
+    .map(p => terminalSafe(p.name));
+}
+
 export function codemodeOnlyItem(ctx: ExtensionCommandContext, agentDir: string, source: string,
   choose: () => Promise<string | undefined>): Item {
   const path = join(agentDir, "context-settings.json");
@@ -92,8 +108,14 @@ export function codemodeOnlyItem(ctx: ExtensionCommandContext, agentDir: string,
       await (await setBuiltin(!saved.length))?.();
       // Another session can remove the last model meanwhile.
       if (saved.length && !readCodemodeOnly(path).length) await (await setBuiltin(true))?.();
-      ctx.ui.notify(saved.length && other ? `Saved. Disable ${source}, which also registers codemode, then run /reload.`
-        : "Saved. Run /reload to apply.", saved.length && other ? "warning" : "info");
+      const blocked = await blockedPresets(ctx, agentDir, path, source, !!saved.length);
+      const warnings: string[] = [];
+      if (saved.length && other) warnings.push(`Disable ${source}, which also registers codemode.`);
+      if (blocked.length) {
+        const entry = saved.length ? "codemode" : "builtin:codemode";
+        warnings.push(`Enable ${entry} under Extensions in these presets, or they lose Codemode: ${blocked.join(", ")}.`);
+      }
+      ctx.ui.notify(["Saved.", ...warnings, "Run /reload to apply."].join(" "), warnings.length ? "warning" : "info");
     },
   };
 }

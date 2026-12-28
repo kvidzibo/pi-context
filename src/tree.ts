@@ -66,7 +66,7 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
     };
     if (replacement && node.source === "file:" + replacement.original) {
       item.source = "file:" + replacement.path;
-      if (node.label.startsWith("file:")) item.label = "Global AGENTS.md → " + basename(replacement.path);
+      if (node.label.startsWith("file:")) item.label = "Global " + basename(replacement.original) + " → " + basename(replacement.path);
     }
     if (disabled && !inherited) item.space = () => {
       if (!restoreMatches(disabled, node.exclusion)) disabled.push(node.exclusion);

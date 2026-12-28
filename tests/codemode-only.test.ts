@@ -152,13 +152,25 @@ test("the menu saves listed models and switches Pi's built-in codemode off and b
   await assert.rejects(async () => item().enter!(), /Enable pi-context's codemode extension/);
   assert.deepEqual([readCodemodeOnly(path), await extensions()], [[], []]);
   await writeFile(settings, JSON.stringify({ extensions: [own] }));
+  const allowlist = (name: string, allowedExtensions?: string[]) => ({ ...defaultPreset(), name, allowedExtensions });
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [allowlist("Built-in", ["builtin:codemode"]), allowlist("Own", [own]),
+    allowlist("Both", ["builtin:codemode", own]), allowlist("None", []), allowlist("Denylist")] }));
   await item("/ext/other.ts").enter!();
   assert.match(notices.at(-1)!, /Disable \/ext\/other\.ts/);
+  assert.match(notices.at(-1)!, /Enable codemode under Extensions in these presets, or they lose Codemode: Built-in\./);
   assert.deepEqual(readCodemodeOnly(path), ["test/opus"]);
   assert.equal(item().value, "test/opus");
   assert.deepEqual(await extensions(), [own, "-builtin:codemode"]);
   await item().enter!();
   assert.deepEqual(readCodemodeOnly(path), []);
+  assert.deepEqual(await extensions(), [own]);
+  assert.match(notices.at(-1)!, /Enable builtin:codemode under Extensions in these presets, or they lose Codemode: Own\./);
+
+  // An unreadable list is left for the user to repair, and Codemode stays on.
+  const invalid = JSON.stringify({ version: 1, disabled: [], codemodeOnly: ["test/opus", 1] });
+  await writeFile(path, invalid);
+  await assert.rejects(async () => item().enter!(), /Repair invalid codemodeOnly/);
+  assert.equal(await readFile(path, "utf8"), invalid);
   assert.deepEqual(await extensions(), [own]);
 
   // The unused entry is hidden, but switching to an allowlist still keeps it.
