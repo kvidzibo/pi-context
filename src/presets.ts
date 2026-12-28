@@ -1,11 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
-import { keyHint, ModelSelectorComponent, type ExtensionAPI, type ExtensionCommandContext, type ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
+import { type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { globalProfile, selectedRules } from "./instructions.ts";
 import { localPresets, presetNames, type Catalog } from "./catalog.ts";
 import { exportPreset } from "./bundles.ts";
 import { automation, customize, editedLink, linkedSettings, overrideLabel, resolveLink } from "./links.ts";
 import { startupDelta, type startupControls } from "./controls.ts";
+import { chooseModel } from "./model-picker.ts";
 import { modelKey } from "./projection.ts";
 import { firstRequestUsage } from "./live.ts";
 import { defaultPreset, launchToolNames, validLaunchTools, validName, type Preset } from "./preferences.ts";
@@ -77,27 +77,6 @@ async function pickAssignment(ctx: ExtensionCommandContext, key: string, catalog
   if (!choices.includes(name)) throw new Error("Unknown preset selection.");
   return presets.map(p => ({ ...p, models: p.name === name ?
     [...new Set([...p.models, key])] : p.models.filter(m => m !== key) }));
-}
-
-export function chooseModel(pi: ExtensionAPI, ctx: ExtensionCommandContext, title: string, action: string, message: string) {
-  // Pi exposes the session registry to extensions, not the ModelRuntime used by /model.
-  const registry = ctx.modelRegistry;
-  const catalog: Pick<ModelRuntime, "getAvailableSnapshot" | "getModel" | "getError" | "refresh"> = {
-    getAvailableSnapshot: () => registry.getAvailable(),
-    getModel: (provider, id) => registry.find(provider, id),
-    getError: () => registry.getError(),
-    refresh: options => registry.refresh(options),
-  };
-  const { defaultProvider, defaultModel } = pi.getSettings();
-  const preferred = defaultProvider && defaultModel ? { provider: defaultProvider, id: defaultModel } : undefined;
-  return ctx.ui.custom<string | undefined>((tui, theme, _keys, done) => {
-    const selector = new ModelSelectorComponent(tui, ctx.model, catalog as ModelRuntime, ctx.scopedModels,
-      model => done(modelKey(model)), () => done(undefined), undefined, undefined, preferred);
-    // Put the assignment hint before the bottom border, in place of /model’s save-default hint.
-    selector.children.splice(-1, 0, new Text(theme.fg("dim", "  " + title + "  ·  ") + keyHint("tui.select.confirm", action)
-      + theme.fg("dim", "  ·  ") + keyHint("tui.select.cancel", "cancel"), 0, 0));
-    return selector;
-  }, { blocked: { kind: "question", message } });
 }
 
 export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, controls: Controls, nav: Navigation, finish: () => void) {
