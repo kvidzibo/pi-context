@@ -112,6 +112,7 @@ test("a package holds only what its presets need", { skip }, t => {
   assert.equal(source.version, "1.2.3");
   assert.match(source.commit, /^[0-9a-f]{40}$/);
   assert.equal(source.dirty, true);
+  assert.ok(manifest.sources.some((s: { from: string; sha256: string }) => s.from.endsWith("node_modules/used") && s.sha256), "shared dependencies are recorded");
   const copy = join(output, source.to);
   assert.ok(existsSync(join(copy, "src/new.js")), "uncommitted files are included");
   assert.ok(!existsSync(join(copy, ".env")) && !existsSync(join(copy, ".git")));
@@ -245,4 +246,42 @@ test("a preset from an old bundled assignment keeps its name in the package", { 
   assert.equal(launch("worker (2)").status, 0);
   assert.equal(launch("Default").status, 0, "Default still picks the packaged preset for its model");
   for (const name of ["worker", "minimal"]) assert.match(launch(name).stderr, /Unknown preset/);
+});
+
+test("a package follows shared folders, partly ignored builds and paths in instructions", { skip }, t => {
+  const { home, agent, tool, work, output, run, pack } = setup(t);
+  // The whole extensions folder comes from dotfiles, and shares helpers beside it.
+  const dotfiles = join(home, "dotfiles");
+  rmSync(join(agent, "extensions"), { recursive: true });
+  symlinkSync(join(dotfiles, "extensions"), join(agent, "extensions"));
+  write(join(dotfiles, "extensions/tool.js"), extension("dotfile", "../lib/text.js"));
+  write(join(dotfiles, "lib/text.js"), 'export const description = "Dotfile";');
+  write(join(dotfiles, "lib/private.txt"), "Not imported.");
+  symlinkSync(repo, join(dotfiles, "extensions/pi-context"));
+  write(join(tool, ".gitignore"), "node_modules\ndist/*.js\n");
+  write(join(tool, "dist/package.json"), { type: "module" });
+  write(join(tool, "dist/index.js"), extension("built", "./chunk.js"));
+  write(join(tool, "dist/chunk.js"), 'export const description = "Built";');
+  write(join(tool, "package.json"), { name: "tool", type: "module", pi: { extensions: ["./dist/index.js"] } });
+  write(join(agent, "skills/check/SKILL.md"), "---\nname: check\ndescription: Check\n---\nRun ~/.pi/agent/skills/check/run.sh, then ~/work/excluded.js.");
+  write(join(agent, "skills/check/run.sh"), "true");
+  write(join(agent, "tool.yaml"), "a: 1");
+  write(join(tool, "src/new.js"), 'export const file = "tool.yaml";');
+  write(join(agent, "pi-model-rules.json"), { rulesDir: join(work, "later") });
+  write(join(agent, "context-settings.json"), { version: 1, disabled: [], presets: [{ name: "Dotfile", models: [], agents: "original", rules: "auto", disabled: [],
+    disabledExtensions: [], allowedExtensions: [join(dotfiles, "extensions/tool.js"), join(tool, "dist/index.js")] }] });
+  const made = pack("--preset", "Dotfile", "--output", output);
+  assert.equal(made.status, 0, made.stderr);
+  const pinned = join(output, "agent");
+  const exported = run(join(output, "bin/pi-context"), pinned, "export", "--preset", "Dotfile");
+  assert.equal(exported.status, 0, exported.stderr);
+  const tools = Object.fromEntries(parse(exported.stdout).request.messages[0].toolsAdded.map((tool: { name: string; description: string }) => [tool.name, tool.description]));
+  assert.equal(tools.dotfile, "Dotfile");
+  assert.equal(tools.built, "Built");
+  assert.ok(!readdirSync(output, { recursive: true }).some(path => String(path).endsWith("private.txt")));
+  assert.ok(readFileSync(join(pinned, "skills/check/SKILL.md"), "utf8").includes(join(pinned, "skills/check/run.sh")));
+  assert.match(made.stderr, /SKILL\.md still uses files outside the package: .*excluded\.js/);
+  assert.ok(existsSync(join(pinned, "tool.yaml")));
+  const { rulesDir } = JSON.parse(readFileSync(join(pinned, "pi-model-rules.json"), "utf8"));
+  assert.ok(rulesDir.startsWith(output) && !existsSync(rulesDir), "rules added later don't join the run");
 });

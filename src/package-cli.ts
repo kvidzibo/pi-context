@@ -49,18 +49,26 @@ function codeRoot(entry: string, agentDir: string) {
 }
 
 /** A file, the files it imports by relative path, and modules installed beside it. */
-function looseFiles(entry: string, root: string, found = new Set<string>()) {
+function importedFiles(entry: string, found = new Set<string>()) {
   if (found.has(entry)) return found;
   found.add(entry);
   for (const [, path] of readFileSync(entry, "utf8").matchAll(/["'`](\.\.?\/[^"'`\n]+)["'`]/g)) {
     const base = resolve(dirname(entry), path);
     const file = [base, base + ".ts", base + ".js", base.replace(/\.js$/, ".ts"), join(base, "index.ts"), join(base, "index.js")]
       .find(file => statSync(file, { throwIfNoEntry: false })?.isFile());
-    if (file && inside(file, root)) looseFiles(file, root, found);
+    if (file) importedFiles(file, found);
   }
-  const modules = join(root, "node_modules");
+  const modules = join(dirname(entry), "node_modules");
   if (existsSync(modules)) found.add(modules);
   return found;
+}
+
+function commonFolder(files: Iterable<string>, agentDir: string) {
+  const paths = [...files];
+  let dir = dirname(paths[0]);
+  while (!paths.every(path => inside(path, dir))) dir = dirname(dir);
+  // Keep these where they were, like npm installs.
+  return inside(dir, agentDir) ? agentDir : dir;
 }
 
 interface Source { from: string; to: string; version?: string; commit?: string; dirty?: boolean; sha256: string }
@@ -83,8 +91,8 @@ class Snapshot {
   /** Where a copied path now lives. */
   locate(path: string) {
     const target = realpathSync(path);
-    const source = this.sources.filter(s => inside(target, s.from)).sort((a, b) => b.from.length - a.from.length)[0];
-    return source && join(source.to, relative(source.from, target));
+    return this.sources.filter(s => inside(target, s.from)).sort((a, b) => b.from.length - a.from.length)
+      .map(s => join(s.to, relative(s.from, target))).find(existsSync);
   }
 
   /** Links within `top` stay links. Anything they reach outside it is copied, so nothing in the package stays live. */
@@ -121,8 +129,8 @@ class Snapshot {
   }
 
   /** Copies one file or folder as is. */
-  addData(path: string) {
-    const from = realpathSync(path), to = this.place(from);
+  addData(path: string, to = this.place(realpathSync(path))) {
+    const from = realpathSync(path);
     const hash = createHash("sha256");
     this.copy(from, to, hash);
     this.sources.push({ from, to, sha256: hash.digest("hex") });
@@ -134,8 +142,10 @@ class Snapshot {
   addCode(path: string) {
     const entry = realpathSync(path);
     const existing = this.locate(entry);
-    if (existing && existsSync(existing)) return existing;
-    const { root, git: tracked, loose } = codeRoot(entry, this.agentDir);
+    if (existing) return existing;
+    const { root: folder, git: tracked, loose } = codeRoot(entry, this.agentDir);
+    const files = loose ? importedFiles(entry) : new Set<string>();
+    const root = loose ? commonFolder(files, this.agentDir) : folder;
     const known = this.sources.find(s => s.from === root);
     const to = known?.to ?? this.place(root), hash = createHash("sha256");
     const source: Source = known ?? { from: root, to, sha256: "" };
@@ -144,22 +154,21 @@ class Snapshot {
       // Leave out ignored files, such as results and local secrets, but not installed dependencies or built entry points.
       const ignored = list("--others", "--ignored", "--directory").map(file => file.replace(/\/$/, ""))
         .filter(file => basename(file) === "node_modules" || inside(entry, join(root, file)));
-      for (const file of new Set([...list("--cached", "--others"), ...ignored])) {
-        const from = join(root, file), target = join(to, file);
-        if (lstatSync(from, { throwIfNoEntry: false }) && !lstatSync(target, { throwIfNoEntry: false })) this.copy(from, target, hash, root, to);
-      }
+      for (const file of [...list("--cached", "--others"), ...ignored]) files.add(join(root, file));
+      if (ignored.some(file => inside(entry, join(root, file)))) for (const file of importedFiles(entry)) if (inside(file, root)) files.add(file);
       source.commit = git(root, "rev-parse", "HEAD").trim();
       source.dirty = !!git(root, "status", "--porcelain").trim();
-    } else if (loose) {
-      for (const file of looseFiles(entry, root)) {
+    }
+    if (tracked || loose) {
+      for (const file of files) {
         const target = join(to, relative(root, file));
-        if (!lstatSync(target, { throwIfNoEntry: false })) this.copy(file, target, hash, root, to);
+        if (lstatSync(file, { throwIfNoEntry: false }) && !lstatSync(target, { throwIfNoEntry: false })) this.copy(file, target, hash, root, to);
       }
     } else this.copy(root, to, hash);
     // A second ignored entry point adds to the same source.
     source.sha256 = hash.update(source.sha256).digest("hex");
     const manifest = join(root, "package.json");
-    if (existsSync(manifest)) {
+    if (!loose && existsSync(manifest)) {
       source.version = readJson(manifest).version;
       if (!tracked) this.addDependencies(root, root);
     }
@@ -185,7 +194,7 @@ class Snapshot {
       if (!inside(found, root)) {
         if (!inside(found, this.agentDir)) throw new Error(`Cannot package ${dir}: ${name} is installed outside it, in ${found}`);
         const to = this.place(found);
-        if (!existsSync(to)) this.copy(found, to);
+        if (!existsSync(to)) this.addData(found, to);
       }
       this.addDependencies(found, root);
     }
@@ -270,7 +279,7 @@ export async function packageContext(args: string[]) {
 
     // Extensions without a package.json can import modules installed here.
     const modules = join(agentDir, "node_modules");
-    if (existsSync(modules)) snapshot.copy(modules, join(agent, "node_modules"));
+    if (existsSync(modules) && !existsSync(join(agent, "node_modules"))) snapshot.addData(modules, join(agent, "node_modules"));
 
     // Auto-discovered extensions keep their names. Links point at the copies.
     const discovered = join(agentDir, "extensions");
@@ -278,7 +287,8 @@ export async function packageContext(args: string[]) {
       const from = join(discovered, name), to = join(agent, "extensions", name);
       const entries = extensions.filter(r => inside(r.path, from));
       if (existsSync(to) || !existsSync(from) || (entries.length && !entries.some(r => needed.has(r)))) continue;
-      const copy = lstatSync(from).isSymbolicLink() && entries.length ? snapshot.locate(from) : undefined;
+      // Settings name the first copy, so a second one would be another extension.
+      const copy = entries.length ? snapshot.locate(from) : undefined;
       mkdirSync(dirname(to), { recursive: true });
       if (copy) symlinkSync(relative(dirname(to), copy), to);
       else snapshot.copy(from, to);
@@ -315,7 +325,11 @@ export async function packageContext(args: string[]) {
         return existsSync(path) ? [snapshot.addData(path)] : [];
       });
       const from = join(agentDir, type);
-      if (existsSync(from)) snapshot.copy(from, join(agent, type));
+      if (existsSync(from)) snapshot.addData(from, join(agent, type));
+    }
+    for (const { path } of others) {
+      const copy = snapshot.locate(path);
+      if (copy) addText(basename(copy) === "SKILL.md" ? dirname(copy) : copy);
     }
     if (others.some(r => !inside(r.path, agentDir) && r.metadata.source === "auto")) {
       snapshot.warnings.push("Skills in ~/.agents/skills stay live. Pi always loads them from your home directory.");
@@ -323,15 +337,13 @@ export async function packageContext(args: string[]) {
     const folders = await loadFolders(agentDir);
     for (const key of ["rulesDir", "agentsDir"] as const) {
       const custom = folders[key], path = custom ?? defaultFolder(agentDir, key);
-      if (!existsSync(path)) continue;
-      if (custom) { addText(snapshot.addData(path)); continue; }
-      const to = defaultFolder(agent, key);
-      snapshot.copy(path, to);
-      addText(to);
+      if (existsSync(path)) addText(custom ? snapshot.addData(path) : snapshot.addData(path, defaultFolder(agent, key)));
+      // Created later, it would start affecting the run. Point at a folder that never exists instead.
+      else if (custom) snapshot.aliases.set(path, join(output, "files", "missing-" + key));
     }
 
     const top = readdirSync(agentDir).filter(name => statSync(join(agentDir, name), { throwIfNoEntry: false })?.isFile());
-    const candidates = top.filter(name => !logins.includes(name) && name !== "settings.json" && (name.endsWith(".json") || !name.includes(".")));
+    const candidates = top.filter(name => !logins.includes(name) && name !== "settings.json" && (/\.(json[c5]?|ya?ml|toml|ini|conf)$/.test(name) || !name.includes(".")));
     const code = [...needed].map(r => snapshot.locate(r.path)!).map(path => snapshot.sources.find(s => inside(path, s.to))!.to);
     // An entry can load code from a fixed path elsewhere, which this can't redirect. Its settings still belong here.
     for (const { path } of needed) {
@@ -391,8 +403,8 @@ export async function packageContext(args: string[]) {
       created: new Date().toISOString(), pi: VERSION, presets: names, sources: sources.map(s => ({ ...s, to: relative(output, s.to) })), settings: copied, warnings,
     }, null, 2) + "\n", { mode: 0o600 });
 
-    const skipped = candidates.filter(name => name.endsWith(".json") && !copied.includes(name));
-    console.error(`Copied ${sources.length} sources and these settings, which may contain secrets: ${copied.join(", ")}`);
+    const skipped = candidates.filter(name => name.includes(".") && !copied.includes(name));
+    console.error(`Copied extensions, instructions and these settings, which may contain secrets: ${copied.join(", ")}`);
     if (skipped.length) console.error(`Not copied (use --include if needed): ${skipped.join(", ")}`);
     for (const warning of warnings) console.error("Warning: " + warning);
     return agent;
