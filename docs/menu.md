@@ -46,7 +46,9 @@ Pi lists the hidden tools in a `<codemode>` prompt section instead. Presets appl
 
 Open **`/pi-context` → Settings** (**Shift+Tab** from Presets). **Current** shows each field’s value even when hidden. Changes update the footer immediately and are saved for all sessions, independently of preset edits.
 
-**Compactions** is on by default. After the first successful manual or automatic compaction, the [Press icon](../src/press.svg) and count appear at the end of the status, even on Default. The count follows the active branch across resumes and `/tree` navigation. At zero, both the icon and count disappear.
+**Compactions** is on by default. The [Press icon](../src/press.svg) and the number of completed manual and automatic compactions appear at the end of the status, even on Default and at zero. The count follows the active branch across resumes and `/tree` navigation.
+
+The icon is gold while auto-compaction is on and [dimmed](../src/press-off.svg) while it’s off. In fullscreen mode, click the icon or count to switch it. This changes the same saved setting as **Auto-compact** in Pi’s `/settings`, so new sessions use it too. If the current project’s settings fix the value, a warning says so and the change only applies to other projects.
 
 Named presets also show the Layers icon, preset name and estimated startup change in tokens and percent. **Live context** adds current usage even on Default, e.g. **149k / 256k**. Both counts round to the nearest thousand from 1k onward. The used count is right-aligned so the slash stays in place. Unknown counts after compaction are not treated as zero.
 
