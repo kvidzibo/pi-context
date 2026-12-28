@@ -1,6 +1,6 @@
 import { DynamicBorder, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Editor, matchesKey, ScrollView, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { terminalSafe } from "./capture.ts";
+import { safeLines, terminalSafe } from "./capture.ts";
 import { descriptionFor, setDescription } from "./descriptions.ts";
 import { menuHeader, tokens } from "./layout.ts";
 import { validDescription } from "./preferences.ts";
@@ -9,7 +9,7 @@ import type { Item, Panel, Tab } from "./preview.ts";
 export async function editDescription(ctx: ExtensionCommandContext, item: Item, panel: Panel, tabs: readonly Tab[]) {
   const { preset, tool } = item.description!;
   // Mirror the native editor's line ending and tab normalization for equality and reset.
-  const display = (s: string) => s.replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n").map(terminalSafe).join("\n");
+  const display = (s: string) => safeLines(s.replace(/\r\n?/g, "\n"));
   const original = display(tool.description);
   const description = descriptionFor(tool, preset.descriptions ?? []) ?? tool.description;
   const current = display(description);

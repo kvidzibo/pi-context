@@ -12,6 +12,11 @@ export function terminalSafe(text: string): string {
     `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
+/** Multi-line content for display only: keep line breaks and show tabs as spaces. */
+export function safeLines(text: string): string {
+  return text.replace(/\t/g, "    ").split("\n").map(terminalSafe).join("\n");
+}
+
 export function requestText(payload: unknown, format: SaveFormat) {
   const json = JSON.stringify(payload, null, 2) ?? "null";
   const value = JSON.parse(json);

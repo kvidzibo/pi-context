@@ -4,7 +4,7 @@ import { renderList, ruleText } from "./layout.ts";
 import { editDescription } from "./description-editor.ts";
 import type { Preset } from "./preferences.ts";
 import { normalizedText } from "./startup.ts";
-import { terminalSafe } from "./capture.ts";
+import { safeLines, terminalSafe } from "./capture.ts";
 
 export const tabs = ["Presets", "Startup", "Instructions", "Extensions", "Capture", "Live", "Settings"] as const;
 export type Tab = typeof tabs[number];
@@ -73,7 +73,6 @@ export async function confirmAction(ctx: ExtensionCommandContext, prompt: string
   return await ctx.ui.select(prompt, [cancel, action]) === action;
 }
 
-const safeLines = (s: string) => s.split("\n").map(terminalSafe).join("\n");
 const fit = (s: string, n: number) => truncateToWidth(s, Math.max(1, n));
 export type Row = { item: Item; depth: number; parent?: Row };
 
