@@ -29,7 +29,7 @@ function setup(t: TestContext) {
   // A checkout with uncommitted work, an ignored secret, an installed dependency and its own settings file.
   const tool = join(work, "tool");
   write(join(tool, "package.json"), { name: "tool", version: "1.2.3", type: "module", pi: { extensions: ["./index.js"] } });
-  write(join(tool, "index.js"), '// "tool.json" import "./.env"\n' + extension("lookup", "./src/text.js"));
+  write(join(tool, "index.js"), '// "tool.json"\n// import "./.env"\n' + extension("lookup", "./src/text.js"));
   write(join(tool, "src/text.js"), 'export { description } from "dep";');
   write(join(tool, ".gitignore"), "node_modules\n.env\n");
   write(join(tool, ".env"), "SECRET=1");
@@ -345,6 +345,13 @@ test("packaging refuses extensions that wouldn't load from the copy", { skip }, 
   write(join(work, "excluded.js"), "export default () => {};");
   write(join(tool, "index.js"), extension("above", "above"));
   assert.match(pack("--preset", "Default", "--output", output).stderr, /above is installed outside its folder/);
+  write(join(work, "package/package.json"), { type: "module", pi: { extensions: ["./index.js"] } });
+  write(join(work, "package/index.js"), extension("above", "above"));
+  write(join(tool, "index.js"), "export default () => {};");
+  const saved = readFileSync(join(agent, "settings.json"), "utf8");
+  write(join(agent, "settings.json"), { packages: [join(work, "package")] });
+  assert.match(pack("--preset", "Default", "--output", output).stderr, /above is installed outside its folder/);
+  write(join(agent, "settings.json"), saved);
   write(join(tool, "index.js"), "export default () => {};");
   write(join(agent, "extensions/loose.js"), extension("above", "above"));
   assert.match(pack("--preset", "Default", "--output", output).stderr, /above is installed outside its folder/);
@@ -366,7 +373,8 @@ test("a package enables only the same resources and keeps their names", { skip }
   write(join(work, "more/off.js"), throwing);
   write(join(work, "more/package.json"), { name: "more", type: "module", pi: { extensions: ["./on.js", "./off.js"] } });
   write(join(agent, "settings.json"), { packages: [tool], extensions: [join(work, "more"), "-../../work/more/off.js"], prompts: [join(work, "prompts/run.md")] });
-  symlinkSync("go.md", join(work, "prompts/run.md"));
+  write(join(agent, "templates/review.md"), "Review.");
+  symlinkSync(join(agent, "templates/review.md"), join(work, "prompts/run.md"));
   write(join(agent, "context-settings.json"), { version: 1, disabled: [], presets: [{ name: "Some", models: [], agents: "original", rules: "auto", disabled: [],
     disabledExtensions: [], allowedExtensions: [join(tool, "index.js"), join(work, "more/on.js")] }] });
   const made = pack("--preset", "Some", "--output", output);
@@ -387,13 +395,20 @@ test("a package keeps extensions disabled by an old linked path, and reports fil
   symlinkSync("excluded.js", join(work, "old.js"));
   write(join(work, "excluded.js"), 'import { readFileSync } from "node:fs"; export default pi => pi.on("input", () => readFileSync(import.meta.dirname + "/x.md"));');
   write(join(tool, ".gitignore"), "node_modules\n.env\n*.wasm\n");
-  write(join(tool, "src/data.wasm"), "x");
+  write(join(tool, "model.wasm"), "x");
+  write(join(tool, "index.js"), 'export default () => () => [import("../shared.js"), "review"];');
+  write(join(work, "shared.js"), "");
+  write(join(agent, "review/settings.json"), {});
+  write(join(agent, "extensions/loose.js"), 'export default () => mode => import("./modes/" + mode + ".js");');
   write(join(agent, "context-settings.json"), { version: 1, disabled: [], presets: [{ name: "Off", models: [], agents: "original", rules: "auto", disabled: [],
     disabledExtensions: [join(work, "old.js")] }] });
   const made = pack("--preset", "Default", "--preset", "Off", "--output", output);
   assert.equal(made.status, 0, made.stderr);
   assert.match(made.stderr, /excluded\.js may use files beside it/);
-  assert.match(made.stderr, /ignored files beside its code, which aren't copied: src\/data\.wasm/);
+  assert.match(made.stderr, /ignored files beside its code, which aren't copied: model\.wasm/);
+  assert.match(made.stderr, /loose\.js may use files beside it/);
+  assert.match(made.stderr, /imports files outside .*tool, which aren't copied: .*shared\.js/);
+  assert.match(made.stderr, /Not copied .*review\//);
   const launch = run(join(output, "bin/pi-context"), join(output, "agent"), "launch", "--preset", "Off", "--model", "test/base");
   assert.equal(launch.status, 0, launch.stderr);
   assert.ok(!launch.stdout.includes("excluded.js") && launch.stdout.includes("loose.js"), launch.stdout);

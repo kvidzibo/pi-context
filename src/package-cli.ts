@@ -38,8 +38,8 @@ const system = /^\/(bin|sbin|usr|lib\w*|etc|dev|proc|sys|run|System|Library|[^/]
 const pathStart = "(?<=^|[^\\w./~-]|\\\\[nrt])";
 const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 
-// `import x from "y"`, `import("y")`, `require("y")` and `new URL("y", import.meta.url)`.
-const imports = (file: string) => [...readFileSync(file, "utf8").matchAll(/\b(?:from|import|require|URL)\s*\(?\s*["'`]([^"'`\n]+)["'`]/g)].map(match => match[1]);
+// `import x from "y"`, `import("y")`, `require("y")` and `new URL("y", import.meta.url)`, but not in comment lines.
+const imports = (file: string) => [...readFileSync(file, "utf8").replace(/^\s*(\/\/|\/?\*).*$/gm, "").matchAll(/\b(?:from|import|require|URL)\s*\(?\s*["'`]([^"'`\n]+)["'`]/g)].map(match => match[1]);
 
 /** The checkout or package holding an entry point, since it can import anything in there. */
 function codeRoot(entry: string, agentDir: string) {
@@ -136,7 +136,7 @@ class Snapshot {
   private place(from: string, name = basename(from)) {
     // Keep npm and Git installs in place, so node_modules lookups and saved preset paths still work.
     // Keep names too, since prompt commands and skills can be named after them.
-    return inside(from, this.agentDir) ? join(this.agent, relative(this.agentDir, from))
+    return inside(from, this.agentDir) && name === basename(from) ? join(this.agent, relative(this.agentDir, from))
       : join(this.output, "files", String(this.sources.length + 1), name);
   }
 
@@ -160,10 +160,15 @@ class Snapshot {
     const imported = importedFiles(entry);
     const files = new Set(own ? [folder, ...imported] : imported);
     const root = loose ? commonFolder(files, this.agentDir) : folder;
-    if (loose && !own && [...imported].some(file => statSync(file).isFile() && /import\.meta\.|__dirname|import\(\s*[^"'\s]/.test(readFileSync(file, "utf8")))) {
+    if (loose && !own && [...imported].some(file => statSync(file).isFile() && /import\.meta\.|__dirname|import\(\s*(?!["'][^"'\n]*["']\s*[,)])/.test(readFileSync(file, "utf8")))) {
       this.warnings.push(`${entry} may use files beside it at runtime. Only the files it imports by name are copied. Give it its own folder with a package.json to copy everything.`);
     }
-    if (loose || tracked) this.checkModules(imported, root);
+    this.checkModules(imported, root);
+    if (!loose && !inside(root, this.agentDir)) {
+      const linked = new Set([...imported].filter(file => inside(file, root)).map(real));
+      const outside = [...imported].filter(file => !inside(file, root) && !linked.has(file) && basename(file) !== "node_modules");
+      if (outside.length) this.warnings.push(`${entry} imports files outside ${root}, which aren't copied: ${outside.join(", ")}`);
+    }
     // Keep helpers shared with the package's neighbours, such as ../../lib/format.ts.
     if (!loose && inside(root, this.agentDir)) for (const file of files) if (!inside(file, root) && inside(file, this.agentDir)) this.copy(file, this.place(file));
     const known = this.sources.find(s => s.from === root);
@@ -176,8 +181,8 @@ class Snapshot {
       const modules = (path: string) => basename(path) === "node_modules";
       const built = [...imported].filter(file => !modules(file) && ignored.some(path => inside(file, path)));
       const wanted = ignored.filter(path => modules(path) || built.some(file => inside(file, path) || (dirname(file) !== root && inside(path, dirname(file)))));
-      const folders = new Set([...imported].filter(file => !modules(file)).map(file => dirname(file)).filter(dir => dir !== root));
-      const left = ignored.filter(path => !wanted.includes(path) && [...folders].some(dir => inside(path, dir)));
+      const folders = new Set([...imported].filter(file => !modules(file) && inside(file, root)).map(file => dirname(file)));
+      const left = ignored.filter(path => !wanted.includes(path) && [...folders].some(dir => dir === root ? dirname(path) === root && !basename(path).startsWith(".") && statSync(path, { throwIfNoEntry: false })?.isFile() : inside(path, dir)));
       if (left.length) this.warnings.push(`${root} has ignored files beside its code, which aren't copied: ${left.map(path => relative(root, path)).join(", ")}`);
       for (const file of [...known ? [] : list("--cached", "--others"), ...wanted]) files.add(resolve(file));
       source.commit = git(root, "rev-parse", "HEAD").trim();
@@ -510,9 +515,12 @@ export async function packageContext(args: string[]) {
       created: new Date().toISOString(), pi: VERSION, presets: names, sources: sources.map(s => ({ ...s, to: relative(output, s.to) })), settings: copied, warnings,
     }, null, 2) + "\n", { mode: 0o600 });
 
+    const known = new Set(["extensions", "npm", "git", "node_modules", "sessions", "model-rules", "model-agents", ...resourceTypes]);
+    const directories = readdirSync(agentDir).filter(name => !known.has(name) && !copied.includes(name) && statSync(join(agentDir, name), { throwIfNoEntry: false })?.isDirectory());
+    const skippedFolders = [...configNames([...new Set(code)], directories)].map(name => name + "/");
     const skipped = candidates.filter(name => (configs.has(name) || /\.(json[c5]?|ya?ml|toml|ini|conf|env)$/.test(name)) && !copied.includes(name));
     console.error(`Copied extensions, instructions and these settings, which may contain secrets: ${copied.join(", ")}`);
-    if (skipped.length) console.error(`Not copied (use --include if needed): ${skipped.join(", ")}`);
+    if (skipped.length || skippedFolders.length) console.error(`Not copied (use --include if needed): ${[...skipped, ...skippedFolders].join(", ")}`);
     for (const warning of warnings) console.error("Warning: " + warning);
     return agent;
   } catch (error) {
