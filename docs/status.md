@@ -18,4 +18,4 @@ The log only gains an entry when context changes, so the newest entry can be old
 
 Excluded text, rewritten descriptions and other instruction text are never printed, only which section or tool they belong to. Preset names, model IDs and local paths are printed, so review the output before sharing it.
 
-In JSON, `overrides` entries have a `kind` and a `value`. For `exclusion`, `true` means excluded and `false` means included again. For `description`, `true` means rewritten and `false` means the original. For `extension`, `true` means off. `lastLogged` is `null` when nothing is logged. An unreadable or invalid settings file exits with status 1.
+In JSON, `overrides` entries have a `kind` and a `value`. For `exclusion`, `true` means excluded and `false` means included again. For `description`, `true` means rewritten and `false` means the original. For `extension`, `true` means off. `lastLogged` is `null` when nothing is logged. Exit status is 1 when the settings file, or presets or assignments in it, cannot be used. Where possible, the rest is still printed with a warning. Log problems only add a warning.
