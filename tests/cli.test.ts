@@ -37,11 +37,35 @@ test("CLI selects saved names or model defaults and fails on invalid requests", 
   for (const args of [[], ["--role", "worker"], ["--preset", "Missing"], ["--preset", "Bundled · Worker"]]) {
     assert.notEqual(run(...args).status, 0);
   }
+  const unknown = run("--preset", "Bundled · Worker").stderr;
+  assert.match(unknown, /Available: Default, minimal, worker\. To use a bundled preset, first copy it/);
   await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: "broken" }));
   const failed = run("--preset", "worker");
   assert.equal(failed.status, 1);
   assert.equal(failed.stdout, "");
   assert.match(failed.stderr, /Invalid presets/);
+});
+
+test("CLI help needs no Pi install and succeeds, but a missing or unknown command fails", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "context-help-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const run = (...args: string[]) => spawnSync(process.execPath, [bin, ...args],
+    { cwd: dir, timeout: 15000, encoding: "utf8", env: { HOME: dir, PATH: "", PI_PACKAGE_DIR: join(dir, "missing") } });
+  for (const [args, expected] of [
+    [["--help"], /export[^]*launch[^]*package/], [["-h"], /COMMAND --help/],
+    [["export", "--help"], /export \[--preset NAME\][^]*--output FILE/],
+    [["launch", "--preset", "worker", "--help"], /launch --preset NAME[^]*Copy a bundled preset[^]*--provider-extension/],
+    [["package", "-h"], /package --preset NAME[^]*--include FILE/],
+  ] as const) {
+    const { status, stdout, stderr } = run(...args);
+    assert.deepEqual([status, stderr], [0, ""], args.join(" "));
+    assert.match(stdout, expected);
+  }
+  for (const args of [[], ["unknown"], ["unknown", "--help"]]) {
+    const { status, stdout, stderr } = run(...args);
+    assert.deepEqual([status, stdout], [1, ""], args.join(" "));
+    assert.match(stderr, /Usage: pi-context COMMAND/);
+  }
 });
 
 test("CLI uses Pi's offline llama.cpp catalog for default and explicit models", async t => {

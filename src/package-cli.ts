@@ -10,15 +10,14 @@ import { parseArgs } from "node:util";
 import {
   DefaultPackageManager, getAgentDir, getPackageDir, SettingsManager, VERSION, type PackageSource, type ResolvedResource,
 } from "@earendil-works/pi-coding-agent";
-import { localPresets, namedPreset, readCatalog } from "./catalog.ts";
+import { copyFirst, localPresets, namedPreset, readCatalog } from "./catalog.ts";
 import { isContext } from "./cli.ts";
 import { defaultFolder, loadFolders } from "./config.ts";
+import { usage } from "./help.ts";
 import { stored } from "./links.ts";
 import { manifestName, requirePackaged } from "./pinned.ts";
 import { extensionAllowed, real } from "./reload.ts";
 import { builtinExtensions } from "./toggle.ts";
-
-const usage = "Usage: pi-context package --preset NAME [--preset NAME] --output NEW_DIRECTORY [--include FILE]";
 
 // Refreshed logins must reach the original file, or the copy would revoke it.
 const logins = ["auth.json", "mcp-auth.json", "oauth.json"];
@@ -354,11 +353,11 @@ export async function packageContext(args: string[]) {
   const { values: { preset: names, output: requested, include = [] } } = parseArgs({ args, options: {
     preset: { type: "string", multiple: true }, output: { type: "string" }, include: { type: "string", multiple: true },
   } });
-  if (!names?.length || !requested) throw new Error(usage);
+  if (!names?.length || !requested) throw new Error(usage.package);
   if (process.platform === "win32") throw new Error("Packages need Linux or macOS.");
   const configured = resolve(getAgentDir()), agentDir = realpathSync(configured);
   const presets = localPresets(await readCatalog(join(agentDir, "context-settings.json"), agentDir));
-  const selected = names.map(name => namedPreset(presets, name));
+  const selected = names.map(name => namedPreset(presets, name, copyFirst));
   const everything = selected.includes(undefined);
   for (const name of names) requirePackaged(agentDir, name);
   for (const preset of everything ? presets : selected) {

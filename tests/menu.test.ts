@@ -620,6 +620,30 @@ test("Default startup stays read-only across legacy sessions, snapshots, forced 
   ]);
 });
 
+test("the first capture after compaction or on another branch stores only startup content", async () => {
+  const system = { role: "system", content: "Rules" }, note = { role: "custom", customType: "note", content: "Startup note", timestamp: 1 };
+  const patch = { role: "system", content: "", sections: { hint: "Later" } }, late = { ...note, content: "Later note", timestamp: 2 };
+  const work = [{ role: "assistant", content: [{ type: "text", text: "Private" }] }, { role: "toolResult", content: "Private" }];
+  const compaction = { role: "compactionSummary", summary: "Private" }, branch = { role: "branchSummary", summary: "Private" };
+  const user = { role: "user", content: "Private" };
+  const cases = [
+    [[system, compaction, ...work, late], [system]],
+    [[system, compaction, ...work, patch, user], [system]],
+    [[system, note, ...work], [system, note]],
+    [[system, note, branch, late, user], [system, note]],
+    [[system, { role: "bashExecution", command: "env", output: "Private" }, note, user], [system, note]],
+    [[system, note], [system, note]],
+  ];
+  for (const event of ["session_start", "session_tree"]) {
+    for (const [messages, expected] of cases) {
+      const app = setup();
+      await app.emit(event);
+      assert.deepEqual((await app.emit("context_with_system", { messages })).messages, messages);
+      assert.deepEqual(app.entries.find(entry => entry.type === "context-startup")!.data, expected);
+    }
+  }
+});
+
 test("startup branches filter only exact source matches and persist across requests and sessions", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "pi-context-controls-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
