@@ -48,6 +48,8 @@ jobs:
           )
           if [ "$PUBLISHED" = true ]; then
             echo "Skip: $NAME@$VERSION already on npm"
-          else
-            npm publish --ignore-scripts --access public --provenance
+          elif ! npm publish --ignore-scripts --access public --provenance 2>&1 | tee "$RUNNER_TEMP/publish.log"; then
+            # npm lists a version only after processing it, which can take minutes.
+            grep -qF "Cannot publish over previously staged version \"$VERSION\"" "$RUNNER_TEMP/publish.log"
+            echo "Skip: npm is already processing $NAME@$VERSION"
           fi
