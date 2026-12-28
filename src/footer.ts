@@ -43,8 +43,11 @@ function kittyIcons() {
   return { layers: upload(0), on: { first: upload(80), second: again(80) }, off: { first: upload(160), second: again(160) } };
 }
 
+// Pi Child and Pi Job find their own statuses by the first U+2062 or U+2064 on the row,
+// and would take our clicks if we used those characters.
+const pressMarker = "\u2061";
 // Prefix the text fallback with an invisible marker so neighboring glyphs are untouched.
-const pressGlyph = "\u2062󰡍";
+const pressGlyph = pressMarker + "󰡍";
 // Reserve two cells without advancing twice. The word joiner protects them from trim().
 const iconCells = "\u00a0\u00a0\u2060";
 
@@ -62,7 +65,6 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
   }
   // Invisible separators distinguish our usage from identical text in neighboring statuses.
   const marker = "\u2063";
-  const pressMarker = "\u2064";
   let clickable = false;
   const tracksUsage = () => show.tokensUsed || show.percentUsed || show.usageBar;
   const tracksLimit = () => show.windowSize || show.percentUsed || show.usageBar;
