@@ -8,6 +8,7 @@ import type { Preset } from "./preferences.ts";
 import { launchEnvironment } from "./verify.ts";
 import { fingerprint, registerLauncher } from "./launch.ts";
 import { launchPreset, localPresets, readCatalog, saveCatalog, type Catalog } from "./catalog.ts";
+import { readCodemodeOnly } from "./codemode-only.ts";
 import { isPiCodemode, withOutputLimit } from "./codemode.ts";
 import { real, currentLoadout } from "./reload.ts";
 import { loadToggles } from "./toggle.ts";
@@ -43,6 +44,8 @@ const SNAPSHOT = "context-startup";
 const BREAKDOWN = "pi-context:breakdown";
 const FOOTER = "pi-context-footer";
 export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir: string) {
+  // Like the codemode extension, keep the list this session loaded with.
+  const codemodeOnly = readCodemodeOnly(settingsPath);
   const footer = createFooter(settingsPath, () => pi.getSettings());
   pi.on("turn_end", footer.refreshUsage);
   // Boundary hooks can persist compaction drafts without emitting session_compact.
@@ -84,6 +87,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     footer.configure(next.footer);
   }
   registerLauncher(pi, agentDir, async () => localPresets(await readCatalog(settingsPath, agentDir)), () => active);
+  pi.events.on("pi-context:codemode-v1", data => (data as { reply: (preset?: Preset) => void }).reply(active));
   const { PI_CONTEXT_FINGERPRINT: launched, PI_CONTEXT_PRESET } = launchEnvironment();
   const name = launched && PI_CONTEXT_PRESET;
   async function restore(ctx: ExtensionContext, startup = false) {
@@ -243,7 +247,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   pi.registerEntryRenderer<{ report: string }>("context-analysis", (entry, _options, theme) =>
     new Text(theme.fg("dim", (entry.data?.report ?? "").split("\n").map(terminalSafe).join("\n")), 1, 0));
 
-  const sources = () => ({ base, forced: forcedOriginal !== undefined, snapshot, omitted: loadout.omitted });
+  const sources = () => ({ base, forced: forcedOriginal !== undefined, snapshot, omitted: loadout.omitted, codemodeOnly });
   // All alternatives use the same live project, prompt and tool inventory.
   // Never compare an old session snapshot against a new preset projection.
   async function project(ctx: ExtensionContext, preset?: Preset) {
@@ -327,7 +331,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     return result;
   }
   return {
-    panel, settings: footer.panel, estimate, pending, applyPreset, agentDir,
+    codemodeOnly, panel, settings: footer.panel, estimate, pending, applyPreset, agentDir,
     startupContext: (ctx: ExtensionCommandContext, preset?: Preset) => startupContext(pi, ctx, agentDir, preset, sources()),
     get showingSnapshot() { return showSnapshot && !!snapshot; },
     hideSnapshot() { showSnapshot = false; },

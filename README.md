@@ -36,7 +36,7 @@ Startup token counts are estimates at about four characters per token, not bille
 
 | Topic | Covers |
 | --- | --- |
-| [Menu, startup table and bottom bar](docs/menu.md) | Tabs, side preview, footer fields, Codemode output limit, moving from pi-model-rules and pi-extension-manager |
+| [Menu, startup table and bottom bar](docs/menu.md) | Tabs, side preview, footer fields, Codemode output limit and codemode only per model, moving from pi-model-rules and pi-extension-manager |
 | [Presets and model assignments](docs/presets.md) | Create, save, assign and compare presets |
 | [Bundled presets and export](docs/bundled-presets.md) | Minimal, Worker, Light Worker, Manager and Reviewer, linked copies, updates, sharing a preset |
 | [Startup preview, exclusions and tool descriptions](docs/startup.md) | Leave out sections or tools, rewrite descriptions |

@@ -1,9 +1,12 @@
+import { join } from "node:path";
 import { extensionAllowed, real, selfPaths } from "./reload.ts";
 import type { Preset } from "./preferences.ts";
 import type { ExtensionAPI, ExtensionCommandContext, ResolvedResource, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { terminalSafe } from "./capture.ts";
 import { confirmAction, tokens, type Item, type Panel } from "./preview.ts";
 import { isPiCodemode, outputLimitItem } from "./codemode.ts";
+import { codemodeOnlyItem, isCodemodeOnly, isContextCodemode, readCodemodeOnly } from "./codemode-only.ts";
+import { chooseModel } from "./presets.ts";
 import { coreTool } from "./sources.ts";
 import { extensionName } from "./tree.ts";
 import { loadToggles } from "./toggle.ts";
@@ -39,7 +42,8 @@ export async function extensionInventory(pi: Pick<ExtensionAPI, "getAllTools" | 
   }));
 }
 
-export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandContext, agentDir: string, expanded: Set<string>, preset?: Preset): Promise<Panel> {
+export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandContext, agentDir: string, expanded: Set<string>, preset?: Preset,
+  codemodeOnly: string[] = []): Promise<Panel> {
   const active = new Set(pi.getActiveTools());
   const toggles = await loadToggles(ctx.cwd, agentDir, !!preset).catch(error => {
     ctx.ui.notify("Extension toggles unavailable: " + terminalSafe(String(error)), "warning");
@@ -50,6 +54,13 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
   const allowlist = preset?.allowedExtensions !== undefined;
   const saved = preset?.allowedExtensions ?? preset?.disabledExtensions ?? [];
   const savedLabel = allowlist ? " · allowlisted" : " · saved exclusion";
+  const registered = pi.getAllTools();
+  const only = registered.some(t => active.has(t.name) && t.name === "codemode" && isContextCodemode(t.sourceInfo.path)) &&
+    isCodemodeOnly(pi, ctx.model, codemodeOnly);
+  // Pi-context's own codemode does nothing until a model needs it. Keep it reachable when nothing else provides codemode.
+  const dormant = registered.some(isPiCodemode) && !readCodemodeOnly(join(agentDir, "context-settings.json")).length;
+  const shown = [...entries].filter(([key, { path, tools }]) =>
+    !(dormant && !tools.length && !saved.includes(key) && isContextCodemode(path))).map(([, entry]) => entry);
   function togglePath(key: string) {
     if (!preset) return;
     const next = saved.includes(key) ? saved.filter(p => p !== key) : [...saved, key];
@@ -57,11 +68,12 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
     else preset.disabledExtensions = next;
   }
 
-  const items: Panel["items"] = [...entries.values()].map(({ path, tools, resource }) => {
+  const items: Panel["items"] = shown.map(({ path, tools, resource }) => {
     const children: Item[] = tools.map(tool => {
       const raw = JSON.stringify({ name: tool.name, description: tool.description, parameters: tool.parameters });
-      const chars = active.has(tool.name) && tool.exposure !== "hidden" ? raw.length : undefined;
-      return { id: "tool:" + tool.name, label: tool.name, source: tool.sourceInfo.path, raw, chars, value: chars === undefined ? "not declared" : "Declared" };
+      const nested = only && active.has(tool.name) && tool.exposure === "direct";
+      const chars = active.has(tool.name) && tool.exposure !== "hidden" && !nested ? raw.length : undefined;
+      return { id: "tool:" + tool.name, label: tool.name, source: tool.sourceInfo.path, raw, chars, value: nested ? "in codemode" : chars === undefined ? "not declared" : "Declared" };
     });
     const declared = children.filter(child => child.chars !== undefined);
     const toolChars = declared.length ? declared.reduce((n, child) => n + child.chars!, 0) : undefined;
@@ -70,6 +82,8 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
     const off = allowlist ? !listed : listed;
     const builtin = path.startsWith("builtin:");
     if (tools.some(isPiCodemode)) children.push(outputLimitItem(ctx, preset));
+    if (tools.some(isPiCodemode) || isContextCodemode(path)) children.push(codemodeOnlyItem(ctx, agentDir, path,
+      () => chooseModel(pi, ctx, "Codemode only", "add model", "Choose a model that calls tools only from scripts")));
     const state = builtin && !allowlist ? "built-in" : !resource ? "read-only"
       : preset && !resource.enabled ? "off in Pi" : resource.enabled && !off ? "on" : "off";
     const editable = resource && (!builtin || allowlist) && (resource.enabled || listed);
