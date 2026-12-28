@@ -237,7 +237,9 @@ test("forced Startup restores only the system message in either order and keeps 
     assert.deepEqual(logged.changes, [{ part: "base prompt", added: ["Forced instructions"], removed: [] }]);
     const snapshot = app.entries.find(entry => entry.type === "context-startup")!;
     assert.deepEqual(snapshot.data, prefix.map(entry => entry === custom ? custom : { role: "system", content: forced, timestamp: 2 }));
-    const resumed = setup(dir, [snapshot]);
+    // Snapshots saved by older versions could also hold the conversation.
+    const resumed = setup(dir, [{ ...snapshot, data: [...snapshot.data,
+      { role: "compactionSummary", summary: "Private" }, { ...custom, content: "Later note" }] }]);
     resumed.ctx.getSystemPromptOptions = () => ({ cwd: dir, forceSystemPrompt: forced });
     await resumed.emit("session_start", { reason: "resume" });
     for (const session of [app, resumed]) {

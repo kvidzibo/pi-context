@@ -105,7 +105,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
         const data = entry.data as { expanded?: unknown } | undefined;
         if (Array.isArray(data?.expanded) && data.expanded.every((value) => typeof value === "string")) expanded = new Set(data.expanded);
       }
-      if (entry.customType === SNAPSHOT && Array.isArray(entry.data)) snapshot = structuredClone(entry.data);
+      if (entry.customType === SNAPSHOT && Array.isArray(entry.data)) snapshot = structuredClone(startupContent(entry.data));
     }
     // Snapshot at startup, not when the menu opens: saving global filters
     // doesn't unload anything from a running session. Explicit -e can still
