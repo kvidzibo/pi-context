@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cases, expiredIds } from "../eval/cases.ts";
+import { cases } from "../eval/cases.ts";
 import { measure, type Entry } from "../eval/measure.ts";
 
 const usage = { input: 10, output: 5, cacheRead: 100, cacheWrite: 1, cost: { total: 0.01 } };
@@ -23,12 +23,16 @@ test("the limit eval counts cut results and the rereads that follow within two r
   const { turns, tokens, scripts, finished } = measure([...script("a", "ls"), answer]);
   assert.deepEqual([turns, tokens, scripts, finished], [2, 232, 1, true]);
   assert.equal(measure(script("a", "ls")).finished, false);
+  assert.equal(measure([]).failed, true);
 });
 
-test("the incident answer must list exactly the expired credentials", () => {
-  const { grade } = cases.incidents;
-  const ids = expiredIds();
-  assert.equal(grade!(`Seven match.\n${JSON.stringify({ ids })}`), true);
-  assert.equal(grade!(JSON.stringify({ ids: ids.slice(1) })), false);
-  assert.equal(grade!("INC-103"), false);
+test("the read-only cases accept only the exact answer", () => {
+  for (const { expected, grade } of [cases.trace, cases.review, cases.incidents]) {
+    const answer = expected!();
+    assert.equal(grade!(`Some {prose}.\n${JSON.stringify(answer)}`), true);
+    for (const [key, value] of Object.entries(answer)) {
+      assert.equal(grade!(JSON.stringify({ ...answer, [key]: Array.isArray(value) ? value.slice(1) : "" })), false);
+    }
+    assert.equal(grade!(Object.values(answer).join(" ")), false);
+  }
 });

@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 export interface Case {
   prompt: string;
@@ -12,13 +13,18 @@ export interface Case {
   setup?(work: string): void;
   /** Left uncommitted, for the model to review. */
   change?(work: string): void;
+  expected?(): Record<string, unknown>;
   grade?(answer: string): boolean;
 }
 
 export const repo = resolve(import.meta.dirname, "..");
 export const show = (ref: string, path: string) =>
   execFileSync("git", ["show", `${ref}:${path}`], { cwd: repo, encoding: "utf8", maxBuffer: 1e8 });
-const all = (text: string, checks: RegExp[]) => checks.every(check => check.test(text));
+// Exact answers in a fixed shape: matching prose would credit partial ones.
+const last = (answer: string): unknown => {
+  try { return JSON.parse(answer.match(/\{[^{}]*\}/g)?.at(-1) ?? ""); } catch { return undefined; }
+};
+const exactly = (expected: () => Record<string, unknown>) => ({ expected, grade: (answer: string) => isDeepStrictEqual(last(answer), expected()) });
 const failing = (names: string) => `Tests in ${names} are failing. Find the cause and fix the source. Do not change the tests.`;
 
 const current = "ff380da";
@@ -28,30 +34,28 @@ export const cases: Record<string, Case> = {
   presets: { commit: "0e7b898^", fix: "0e7b898", tests: ["presets"], prompt: failing("tests/presets.test.ts") },
   trace: {
     commit: current,
-    prompt: "Read only: trace how the active preset changes a model request. Starting from Pi's event, name each function, with its source file, " +
-      "up to the ones that match excluded startup text and that replace tool descriptions. Also give the type of the session entry " +
-      "that stores the original startup messages, and the function that reads it back when a session resumes.",
-    grade: answer => all(answer, [/context_with_system/, /applyPreset/, /filterStartup/, /startupTrees|assignExclusions/, /applyDescriptions/,
-      /context-startup/, /\brestore\b/, /src\/controls\.ts/, /src\/startup\.ts/]),
+    prompt: "Read only: trace how the active preset changes a model request, starting at Pi's context_with_system event in src/controls.ts. " +
+      "Then end with one flat line of JSON. Give functions as \"name path\", such as \"startupContext src/projection.ts\". Keys: " +
+      '"apply": the function that applies the whole preset to the messages. "remove": the exported function it calls to remove excluded startup text. ' +
+      '"number": the function that gives each piece of startup text its occurrence number, so exclusions can match it. ' +
+      '"describe": the exported function that replaces tool descriptions in the messages. ' +
+      '"entry": the customType of the session entry that stores the original startup messages. "resume": the function that reads that entry back.',
+    ...exactly(() => ({ apply: "applyPreset src/controls.ts", remove: "filterStartup src/startup.ts", number: "assignExclusions src/startup.ts",
+      describe: "applyDescriptions src/descriptions.ts", entry: "context-startup", resume: "restore src/controls.ts" })),
   },
   review: {
     commit: current, change: plantBugs,
     prompt: "Read only: review the uncommitted change to src/startup.ts. It is meant to be a refactor with no behavior change. " +
-      "List each regression it introduces, with its effect. Do not report style or issues that were there before.",
-    grade: answer => all(answer, [/visitChildren|line[- ](?:boundar|start)|mid-?line/i, /\bsort|\border/i, /message\.role|user message|first user|\bbreak\b/i]),
+      "Explain each regression it introduces. Do not report style or issues that were there before. " +
+      'End with one line of JSON naming the top-level functions that contain a regression, sorted: {"functions":["branches"]}',
+    ...exactly(() => ({ functions: ["assignExclusions", "startupTrees", "visitChildren"] })),
   },
   incidents: {
     commit: current, setup: work => writeFileSync(join(work, "incidents.md"), incidents.map(i => i.text).join("\n\n") + "\n"),
     prompt: "Read only: incidents.md holds incident notes. The wording varies, so read them all. In which incidents was the real cause a credential " +
       "(certificate, token, key or password) that was past its validity? Leave out incidents where that was only suspected. " +
       'End with one line of JSON, IDs sorted: {"ids":["INC-100"]}',
-    grade(answer) {
-      try {
-        return JSON.stringify(JSON.parse(answer.match(/\{[^{}]*\}/g)?.at(-1) ?? "").ids) === JSON.stringify(expiredIds());
-      } catch {
-        return false;
-      }
-    },
+    ...exactly(() => ({ ids: incidents.filter(i => i.hit).map(i => i.id) })),
   },
 };
 
@@ -108,7 +112,6 @@ const incidents = Array.from({ length: 44 }, (_, i) => {
     `${cause}. Service was back ${12 + (i * 17) % 70} minutes after the first alert. ` +
     `Follow-up: the ${services[(i * 3) % services.length]} team adds a check and reviews the runbook with support.` };
 });
-export const expiredIds = () => incidents.filter(i => i.hit).map(i => i.id);
 
 export function prepare(c: Case, work: string) {
   mkdirSync(work, { recursive: true });

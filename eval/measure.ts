@@ -40,5 +40,5 @@ export function measure(entries: Entry[]) {
     return next.includes(path) || [...files(code)].some(file => again.has(file));
   }).length;
   const last = messages.findLast(message => message.role === "assistant");
-  return { ...total, finished: last?.stopReason === "stop" };
+  return { ...total, finished: last?.stopReason === "stop", failed: !last || last.stopReason === "error" };
 }

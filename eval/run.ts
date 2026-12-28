@@ -1,12 +1,13 @@
 // See README.md. "live" uses real model quota. The other modes are offline.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { cases, expiredIds, prepare, repo, show, type Case } from "./cases.ts";
+import { cases, prepare, repo, show, type Case } from "./cases.ts";
 import { measure, type Entry } from "./measure.ts";
 
 const astra = { model: "openai-codex/gpt-6.3-astra", thinking: "medium" };
@@ -40,7 +41,8 @@ function passes(c: Case, work: string) {
   try {
     prepare(c, dir);
     rmSync(join(dir, "src"), { recursive: true });
-    execFileSync("cp", ["-r", "--no-dereference", join(work, "src"), join(dir, "src")]);
+    // The model may have removed src.
+    if (spawnSync("cp", ["-r", "--no-dereference", join(work, "src"), join(dir, "src")]).status !== 0) return false;
     const { status, error } = spawnSync("bwrap", box(dir, ["--unshare-net", "--dir", "/home/eval"],
       ["node", "node_modules/tsx/dist/cli.mjs", "--test", ...c.tests!.map(name => `tests/${name}.test.ts`)]),
     { timeout: 180_000, killSignal: "SIGKILL", maxBuffer: 1e8 });
@@ -56,7 +58,9 @@ function changed(c: Case, work: string) {
   const dir = mkdtempSync(join(tmpdir(), "pi-context-original-"));
   try {
     prepare(c, dir);
-    return spawnSync("diff", ["-rq", "--no-dereference", "-x", ".git", "-x", "node_modules", dir, work]).status !== 0;
+    // Fixes may change anything but the tests.
+    const part = c.tests ? "tests" : "";
+    return spawnSync("diff", ["-rq", "--no-dereference", "-x", ".git", "-x", "node_modules", join(dir, part), join(work, part)]).status !== 0;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -68,12 +72,11 @@ function fixtures() {
     for (const [name, c] of Object.entries(cases)) {
       const work = join(dir, name);
       prepare(c, work);
-      let ok = c.tests ? !passes(c, work) : !c.grade!("") && !changed(c, work);
+      let ok = !changed(c, work) && (c.tests ? !passes(c, work) : !c.grade!("") && c.grade!(JSON.stringify(c.expected!())));
       if (c.tests) {
         for (const path of git(repo, "diff", "--name-only", c.commit, c.fix!, "--", "src").trim().split("\n")) writeFileSync(join(work, path), show(c.fix!, path));
         ok &&= passes(c, work);
       }
-      if (name === "incidents") ok &&= c.grade!(JSON.stringify({ ids: expiredIds() }));
       console.log(name, ok ? "ok" : "BROKEN");
       if (!ok) process.exitCode = 1;
     }
@@ -82,7 +85,7 @@ function fixtures() {
   }
 }
 
-interface Setup { extension: string; pi: string; model: string; thinking: string }
+interface Setup { extension: string; pi: string; model: string; thinking: string; harness: string; limits: number[] }
 interface Run { case: string; rep: number; limit: number; status: number | null; seconds: number }
 
 function transcript(root: string): Entry[] {
@@ -116,9 +119,11 @@ async function session(root: string, extension: string, setup: Setup, limit: num
   return { status, seconds: Math.round((Date.now() - start) / 1000) };
 }
 
-function currentSetup(ref: string): Setup {
+function currentSetup(ref: string, limits: number[]): Setup {
+  const harness = createHash("sha256");
+  for (const file of ["eval/cases.ts", "eval/measure.ts", "eval/run.ts", "package-lock.json"]) harness.update(read(join(repo, file)));
   const pi = readdirSync(join(agent, "install/releases")).sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1)!;
-  return { extension: git(repo, "rev-parse", ref + "^{commit}").trim(), pi, ...astra };
+  return { extension: git(repo, "rev-parse", ref + "^{commit}").trim(), pi, ...astra, harness: harness.digest("hex"), limits };
 }
 
 function unpackExtension(out: string, commit: string) {
@@ -144,8 +149,8 @@ async function dry(limits: number[], ref: string) {
   }).listen(0, "127.0.0.1");
   try {
     await new Promise(ready => server.once("listening", ready));
-    const extension = unpackExtension(out, currentSetup(ref).extension);
-    const setup = { ...currentSetup(ref), model: "stub/stub", thinking: "off" };
+    const extension = unpackExtension(out, currentSetup(ref, limits).extension);
+    const setup = { ...currentSetup(ref, limits), model: "stub/stub", thinking: "off" };
     for (const limit of limits) {
       const root = join(out, String(limit));
       prepare(cases.trace, join(root, "work"));
@@ -169,10 +174,10 @@ async function live(out: string, limits: number[], names: string[], reps: number
   const file = join(out, "setup.json");
   if (!existsSync(file)) {
     if (readdirSync(out).length) throw new Error(out + " is not empty. Choose another --out.");
-    save(file, currentSetup(ref));
+    save(file, currentSetup(ref, limits));
   }
   const setup: Setup = JSON.parse(read(file));
-  if (!isDeepStrictEqual(setup, { ...currentSetup(setup.extension) })) throw new Error("Pi or the model settings changed since this run started. Choose another --out.");
+  if (!isDeepStrictEqual(setup, currentSetup(setup.extension, limits))) throw new Error("Pi, the eval or its limits changed since this run started. Choose another --out.");
   const extension = unpackExtension(out, setup.extension);
   const groups = Array.from({ length: reps }, (_, i) => i + 1).flatMap(rep => names.map(name => ({ name, rep })));
   // All limits run side by side, so provider load affects each the same.
@@ -191,6 +196,13 @@ async function live(out: string, limits: number[], names: string[], reps: number
         if (existsSync(root)) renameSync(root, `${root}-interrupted-${Date.now()}`);
         prepare(cases[name], join(root, "work"));
         const result = await session(root, extension, setup, limit, cases[name].prompt);
+        // Not the model's fault, such as a rate limit: leave it to be run again. A timeout has no status and counts.
+        if (result.status !== null && (result.status !== 0 || measure(transcript(root)).failed)) {
+          console.log(`${name} ${rep} ${limit} failed, so no more sessions start. See ${root}/errors.log, then rerun to continue.`);
+          groups.length = 0;
+          process.exitCode = 1;
+          return;
+        }
         save(join(root, "run.json"), { case: name, rep, limit, ...result } satisfies Run);
         console.log(name, rep, limit, "exit", result.status, result.seconds + "s");
       }));
@@ -200,12 +212,17 @@ async function live(out: string, limits: number[], names: string[], reps: number
 }
 
 function score(out: string) {
-  const rows = globSync("runs/*/run.json", { cwd: out }).sort().map(file => {
-    const root = join(out, file, ".."), run: Run = JSON.parse(read(join(root, "run.json")));
-    const c = cases[run.case], entries = transcript(root), { finished, ...measured } = measure(entries);
+  const setup: Setup = JSON.parse(read(join(out, "setup.json")));
+  if (setup.harness !== currentSetup(setup.extension, setup.limits).harness) throw new Error("The eval changed since this run. Check out the version that made it.");
+  const runs = globSync("runs/*/run.json", { cwd: out }).sort().map(file => ({ root: join(out, file, ".."), run: JSON.parse(read(join(out, file))) as Run }));
+  // Compare limits on the same work only.
+  const paired = runs.filter(({ run }) => runs.filter(other => other.run.case === run.case && other.run.rep === run.rep).length === setup.limits.length);
+  if (paired.length < runs.length) console.log(`Left out ${runs.length - paired.length} sessions whose group is incomplete.`);
+  const rows = paired.map(({ root, run }) => {
+    const c = cases[run.case], entries = transcript(root), { finished, failed: _, ...measured } = measure(entries);
     // The mounted extension holds later versions of the fixes.
     const peeked = entries.some(entry => entry.message?.role === "assistant" && /\/extension\b/.test(JSON.stringify(entry.message.content)));
-    const edited = !c.tests && changed(c, join(root, "work"));
+    const edited = changed(c, join(root, "work"));
     const correct = run.status === 0 && finished && !peeked && !edited && (c.tests ? passes(c, join(root, "work")) : c.grade!(read(join(root, "answer.txt"))));
     return { ...run, correct, ...measured };
   });
