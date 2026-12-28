@@ -64,7 +64,7 @@ pi-context package --preset Reviewer --output ~/pins/reviewer &&
   PI_CODING_AGENT_DIR=~/pins/reviewer/agent npm run eval
 ```
 
-Every Pi process that inherits `PI_CODING_AGENT_DIR` uses the copies. Stdout is only that `agent` path, for use in scripts. Make a new package to pick up changes, and delete the folder when you're done.
+Every Pi process that inherits `PI_CODING_AGENT_DIR` uses the copies. The command loads the packaged extensions once and fails if any doesn't load. Stdout is only that `agent` path, for use in scripts. Make a new package to pick up changes, and delete the folder when you're done.
 
 | Option | Use |
 | --- | --- |
@@ -74,7 +74,7 @@ Every Pi process that inherits `PI_CODING_AGENT_DIR` uses the copies. Stdout is 
 
 | Part | In the package |
 | --- | --- |
-| Extensions | Pi Context and the user extensions each preset allows, with installed dependencies. Git checkouts include uncommitted files, but not ignored ones, except build folders the entry points use |
+| Extensions | Pi Context and the user extensions each preset allows, with installed dependencies. Git checkouts include uncommitted files, but not ignored ones, except whole build folders the entry points use |
 | Instructions | Presets, rule files, global `AGENTS.md` and its replacements, skills, prompts and themes |
 | Settings | Pi's own, plus files other than databases and logs in Pi's settings directory that the extensions' code names, such as `review.json`. The command lists what it copied and skipped |
 | Logins | Linked to the originals, so token refreshes keep working |

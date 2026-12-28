@@ -1,5 +1,5 @@
 import { isUtf8 } from "node:buffer";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, type Hash } from "node:crypto";
 import {
   existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync,
@@ -33,19 +33,21 @@ const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, 
   { encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
 // Programs and devices that come with the system, not with an extension.
 const system = /^\/(bin|sbin|usr|lib\w*|etc|dev|proc|sys|run|System|Library|[^/]+$|var\/tmp$|$)/;
+// Where a path can start, including after a line break inside a JSON string.
+const pathStart = "(?<=^|[^\\w./~-]|\\\\[nrt])";
 const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 
 /** The checkout or package holding an entry point, since it can import anything in there. */
 function codeRoot(entry: string, agentDir: string) {
   let found: string | undefined;
   for (let dir = statSync(entry).isDirectory() ? entry : dirname(entry); !inside(homedir(), dir) && !inside(agentDir, dir) && dir !== dirname(dir); dir = dirname(dir)) {
-    if (existsSync(join(dir, ".git"))) return { root: dir, git: true, loose: false, own: true };
+    if (existsSync(join(dir, ".git"))) return { root: dir, git: true, loose: false, own: false };
     if (existsSync(join(dir, "package.json"))) found ??= dir;
   }
   // Without a package, only a folder named after its extension is known to belong to it.
   const folder = statSync(entry).isDirectory() ? entry : dirname(entry);
   const shared = folder === join(agentDir, "extensions") || inside(homedir(), folder) || inside(agentDir, folder);
-  const own = folder === entry || (!shared && /^index\./.test(basename(entry)));
+  const own = !found && (folder === entry || (!shared && /^index\./.test(basename(entry))));
   return { root: found ?? folder, git: false, loose: !found, own };
 }
 
@@ -53,6 +55,7 @@ function codeRoot(entry: string, agentDir: string) {
 function importedFiles(entry: string, found = new Set<string>()) {
   if (found.has(entry) || !statSync(entry).isFile()) return found;
   found.add(entry);
+  importedFiles(realpathSync(entry), found);
   for (const [, path] of readFileSync(entry, "utf8").matchAll(/["'`](\.\.?\/[^"'`\n]+)["'`]/g)) {
     const base = resolve(dirname(entry), path);
     const file = [base, base + ".ts", base + ".js", base.replace(/\.js$/, ".ts"), join(base, "index.ts"), join(base, "index.js")]
@@ -137,7 +140,8 @@ class Snapshot {
     const from = realpathSync(path);
     const hash = createHash("sha256");
     this.copy(from, to, hash);
-    this.sources.push({ from, to, sha256: hash.digest("hex") });
+    const manifest = join(from, "package.json");
+    this.sources.push({ from, to, version: existsSync(manifest) ? readJson(manifest).version : undefined, sha256: hash.digest("hex") });
     this.aliases.set(path, to);
     return to;
   }
@@ -149,8 +153,11 @@ class Snapshot {
     this.entries.add(entry);
     const { root: folder, git: tracked, loose, own } = codeRoot(entry, this.agentDir);
     const imported = importedFiles(entry);
-    const files = new Set(loose && own ? [folder, ...imported] : imported);
+    const files = new Set(own ? [folder, ...imported] : imported);
     const root = loose ? commonFolder(files, this.agentDir) : folder;
+    if (loose) this.checkModules(files, root);
+    // Keep helpers shared with the package's neighbours, such as ../../lib/format.ts.
+    else if (inside(root, this.agentDir)) for (const file of files) if (!inside(file, root) && inside(file, this.agentDir)) this.copy(file, this.place(file));
     const known = this.sources.find(s => s.from === root);
     const to = known?.to ?? this.place(root), hash = createHash("sha256");
     const source: Source = known ?? { from: root, to, sha256: "" };
@@ -174,6 +181,21 @@ class Snapshot {
     }
     if (!known) this.sources.push(source);
     return this.locate(entry)!;
+  }
+
+  /** Modules installed above a loose extension aren't copied. Refuse rather than break it or load them live. */
+  private checkModules(files: Iterable<string>, root: string) {
+    if (inside(root, this.agentDir)) return;
+    for (const file of files) {
+      if (!statSync(file).isFile()) continue;
+      for (const [, name] of readFileSync(file, "utf8").matchAll(/(?:from|import|require)\s*\(?\s*["']((?:@[\w.-]+\/)?[\w-][\w.-]*)/g)) {
+        if (name.startsWith("@earendil-works/pi-")) continue;
+        let dir = dirname(file);
+        while (!existsSync(join(dir, "node_modules", name)) && dir !== dirname(dir)) dir = dirname(dir);
+        const found = join(dir, "node_modules", name);
+        if (existsSync(found) && !inside(found, root)) throw new Error(`Cannot package ${file}: ${name} is installed outside its folder, in ${found}`);
+      }
+    }
   }
 
   // npm installs share one large node_modules. Copy only what this package can import.
@@ -205,7 +227,7 @@ class Snapshot {
     const targets = new Map([...this.sources.map(({ from, to }) => [from, to] as const), ...this.aliases, [this.agentDir, this.agent] as const]);
     for (const [from, to] of [...targets]) if (inside(from, homedir())) targets.set("~" + from.slice(homedir().length), to);
     const names = [...targets.keys()].sort((a, b) => b.length - a.length).map(s => s.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"));
-    return text.replace(new RegExp(`(?<![\\w./~-])(${names.join("|")})(?![\\w.-])((?:/[^\\s"'\`,;:<>()|\\\\]*)?)`, "g"), (match, from, rest) => {
+    return text.replace(new RegExp(`${pathStart}(${names.join("|")})(?![\\w.-])((?:/[^\\s"'\`,;:<>()|\\\\]*)?)`, "g"), (match, from, rest) => {
       const to = targets.get(from)! + rest;
       // Don't break a path to something that wasn't copied. It is reported as still live.
       return !existsSync(to) && existsSync(expand(match, "/")) ? match : to;
@@ -213,7 +235,7 @@ class Snapshot {
   }
 
   livePaths(text: string) {
-    const paths = text.match(/(?<![\w./~-])~?\/[^\s"'`,;:<>()|\\]+/g) ?? [];
+    const paths = text.match(new RegExp(pathStart + "~?/[^\\s\"'`,;:<>()|\\\\]+", "g")) ?? [];
     return [...new Set(paths.map(path => path.replace(/[.\/]+$/, "")))].filter(path => {
       const full = expand(path, "/");
       return !system.test(full) && !inside(homedir(), full) && !inside(full, this.output) && existsSync(full);
@@ -235,6 +257,16 @@ function configNames(dirs: string[], names: string[]) {
   };
   for (const dir of dirs) visit(dir);
   return found;
+}
+
+/** Listing models loads every extension without starting a session, so a missing import shows up now rather than during the run. */
+function checkExtensions(agent: string) {
+  const host = getPackageDir();
+  const { status, stderr, error } = spawnSync(process.execPath, [join(host, readJson(join(host, "package.json")).bin.pi), "--list-models"], {
+    cwd: agent, encoding: "utf8", timeout: 60_000, maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1" },
+  });
+  if (error || status || stderr.includes("Failed to load extension")) throw new Error(`The packaged extensions don't load. Check that they load in Pi now.\n${error?.message ?? stderr.trim()}`);
 }
 
 export async function packageContext(args: string[]) {
@@ -341,11 +373,15 @@ export async function packageContext(args: string[]) {
       snapshot.warnings.push("Skills in ~/.agents/skills stay live. Pi always loads them from your home directory.");
     }
     const folders = await loadFolders(agentDir);
+    const newFolders: typeof folders = {};
     for (const key of ["rulesDir", "agentsDir"] as const) {
       const custom = folders[key], path = custom ?? defaultFolder(agentDir, key);
-      if (existsSync(path)) addText(custom ? snapshot.addData(path) : snapshot.addData(path, defaultFolder(agent, key)));
+      if (existsSync(path)) {
+        const to = custom ? snapshot.addData(path) : snapshot.addData(path, defaultFolder(agent, key));
+        addText(to);
+        if (custom) newFolders[key] = to;
       // Created later, it would start affecting the run. Point at a folder that never exists instead.
-      else if (custom) snapshot.aliases.set(path, join(output, "files", "missing-" + key));
+      } else if (custom) newFolders[key] = join(output, "files", "missing-" + key);
     }
 
     const top = readdirSync(agentDir).filter(name => statSync(join(agentDir, name), { throwIfNoEntry: false })?.isFile());
@@ -391,6 +427,7 @@ export async function packageContext(args: string[]) {
       catalog.presets = presets.filter(p => names.includes(p.name)).map(stored);
       writeFileSync(saved, JSON.stringify(catalog, null, 2) + "\n");
     }
+    if (Object.keys(newFolders).length) writeFileSync(join(agent, "pi-model-rules.json"), JSON.stringify(newFolders, null, 2) + "\n");
     for (const path of new Set(text)) {
       const data = readFileSync(path);
       if (!isUtf8(data) || data.includes(0)) continue;
@@ -406,6 +443,7 @@ export async function packageContext(args: string[]) {
     const cli = join(dirname(snapshot.locate(context.path)!), "bin", "pi-context.js");
     writeFileSync(join(output, "bin", "pi-context"), ["#!/bin/sh", `export PI_CODING_AGENT_DIR=${quote(agent)}`,
       `[ -n "$PI_PACKAGE_DIR" ] || export PI_PACKAGE_DIR=${quote(getPackageDir())}`, `exec node ${quote(cli)} "$@"`, ""].join("\n"), { mode: 0o755 });
+    checkExtensions(agent);
     const { sources, warnings } = snapshot;
     writeFileSync(join(output, manifestName), JSON.stringify({
       created: new Date().toISOString(), pi: VERSION, presets: names, sources: sources.map(s => ({ ...s, to: relative(output, s.to) })), settings: copied, warnings,

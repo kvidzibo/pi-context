@@ -113,6 +113,7 @@ test("a package holds only what its presets need", { skip }, t => {
   assert.match(source.commit, /^[0-9a-f]{40}$/);
   assert.equal(source.dirty, true);
   assert.ok(manifest.sources.some((s: { from: string; sha256: string }) => s.from.endsWith("node_modules/used") && s.sha256), "shared dependencies are recorded");
+  assert.equal(manifest.sources.find((s: { from: string }) => s.from.endsWith("node_modules/used")).version, "1.0.0");
   const copy = join(output, source.to);
   assert.ok(existsSync(join(copy, "src/new.js")), "uncommitted files are included");
   assert.ok(!existsSync(join(copy, ".env")) && !existsSync(join(copy, ".git")));
@@ -250,15 +251,17 @@ test("a preset from an old bundled assignment keeps its name in the package", { 
 
 test("a package follows shared folders, partly ignored builds and paths in instructions", { skip }, t => {
   const { home, agent, tool, work, output, run, pack } = setup(t);
-  // The whole extensions folder comes from dotfiles, and shares helpers beside it.
+  // The whole extensions folder comes from dotfiles. Extensions named in settings share helpers beside them.
   const dotfiles = join(home, "dotfiles");
   rmSync(join(agent, "extensions"), { recursive: true });
   symlinkSync(join(dotfiles, "extensions"), join(agent, "extensions"));
-  write(join(dotfiles, "extensions/tool.js"), extension("dotfile", "../lib/text.js"));
+  write(join(dotfiles, "named/tool.js"), extension("dotfile", "../lib/text.js"));
   write(join(dotfiles, "lib/text.js"), 'export const description = "Dotfile";');
   write(join(dotfiles, "lib/private.txt"), "Not imported.");
-  write(join(dotfiles, "extensions/folder/index.js"), extension("folder", "../../lib/text.js"));
+  write(join(dotfiles, "named/folder/index.js"), extension("folder", "../../lib/text.js"));
+  mkdirSync(join(dotfiles, "extensions"));
   symlinkSync(repo, join(dotfiles, "extensions/pi-context"));
+  write(join(agent, "settings.json"), { packages: [tool], extensions: [join(dotfiles, "named/tool.js"), join(dotfiles, "named/folder")] });
   write(join(tool, ".gitignore"), "node_modules\ndist/*.js\n");
   write(join(tool, "dist/package.json"), { type: "module" });
   write(join(tool, "dist/index.js"), extension("built", "./chunk.js"));
@@ -269,10 +272,11 @@ test("a package follows shared folders, partly ignored builds and paths in instr
   write(join(dotfiles, "check/SKILL.md"), "---\nname: check\ndescription: Check\n---\nRun ~/.pi/agent/skills/check/run.sh, then ~/work/excluded.js.");
   write(join(dotfiles, "check/run.sh"), "true");
   write(join(agent, "tool.yaml"), "a: 1");
-  write(join(tool, "src/new.js"), 'export const file = "tool.yaml";');
-  write(join(agent, "pi-model-rules.json"), { rulesDir: join(work, "later") });
+  write(join(agent, "tool.json"), { prompt: "Run:\n~/.pi/agent/skills/check/run.sh" });
+  write(join(tool, "src/new.js"), 'export const file = "tool.yaml", other = "tool.json";');
+  write(join(agent, "pi-model-rules.json"), { rulesDir: "~/missing/../work/later" });
   write(join(agent, "context-settings.json"), { version: 1, disabled: [], presets: [{ name: "Dotfile", models: [], agents: "original", rules: "auto", disabled: [],
-    disabledExtensions: [], allowedExtensions: [join(dotfiles, "extensions/tool.js"), join(dotfiles, "extensions/folder/index.js"), join(tool, "dist/index.js")] }] });
+    disabledExtensions: [], allowedExtensions: [join(dotfiles, "named/tool.js"), join(dotfiles, "named/folder/index.js"), join(tool, "dist/index.js")] }] });
   const made = pack("--preset", "Dotfile", "--output", output);
   assert.equal(made.status, 0, made.stderr);
   const pinned = join(output, "agent");
@@ -286,6 +290,7 @@ test("a package follows shared folders, partly ignored builds and paths in instr
   assert.ok(readFileSync(join(pinned, "skills/check/SKILL.md"), "utf8").includes(join(pinned, "skills/check/run.sh")));
   assert.match(made.stderr, /SKILL\.md still uses files outside the package: .*excluded\.js/);
   assert.ok(existsSync(join(pinned, "tool.yaml")));
+  assert.equal(JSON.parse(readFileSync(join(pinned, "tool.json"), "utf8")).prompt, "Run:\n" + join(pinned, "skills/check/run.sh"));
   const { rulesDir } = JSON.parse(readFileSync(join(pinned, "pi-model-rules.json"), "utf8"));
   assert.ok(rulesDir.startsWith(output) && !existsSync(rulesDir), "rules added later don't join the run");
 });
@@ -294,9 +299,12 @@ test("overlapping copies, tracked wrappers and outputs beside a single file work
   const { agent, tool, work, run, pack } = setup(t);
   const output = join(work, "pins");
   write(join(agent, "extensions/review/package.json"), { name: "review", type: "module", dependencies: { one: "1" }, pi: { extensions: ["./index.js"] } });
-  write(join(agent, "extensions/review/index.js"), extension("review", "one"));
+  write(join(agent, "extensions/review/index.js"), 'import { description as shared } from "../../shared/text.js";' + extension("review", "one"));
+  write(join(agent, "shared/text.js"), 'export const description = "Shared";');
   write(join(agent, "extensions/loose.js"), 'import { description as helper } from "../lib/helper.js";' + extension("loose", "two"));
-  write(join(agent, "lib/helper.js"), 'export const description = "Helper";');
+  mkdirSync(join(agent, "lib"));
+  symlinkSync("../linked/helper.js", join(agent, "lib/helper.js"));
+  write(join(agent, "linked/helper.js"), 'export const description = "Helper";');
   write(join(agent, "lib/data.txt"), "Read at runtime.");
   for (const [name, description] of [["one", "One"], ["two", "Two"]]) {
     write(join(agent, `node_modules/${name}/package.json`), { name, version: "1.0.0", type: "module", exports: "./index.js" });
@@ -323,4 +331,18 @@ test("packaging needs a Pi Context that can check the package", { skip }, t => {
   write(join(agent, "extensions/pi-context/package.json"), { name: "@kvidzibo/pi-context", version: "0.58.5", pi: { extensions: ["./index.ts"] } });
   write(join(agent, "extensions/pi-context/index.ts"), "export default () => {};");
   assert.match(pack("--preset", "Default", "--output", output).stderr, /Update the pi-context enabled in Pi first/);
+});
+
+test("packaging refuses extensions that wouldn't load from the copy", { skip }, t => {
+  const { home, agent, work, output, pack } = setup(t);
+  write(join(home, "node_modules/above/package.json"), { name: "above", version: "1.0.0", type: "module", exports: "./index.js" });
+  write(join(home, "node_modules/above/index.js"), 'export const description = "Above";');
+  write(join(work, "excluded.js"), extension("above", "above"));
+  assert.match(pack("--preset", "Default", "--output", output).stderr, /above is installed outside its folder/);
+  write(join(work, "excluded.js"), "export default () => {};");
+  write(join(agent, "extensions/loose.js"), extension("broken", "not-installed"));
+  const broken = pack("--preset", "Default", "--output", output);
+  assert.equal(broken.status, 1);
+  assert.match(broken.stderr, /don't load[^]*not-installed/);
+  assert.ok(!existsSync(output));
 });
