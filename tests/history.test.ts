@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { branches, filterStartup, flatten, type StartupMessage } from "../src/startup.ts";
-import { contextHistory as history, contextParts, type Origin } from "../src/history.ts";
+import { contextHistory as history, contextParts, HISTORY_LIMIT, logChange, logDirectory, type Origin } from "../src/history.ts";
 
 type Messages = Parameters<typeof contextParts>[0];
 const system = (sections: Record<string, string | null>, tools: string[] = []) => ({
@@ -19,8 +19,13 @@ const contextHistory = (agentDir: string) => {
 
 async function setup(t: test.TestContext) {
   const agentDir = await mkdtemp(join(tmpdir(), "pi-history-"));
-  t.after(() => rm(agentDir, { recursive: true, force: true }));
-  const directory = join(agentDir, "context-log");
+  const saved = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = join(agentDir, "state");
+  t.after(() => {
+    if (saved === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = saved;
+    return rm(agentDir, { recursive: true, force: true });
+  });
+  const directory = logDirectory(agentDir);
   const origin = { model: "test/a", preset: "Lean", mode: "tui", session: "one", cwd: "/work/a" };
   const files = async () => (await readdir(directory, { recursive: true })).filter(name => name.includes(".")).sort();
   // Ordered by model, then by change.
@@ -107,6 +112,7 @@ test("retries after a failure and records removal of the last part", async t => 
   const { agentDir, directory, origin, log } = await setup(t);
   const record = contextHistory(agentDir);
   const rules = system({ rules: "Only" });
+  await mkdir(dirname(directory), { recursive: true });
   await writeFile(directory, "blocked");
   await assert.rejects(record([rules], origin));
   await rm(directory);
@@ -196,6 +202,54 @@ test("masks escaped Windows temporary paths in tool schemas", async t => {
   };
   assert.equal(tool("run-123"), tool("run-456"));
   assert.match(tool("run-123"), /Temp\\\\\*\\\\log/);
+});
+
+test("keeps the newest changes of each history", async t => {
+  const { directory, origin, files, log } = await setup(t);
+  for (let i = 1; i <= HISTORY_LIMIT + 2; i++) await logChange(directory, origin, { rules: String(i) });
+  await logChange(directory, { ...origin, model: "test/b" }, { rules: "Other" });
+  const entries = await log();
+  assert.equal((await files()).length, HISTORY_LIMIT + 1);
+  assert.deepEqual([entries[0], entries[HISTORY_LIMIT - 1], entries[HISTORY_LIMIT]].map(e => e.context.rules),
+    ["3", String(HISTORY_LIMIT + 2), "Other"]);
+  await logChange(directory, origin, { rules: String(HISTORY_LIMIT + 2) });
+  assert.equal((await files()).length, HISTORY_LIMIT + 1, "the latest is still compared");
+});
+
+test("agent directories have separate logs under the state directory", async t => {
+  const { agentDir, directory } = await setup(t);
+  assert.equal(dirname(directory), join(agentDir, "state", "pi-context", "context-log"));
+  assert.notEqual(logDirectory(join(agentDir, "a", "agent")), logDirectory(join(agentDir, "b", "agent")));
+  const fallback = join(homedir(), ".local", "state", "pi-context", "context-log");
+  for (const value of ["", "relative"]) {
+    process.env.XDG_STATE_HOME = value;
+    assert.equal(dirname(logDirectory(agentDir)), fallback);
+  }
+});
+
+test("moves the old log once and keeps entries from sessions running the old version", async t => {
+  const { agentDir, directory, origin, log } = await setup(t);
+  const old = join(agentDir, "context-log");
+  const rules = async () => (await log()).map(e => e.context.rules);
+  await logChange(old, origin, { rules: "One" });
+  await logChange(old, origin, { rules: "Two" });
+  await Promise.all(Array.from({ length: 8 }, () => contextHistory(agentDir)([system({ rules: "Two" })], origin)));
+  assert.deepEqual(await rules(), ["One", "Two"]);
+  assert.ok((await lstat(old)).isSymbolicLink());
+  assert.equal((await stat(dirname(directory))).mode & 0o777, 0o700);
+  assert.equal((await stat(directory)).mode & 0o777, 0o700);
+
+  // An old session keeps using its own path.
+  await logChange(old, origin, { rules: "Three" });
+  await contextHistory(agentDir)([system({ rules: "Four" })], origin);
+  assert.deepEqual(await rules(), ["One", "Two", "Three", "Four"]);
+
+  // An old session can recreate the folder before the link exists.
+  await rm(old);
+  await logChange(old, origin, { rules: "Five" });
+  await contextHistory(agentDir)([system({ rules: "Six" })], origin);
+  assert.deepEqual(await rules(), ["One", "Two", "Three", "Four", "Five", "Six"]);
+  assert.ok((await lstat(old)).isSymbolicLink());
 });
 
 test("reordering sections is a change", async t => {

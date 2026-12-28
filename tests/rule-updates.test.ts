@@ -31,7 +31,7 @@ test("rule-file edits keep an open session's prompt until reload, compaction or 
     const settingsManager = SettingsManager.inMemory({ compaction: { keepRecentTokens: 1 } });
     const resourceLoader = new DefaultResourceLoader({ cwd, agentDir: dir, settingsManager, noExtensions: true, noSkills: true,
       extensionFactories: [pi => {
-        withLaunchEnv({}, () => { startupControls(pi, path, dir); });
+        withLaunchEnv({ XDG_STATE_HOME: join(dir, "state") }, () => { startupControls(pi, path, dir); });
         pi.on("session_before_compact", ({ preparation: { firstKeptEntryId, tokensBefore } }) =>
           ({ compaction: { summary: "Summary", firstKeptEntryId, tokensBefore } }));
       }] });

@@ -46,7 +46,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   const requests: string[] = [];
   let confirm = true;
   const events = createEventBus();
-  withLaunchEnv({ PI_CODING_AGENT_DIR: agentDir, ...launch }, () => contextInspector({
+  withLaunchEnv({ PI_CODING_AGENT_DIR: agentDir, XDG_STATE_HOME: join(agentDir, "state"), ...launch }, () => contextInspector({
     events,
     on(name: string, handler: (event: any, ctx: any) => unknown) { handlers.set(name, [...(handlers.get(name) ?? []), handler]); },
     getActiveTools: () => tools.map(tool => tool.name), getAllTools: () => tools, getCommands: () => commands,
@@ -2149,9 +2149,11 @@ test("shutdown cancels a pending first-request recount before it projects with a
   assert.equal(loads, 2);
 });
 
+const contextLog = (dir: string) => join(dir, "state", "pi-context", "context-log");
+
 async function logEntries(dir: string) {
-  const names = (await readdir(join(dir, "context-log"), { recursive: true })).filter(name => name.endsWith(".json"));
-  return Promise.all(names.map(async name => JSON.parse(await readFile(join(dir, "context-log", name), "utf8"))));
+  const names = (await readdir(contextLog(dir), { recursive: true })).filter(name => name.endsWith(".json"));
+  return Promise.all(names.map(async name => JSON.parse(await readFile(join(contextLog(dir), name), "utf8"))));
 }
 
 async function changeLog(dir: string) {
@@ -2207,8 +2209,8 @@ test("the change log records filtered context, and a log failure never blocks re
   assert.deepEqual(entry, { event: "first", model: "test/model", preset: "Lean", mode: "tui", session: "session", cwd: tmpdir(),
     changes: [{ part: "base prompt", added: ["Keep"], removed: [] }], context: { "base prompt": "Keep" } });
 
-  await rm(join(dir, "context-log"), { recursive: true });
-  await writeFile(join(dir, "context-log"), "not a folder");
+  await rm(contextLog(dir), { recursive: true });
+  await writeFile(contextLog(dir), "not a folder");
   const failing = setup(dir);
   await failing.emit("session_start");
   await failing.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: {} });

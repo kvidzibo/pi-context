@@ -18,15 +18,17 @@ At each turn's end, a display-only transcript entry lists saved paths. These ent
 
 ## Context change log
 
-To see when a model’s instructions or tools changed, read the numbered JSON files in `$PI_CODING_AGENT_DIR/context-log/` (normally `~/.pi/agent/context-log/`). Logging is automatic in every mode. Each model, preset and mode combination has its own folder. Pi-review workers also split history by the review type supplied at launch (`variant`: `review:code` or `review:files`). Each type starts with its own baseline, so switching between them is not a change.
+To see when a model’s instructions or tools changed, read the numbered JSON files in `$XDG_STATE_HOME/pi-context/context-log/` (normally `~/.local/state/pi-context/context-log/`). Logging is automatic in every mode. Each agent directory has its own folder, such as `agent-1a2b3c4d`, so pinned setups stay separate. Inside it, each model, preset and mode combination has its own folder, which keeps the latest 100 changes. Pi-review workers also split history by the review type supplied at launch (`variant`: `review:code` or `review:files`). Each type starts with its own baseline, so switching between them is not a change.
 
 A file is added when a session’s first request differs from the latest file, or when its context changes later, whatever the cause: preset edits, rule files, the global AGENTS.md, extensions or Pi updates. A session already running with older context adds nothing until its own context changes.
 
 Each file has the time, model, preset, mode, session ID, working directory, the full `context`, and `changes`: the added and removed lines per prompt section or tool. `event` is `first` for a new combination, then `changed`. A changed part with no added or removed lines was reordered or differs only in blank lines. `part order` lists sections or tools that moved relative to each other. To list changes for one model:
 
 ```bash
-jq -r 'select(.model == "provider/id" and .event == "changed") | [.time, .preset, .variant, .session, ([.changes[].part] | join(", "))] | @tsv' ~/.pi/agent/context-log/*/*.json | sort
+jq -r 'select(.model == "provider/id" and .event == "changed") | [.time, .preset, .variant, .session, ([.changes[].part] | join(", "))] | @tsv' ~/.local/state/pi-context/context-log/*/*/*.json | sort
 ```
+
+Earlier versions kept the log in `$PI_CODING_AGENT_DIR/context-log/`. It is moved the next time a session checks its context. A link stays there so that sessions still running an earlier version write to the new location. Remove the link once none are left.
 
 The log reflects context after preset exclusions and description overrides. It leaves out conversation and extension messages, project instruction files outside the agent directory, working directories, names directly inside the temporary directory (shown as `/tmp/*`) and launch time budgets, since these vary without the setup changing. A prompt forced by another extension is logged as is, including any project text it contains. If another extension rewrites the project instructions section, or a prompt containing them arrives as plain text, that part is omitted. Changes made by extensions loaded after pi-context are not visible.
 

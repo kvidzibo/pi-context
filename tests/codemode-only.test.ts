@@ -23,6 +23,7 @@ async function offline(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), "pi-codemode-only-"));
   const previous = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = dir;
+  process.env.XDG_STATE_HOME = join(dir, "state");
   t.after(async () => {
     if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previous;
     await rm(dir, { recursive: true, force: true });
