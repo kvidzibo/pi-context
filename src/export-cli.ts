@@ -95,6 +95,9 @@ export async function exportContext(args: string[], extensionFactories: InlineEx
     resourceLoaderOptions: { eventBus: events, noExtensions: true, additionalExtensionPaths, extensionFactories } });
   const { modelRuntime, resourceLoader } = services;
   try {
+    // Registering a provider starts a refresh Pi doesn't await. It can supersede the one Pi does await,
+    // leaving models or auth unloaded. Refresh again before selecting a model.
+    await modelRuntime.refresh({ allowNetwork: false });
     const selected = ref && modelRuntime.getModel(ref[1], ref[2]);
     if (ref && !selected) throw new Error("Unknown model: " + model);
     const { session, modelFallbackMessage } = await createAgentSessionFromServices({
