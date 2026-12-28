@@ -1,5 +1,4 @@
 - **Isolated UI sessions**: Use isolated sessions for UI testing. <!-- id:isolated-ui-sessions -->
-- **Android resource management**: Use `android-local build` and `android-local test` for local Android work when available. Always try wireless ADB. <!-- id:android-resource-management -->
 - **Project Python environments**: Use project-local Python environments. <!-- id:project-python-environments -->
 - **Workspace boundaries**: Stay within the approved workspace. Ask before changing user settings or installing persistent services. <!-- id:workspace-boundaries -->
 - **Protect concurrent work**: Inspect unexpected file changes. Preserve others' work. <!-- id:protect-concurrent-work -->

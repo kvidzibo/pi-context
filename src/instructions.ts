@@ -196,9 +196,11 @@ export function selectedRules(ids: string[] = []) {
   return selected;
 }
 
+// Older independent presets can still list each retired rule once. They render no text.
+const retiredRules = ["communication/suggest-pinote-follow-ups", "environment/android-resource-management"];
+
 export function validBundledRules(ids: unknown) {
   if (!Array.isArray(ids)) return false;
-  // Older independent presets can still list this retired rule once. It renders no text.
-  const retired = ids.includes("communication/suggest-pinote-follow-ups") ? 1 : 0;
+  const retired = retiredRules.filter(id => ids.includes(id)).length;
   return selectedRules(ids).size + retired === expandRuleIds(ids).length;
 }
