@@ -82,9 +82,9 @@ Every Pi process that inherits `PI_CODING_AGENT_DIR` uses the copies. The comman
 
 Paths to copied files are updated in settings and instructions, so their text can differ slightly from your live setup.
 
-- **Not frozen:** project files, sessions already running, anything in `~/.agents/skills`, and files an extension's code reaches by a fixed path. The command warns about the fixed paths it finds in settings, instructions and extension entry points.
+- **Not frozen:** project files, sessions already running, anything in `~/.agents/skills`, and files an extension's code reaches by a fixed path. The command warns about the fixed paths it finds in settings, instructions and extension entry points, and about files it may have missed.
 - **Pi isn't copied.** If its version changes, Pi Context stops Pi at startup. Make a new package.
-- **Launching a preset that isn't in the package fails**, because its extensions may be missing. That includes `Default`, unless it assigns a packaged preset to the model. A plain `pi` session still starts, with only the packaged extensions.
+- **Launching a preset that isn't in the package fails**, because its extensions may be missing. That includes `Default`, unless it assigns a packaged preset to the model, and exports of bundled templates. A plain `pi` session still starts, with only the packaged extensions.
 - **Use `DIR/bin/pi-context`** for `launch` and `export`. It always uses this package. The `pi-context` on PATH is still the live version.
 - **Keep packages private.** They contain settings that may hold API keys, and work only on this machine at this path.
 

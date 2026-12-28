@@ -14,7 +14,7 @@ import { localPresets, namedPreset, readCatalog } from "./catalog.ts";
 import { isContext } from "./cli.ts";
 import { defaultFolder, loadFolders } from "./config.ts";
 import { stored } from "./links.ts";
-import { manifestName, requirePackagedDefault } from "./pinned.ts";
+import { manifestName, requirePackaged } from "./pinned.ts";
 import { extensionAllowed, real } from "./reload.ts";
 import { builtinExtensions } from "./toggle.ts";
 
@@ -60,7 +60,7 @@ function importedFiles(entry: string, found = new Set<string>()) {
   if (found.has(entry) || !statSync(entry).isFile()) return found;
   found.add(entry);
   importedFiles(realpathSync(entry), found);
-  for (const path of imports(entry).filter(path => /^\.\.?\//.test(path))) {
+  for (const path of imports(entry).filter(path => /^\.\.?\//.test(path) && !basename(path).startsWith(".env"))) {
     const base = resolve(dirname(entry), path);
     const file = [base, base + ".ts", base + ".js", base.replace(/\.js$/, ".ts"), join(base, "index.ts"), join(base, "index.js")]
       .find(file => statSync(file, { throwIfNoEntry: false })?.isFile());
@@ -133,15 +133,15 @@ class Snapshot {
     }
   }
 
-  private place(from: string) {
+  private place(from: string, name = basename(from)) {
     // Keep npm and Git installs in place, so node_modules lookups and saved preset paths still work.
     // Keep names too, since prompt commands and skills can be named after them.
     return inside(from, this.agentDir) ? join(this.agent, relative(this.agentDir, from))
-      : join(this.output, "files", String(this.sources.length + 1), basename(from));
+      : join(this.output, "files", String(this.sources.length + 1), name);
   }
 
   /** Copies one file or folder as is. */
-  addData(path: string, to = this.place(realpathSync(path))) {
+  addData(path: string, to = this.place(realpathSync(path), basename(path))) {
     const from = realpathSync(path);
     const hash = createHash("sha256");
     this.copy(from, to, hash);
@@ -160,6 +160,9 @@ class Snapshot {
     const imported = importedFiles(entry);
     const files = new Set(own ? [folder, ...imported] : imported);
     const root = loose ? commonFolder(files, this.agentDir) : folder;
+    if (loose && !own && [...imported].some(file => statSync(file).isFile() && /import\.meta\.|__dirname|import\(\s*[^"'\s]/.test(readFileSync(file, "utf8")))) {
+      this.warnings.push(`${entry} may use files beside it at runtime. Only the files it imports by name are copied. Give it its own folder with a package.json to copy everything.`);
+    }
     if (loose || tracked) this.checkModules(imported, root);
     // Keep helpers shared with the package's neighbours, such as ../../lib/format.ts.
     if (!loose && inside(root, this.agentDir)) for (const file of files) if (!inside(file, root) && inside(file, this.agentDir)) this.copy(file, this.place(file));
@@ -173,6 +176,9 @@ class Snapshot {
       const modules = (path: string) => basename(path) === "node_modules";
       const built = [...imported].filter(file => !modules(file) && ignored.some(path => inside(file, path)));
       const wanted = ignored.filter(path => modules(path) || built.some(file => inside(file, path) || (dirname(file) !== root && inside(path, dirname(file)))));
+      const folders = new Set([...imported].filter(file => !modules(file)).map(file => dirname(file)).filter(dir => dir !== root));
+      const left = ignored.filter(path => !wanted.includes(path) && [...folders].some(dir => inside(path, dir)));
+      if (left.length) this.warnings.push(`${root} has ignored files beside its code, which aren't copied: ${left.map(path => relative(root, path)).join(", ")}`);
       for (const file of [...known ? [] : list("--cached", "--others"), ...wanted]) files.add(resolve(file));
       source.commit = git(root, "rev-parse", "HEAD").trim();
       source.dirty = !!git(root, "status", "--porcelain").trim();
@@ -193,7 +199,7 @@ class Snapshot {
 
   /** Modules installed above a loose extension or checkout aren't copied. Refuse rather than break it or load them live. */
   private checkModules(files: Iterable<string>, root: string) {
-    if (inside(root, this.agentDir)) return;
+    const copied = inside(root, this.agentDir) ? this.agentDir : root;
     for (const file of files) {
       if (!statSync(file).isFile()) continue;
       for (const path of imports(file)) {
@@ -202,7 +208,7 @@ class Snapshot {
         let dir = dirname(file);
         while (!existsSync(join(dir, "node_modules", name)) && dir !== dirname(dir)) dir = dirname(dir);
         const found = join(dir, "node_modules", name);
-        if (existsSync(found) && !inside(found, root)) throw new Error(`Cannot package ${file}: ${name} is installed outside its folder, in ${found}`);
+        if (existsSync(found) && !inside(found, copied)) throw new Error(`Cannot package ${file}: ${name} is installed outside its folder, in ${found}`);
       }
     }
   }
@@ -319,7 +325,7 @@ export async function packageContext(args: string[]) {
   const presets = localPresets(await readCatalog(join(agentDir, "context-settings.json"), agentDir));
   const selected = names.map(name => namedPreset(presets, name));
   const everything = selected.includes(undefined);
-  if (everything) requirePackagedDefault(agentDir);
+  if (everything) requirePackaged(agentDir);
   for (const preset of everything ? presets : selected) {
     // Pi Context doesn't follow these links, so a preset can't gain an extension. Its copy must not either.
     const link = preset?.allowedExtensions?.find(path => real(path) !== path);
@@ -358,6 +364,12 @@ export async function packageContext(args: string[]) {
     mkdirSync(agent, { mode: 0o700 });
     snapshot.aliases.set(configured, agent);
     for (const { path } of needed) snapshot.aliases.set(path, snapshot.addCode(path));
+
+    // Presets can turn an extension off by an older path that now links to it.
+    for (const path of presets.flatMap(p => p.disabledExtensions)) {
+      const copy = existsSync(path) && real(path) !== path ? snapshot.locate(path) : undefined;
+      if (copy) snapshot.aliases.set(path, copy);
+    }
 
     // Extensions without a package.json can import modules installed here.
     const modules = join(agentDir, "node_modules");

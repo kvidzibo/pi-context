@@ -9,10 +9,12 @@ function readPackage(agentDir: string): { path: string; pi: string; presets: str
   return existsSync(path) ? { ...JSON.parse(readFileSync(path, "utf8")), path } : undefined;
 }
 
-// Default can assign any preset and use any extension, so a package made for other presets can't provide it.
-export function requirePackagedDefault(agentDir: string) {
+// Other presets, including Default and bundled ones, can use extensions that weren't copied. A package made with Default has them all.
+export function requirePackaged(agentDir: string, name = "Default") {
   const made = readPackage(agentDir);
-  if (made && !made.presets.includes("Default")) throw new Error(`Default isn't in this package. Create one with --preset Default: ${dirname(made.path)}`);
+  if (made && !made.presets.includes("Default") && !made.presets.includes(name)) {
+    throw new Error(`${name} isn't in this package. Create one with --preset ${JSON.stringify(name)}: ${dirname(made.path)}`);
+  }
 }
 
 // Pi itself isn't in the package. Stop instead of running it with another version.

@@ -29,7 +29,7 @@ function setup(t: TestContext) {
   // A checkout with uncommitted work, an ignored secret, an installed dependency and its own settings file.
   const tool = join(work, "tool");
   write(join(tool, "package.json"), { name: "tool", version: "1.2.3", type: "module", pi: { extensions: ["./index.js"] } });
-  write(join(tool, "index.js"), '// "tool.json" "./.env"\n' + extension("lookup", "./src/text.js"));
+  write(join(tool, "index.js"), '// "tool.json" import "./.env"\n' + extension("lookup", "./src/text.js"));
   write(join(tool, "src/text.js"), 'export { description } from "dep";');
   write(join(tool, ".gitignore"), "node_modules\n.env\n");
   write(join(tool, ".env"), "SECRET=1");
@@ -135,6 +135,7 @@ test("a package holds only what its presets need", { skip }, t => {
     assert.equal(result.status, 1);
     assert.match(result.stderr, /Default isn't in this package/);
   }
+  assert.match(run(join(output, "bin/pi-context"), pinned, "export", "--preset", "Bundled · Worker").stderr, /Bundled · Worker isn't in this package/);
 });
 
 test("a package can hold several presets, or everything with Default", { skip }, t => {
@@ -345,6 +346,8 @@ test("packaging refuses extensions that wouldn't load from the copy", { skip }, 
   write(join(tool, "index.js"), extension("above", "above"));
   assert.match(pack("--preset", "Default", "--output", output).stderr, /above is installed outside its folder/);
   write(join(tool, "index.js"), "export default () => {};");
+  write(join(agent, "extensions/loose.js"), extension("above", "above"));
+  assert.match(pack("--preset", "Default", "--output", output).stderr, /above is installed outside its folder/);
   write(join(agent, "extensions/loose.js"), extension("broken", "not-installed"));
   const broken = pack("--preset", "Default", "--output", output);
   assert.equal(broken.status, 1);
@@ -362,13 +365,14 @@ test("a package enables only the same resources and keeps their names", { skip }
   write(join(work, "more/on.js"), "export default () => {};");
   write(join(work, "more/off.js"), throwing);
   write(join(work, "more/package.json"), { name: "more", type: "module", pi: { extensions: ["./on.js", "./off.js"] } });
-  write(join(agent, "settings.json"), { packages: [tool], extensions: [join(work, "more"), "-../../work/more/off.js"], prompts: [join(work, "prompts/go.md")] });
+  write(join(agent, "settings.json"), { packages: [tool], extensions: [join(work, "more"), "-../../work/more/off.js"], prompts: [join(work, "prompts/run.md")] });
+  symlinkSync("go.md", join(work, "prompts/run.md"));
   write(join(agent, "context-settings.json"), { version: 1, disabled: [], presets: [{ name: "Some", models: [], agents: "original", rules: "auto", disabled: [],
     disabledExtensions: [], allowedExtensions: [join(tool, "index.js"), join(work, "more/on.js")] }] });
   const made = pack("--preset", "Some", "--output", output);
   assert.equal(made.status, 0, made.stderr);
   const settings = JSON.parse(readFileSync(join(output, "agent/settings.json"), "utf8"));
-  assert.ok(settings.prompts[0].endsWith("/go.md"), "the prompt is still /go");
+  assert.ok(settings.prompts[0].endsWith("/run.md"), "the prompt is still /run");
   const repackaged = run(join(output, "bin/pi-context"), join(output, "agent"), "package", "--preset", "Default", "--output", join(home, "again"));
   assert.match(repackaged.stderr, /Default isn't in this package/);
 
@@ -376,4 +380,21 @@ test("a package enables only the same resources and keeps their names", { skip }
   rmSync(join(work, "more/on.js"));
   symlinkSync(join(work, "excluded.js"), join(work, "more/on.js"));
   assert.match(pack("--preset", "Some", "--output", join(home, "linked")).stderr, /now links to another file/);
+});
+
+test("a package keeps extensions disabled by an old linked path, and reports files it may miss", { skip }, t => {
+  const { agent, tool, work, output, run, pack } = setup(t);
+  symlinkSync("excluded.js", join(work, "old.js"));
+  write(join(work, "excluded.js"), 'import { readFileSync } from "node:fs"; export default pi => pi.on("input", () => readFileSync(import.meta.dirname + "/x.md"));');
+  write(join(tool, ".gitignore"), "node_modules\n.env\n*.wasm\n");
+  write(join(tool, "src/data.wasm"), "x");
+  write(join(agent, "context-settings.json"), { version: 1, disabled: [], presets: [{ name: "Off", models: [], agents: "original", rules: "auto", disabled: [],
+    disabledExtensions: [join(work, "old.js")] }] });
+  const made = pack("--preset", "Default", "--preset", "Off", "--output", output);
+  assert.equal(made.status, 0, made.stderr);
+  assert.match(made.stderr, /excluded\.js may use files beside it/);
+  assert.match(made.stderr, /ignored files beside its code, which aren't copied: src\/data\.wasm/);
+  const launch = run(join(output, "bin/pi-context"), join(output, "agent"), "launch", "--preset", "Off", "--model", "test/base");
+  assert.equal(launch.status, 0, launch.stderr);
+  assert.ok(!launch.stdout.includes("excluded.js") && launch.stdout.includes("loose.js"), launch.stdout);
 });

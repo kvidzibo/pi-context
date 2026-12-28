@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 import { DefaultPackageManager, SettingsManager, type ExtensionAPI, type ResolvedResource } from "@earendil-works/pi-coding-agent";
 import { launchPreset, presetNames } from "./catalog.ts";
 import { bundledChoices, withCurrentLibrary } from "./instructions.ts";
-import { requirePackagedDefault } from "./pinned.ts";
+import { requirePackaged } from "./pinned.ts";
 import type { Preset } from "./preferences.ts";
 import { extensionAllowed, real, selfPaths } from "./reload.ts";
 import { builtinExtensions } from "./toggle.ts";
@@ -67,7 +67,7 @@ export async function launchPlan({ preset: name, model, cwd, providerExtensions 
     throw new Error("--provider-extension requires a provider-only preset and a provider/id model.");
   }
   if (!preset) {
-    requirePackagedDefault(agentDir);
+    requirePackaged(agentDir);
     return;
   }
   const result: LaunchPlan = {
