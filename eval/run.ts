@@ -113,11 +113,11 @@ async function session(root: string, extension: string, setup: Setup, limit: num
   return { status: child.killed ? "timeout" as const : code, seconds: Math.round((Date.now() - start) / 1000) };
 }
 
-function currentSetup(ref: string, limits: number[]): Setup {
+function currentSetup(ref: string, limits: number[], model = astra): Setup {
   const harness = createHash("sha256");
   for (const file of ["eval/cases.ts", "eval/measure.ts", "eval/run.ts", "package-lock.json"]) harness.update(read(join(repo, file)));
   const pi = readdirSync(join(agent, "install/releases")).sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1)!;
-  return { extension: git(repo, "rev-parse", ref + "^{commit}").trim(), pi, ...astra, harness: harness.digest("hex"), limits };
+  return { extension: git(repo, "rev-parse", ref + "^{commit}").trim(), pi, ...model, harness: harness.digest("hex"), limits };
 }
 
 function unpackExtension(out: string, commit: string) {
@@ -129,34 +129,44 @@ function unpackExtension(out: string, commit: string) {
   return dir;
 }
 
-// Real Pi and extension with a scripted local model: does each limit reach Codemode?
-async function dry(limits: number[], ref: string) {
+// Real Pi, extension and scheduler with a scripted local model: does each limit
+// reach Codemode, and does a failed run resume without repeating sessions?
+async function dry(limits: number[], ref?: string) {
   const out = mkdtempSync(join(tmpdir(), "pi-context-dry-"));
+  let started = 0;
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
     const done = JSON.parse(body).messages.some((message: { role: string }) => message.role === "tool");
+    if (!done && ++started === 1) {
+      response.writeHead(400).end("{}");
+      return;
+    }
     const delta = done ? { content: "done" } : { tool_calls: [{ index: 0, id: "call", type: "function",
-      function: { name: "codemode", arguments: JSON.stringify({ code: 'text("word ".repeat(20000));' }) } }] };
+      function: { name: "codemode", arguments: JSON.stringify({ code: `text("word ".repeat(${Math.max(...limits) * 2}));` }) } }] };
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.end(`data: ${JSON.stringify({ id: "x", choices: [{ index: 0, delta, finish_reason: done ? "stop" : "tool_calls" }] })}\n\ndata: [DONE]\n\n`);
   }).listen(0, "127.0.0.1");
+  const check = (name: string, ok: boolean) => {
+    console.log(name, ok ? "ok" : "BROKEN");
+    if (!ok) process.exitCode = 1;
+  };
   try {
     await new Promise(ready => server.once("listening", ready));
-    const extension = unpackExtension(out, currentSetup(ref, limits).extension);
-    const setup = { ...currentSetup(ref, limits), model: "stub/stub", thinking: "off" };
+    const provider = { providers: { stub: { api: "openai-completions", apiKey: "none",
+      baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, models: [{ id: "stub" }] } } };
+    const run = (limits: number[]) => live(out, limits, ["trace"], 1, 1, ref, { model: "stub/stub", thinking: "off" }, provider);
+    const saved = () => globSync("runs/*/run.json", { cwd: out }).length;
+    check("a failed session is not saved", !await run(limits) && saved() === limits.length - 1);
+    check("a rerun only repeats that session", await run(limits) && saved() === limits.length && started === limits.length + 1);
+    check("a finished run starts nothing", await run(limits) && started === limits.length + 1);
+    check("other limits are refused", await run([...limits, 1]).then(() => false, () => true));
     const shown = new Set<number>();
     for (const limit of limits) {
-      const root = join(out, String(limit));
-      prepare(cases.trace, join(root, "work"));
-      await session(root, extension, setup, limit, "Go", { providers: { stub: { api: "openai-completions", apiKey: "none",
-        baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, models: [{ id: "stub" }] } } });
-      const entries = transcript(root), result = entries.find(entry => entry.message?.role === "toolResult")?.message;
+      const entries = transcript(join(out, "runs", `trace-1-${limit}`)), result = entries.find(entry => entry.message?.role === "toolResult")?.message;
       const size = Array.isArray(result?.content) ? result.content.reduce((sum, block) => sum + (block.text?.length ?? 0), 0) / 4 : 0;
-      const ok = measure(entries).cut === 1 && size >= limit && size < limit + 100 && !shown.has(size);
+      check(`${limit}: ${Math.round(size)} tokens shown`, measure(entries).cut === 1 && size >= limit && size < limit + 100 && !shown.has(size));
       shown.add(size);
-      console.log(`${limit}: ${Math.round(size)} tokens shown`, ok ? "ok" : "BROKEN\n" + read(join(root, "errors.log")));
-      if (!ok) process.exitCode = 1;
     }
   } finally {
     server.close();
@@ -164,23 +174,26 @@ async function dry(limits: number[], ref: string) {
   }
 }
 
-async function live(out: string, limits: number[], names: string[], reps: number, cap: number, ref: string) {
+async function live(out: string, limits: number[], names: string[], reps: number, cap: number, ref?: string, model = astra, provider?: object) {
   const file = join(out, "setup.json");
   if (!existsSync(file)) {
     if (readdirSync(out).length) throw new Error(out + " is not empty. Choose another --out.");
-    save(file, currentSetup(ref, limits));
+    save(file, currentSetup(ref ?? "HEAD", limits, model));
   }
   const setup: Setup = JSON.parse(read(file));
-  if (!isDeepStrictEqual(setup, currentSetup(setup.extension, limits))) throw new Error("Pi, the eval or its limits changed since this run started. Choose another --out.");
+  if (!isDeepStrictEqual(setup, currentSetup(ref ?? setup.extension, limits, model))) throw new Error("Pi, the eval, its limits or --ref changed since this run started. Choose another --out.");
   const extension = unpackExtension(out, setup.extension);
   const groups = Array.from({ length: reps }, (_, i) => i + 1).flatMap(rep => names.map(name => ({ name, rep })));
+  // Read transcripts only once their session has ended: it can still change them.
+  let cost = spent(out), ok = true;
   // All limits run side by side, so provider load affects each the same.
   const lane = async () => {
     for (let group = groups.shift(); group; group = groups.shift()) {
-      const { name, rep } = group, cost = spent(out);
+      const { name, rep } = group;
       if (cost >= cap) {
         console.log(`Stopped at $${cost.toFixed(2)}. Rerun with a higher --cap to continue.`);
         groups.length = 0;
+        ok = false;
         return;
       }
       await Promise.all(limits.map(async limit => {
@@ -189,11 +202,13 @@ async function live(out: string, limits: number[], names: string[], reps: number
         // Keep an interrupted session: its cost still counts toward the cap.
         if (existsSync(root)) renameSync(root, `${root}-interrupted-${Date.now()}`);
         prepare(cases[name], join(root, "work"));
-        const result = await session(root, extension, setup, limit, cases[name].prompt);
-        if (incomplete(result.status, transcript(root))) {
+        const result = await session(root, extension, setup, limit, cases[name].prompt, provider);
+        const entries = transcript(root);
+        cost += measure(entries).cost;
+        if (incomplete(result.status, entries)) {
           console.log(`${name} ${rep} ${limit} failed, so no more sessions start. See ${root}/errors.log, then rerun to continue.`);
           groups.length = 0;
-          process.exitCode = 1;
+          ok = false;
           return;
         }
         save(join(root, "run.json"), { case: name, rep, limit, ...result } satisfies Run);
@@ -202,6 +217,7 @@ async function live(out: string, limits: number[], names: string[], reps: number
     }
   };
   await Promise.all([lane(), lane()]);
+  return ok;
 }
 
 function score(out: string) {
@@ -236,7 +252,7 @@ function score(out: string) {
 }
 
 const { positionals: [mode], values } = parseArgs({ allowPositionals: true, options: {
-  out: { type: "string" }, ref: { type: "string", default: "HEAD" }, limits: { type: "string", default: "3000,5000,10000" },
+  out: { type: "string" }, ref: { type: "string" }, limits: { type: "string", default: "3000,5000,10000" },
   cases: { type: "string", default: Object.keys(cases).join() }, reps: { type: "string", default: "3" }, cap: { type: "string", default: "12" },
 } });
 const limits = [...new Set(values.limits.split(",").map(Number))], names = [...new Set(values.cases.split(","))];
@@ -251,6 +267,6 @@ else if (mode === "dry") await dry(limits, values.ref);
 else if ((mode === "live" || mode === "score") && values.out) {
   mkdirSync(values.out, { recursive: true });
   const out = realpathSync(values.out);
-  if (mode === "live") await live(out, limits, names, reps, cap, values.ref);
+  if (mode === "live" && !await live(out, limits, names, reps, cap, values.ref)) process.exitCode = 1;
   score(out);
 } else throw new Error("Usage: node eval/run.ts fixtures | dry | live --out DIR [options] | score --out DIR");

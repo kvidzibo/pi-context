@@ -48,12 +48,15 @@ export function measure(entries: Entry[]) {
 
 export interface Run { case: string; rep: number; limit: number; status: number | "timeout" | null; seconds: number }
 
+const usable = (entry: Entry | null) => typeof entry?.type === "string" &&
+  (entry.type !== "message" || typeof entry.message?.content === "string" || Array.isArray(entry.message?.content));
+
 /** The model controls these folders, so skip links and special files. */
 export function transcript(root: string): Entry[] {
   const base = realpathSync(root);
   return globSync("home/.pi/agent/sessions/*/*.jsonl", { cwd: base }).map(name => join(base, name)).filter(path => {
     try { return realpathSync(path) === path && statSync(path).isFile(); } catch { return false; }
-  }).flatMap(path => readFileSync(path, "utf8").trim().split("\n").flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } }));
+  }).flatMap(path => readFileSync(path, "utf8").trim().split("\n").flatMap(line => { try { const entry = JSON.parse(line); return usable(entry) ? [entry] : []; } catch { return []; } }));
 }
 
 /** Includes interrupted sessions. */

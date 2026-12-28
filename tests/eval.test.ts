@@ -53,13 +53,13 @@ test("the limit eval scores only groups that ran with every limit", () => {
   assert.deepEqual(paired([...whole, run("a", 2, 3000), run("b", 1, 5000)], [3000, 5000]), whole);
 });
 
-test("the limit eval's spending includes interrupted sessions and ignores links and pipes", t => {
+test("the limit eval's spending includes interrupted sessions and ignores links, pipes and other JSON", { skip: process.platform === "win32" }, t => {
   const out = mkdtempSync(join(tmpdir(), "pi-context-eval-test-"));
   t.after(() => rmSync(out, { recursive: true, force: true }));
   for (const name of ["a-1-3000", "a-1-3000-interrupted-1"]) {
     const dir = join(out, "runs", name, "home/.pi/agent/sessions/x");
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "s.jsonl"), JSON.stringify(answer) + "\n");
+    writeFileSync(join(dir, "s.jsonl"), JSON.stringify(answer) + "\nnull\n{\"type\":\"message\"}\n");
     symlinkSync(join(dir, "s.jsonl"), join(dir, "link.jsonl"));
     execFileSync("mkfifo", [join(dir, "pipe.jsonl")]);
   }

@@ -22,7 +22,7 @@ Needs Linux, `bwrap`, `npm ci`, full Git history, Pi installed under
 
 ```sh
 node eval/run.ts fixtures                      # offline: check the cases
-node eval/run.ts dry                           # offline: check that each limit takes effect
+node eval/run.ts dry                           # offline: check limits and resuming with real Pi
 node eval/run.ts live --out /tmp/eval-NAME     # 54 Astra sessions, then scores
 node eval/run.ts score --out /tmp/eval-NAME    # offline: score again
 ```
