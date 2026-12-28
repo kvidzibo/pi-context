@@ -12,7 +12,7 @@ Minimal selects the **Short** variants of **Smallest correct change** and **Numb
 
 The [Worker scope rule](../instructions/worker.md) leaves delegation, worktrees, commits, pushes, PRs and merges to the parent. These are instructions, not permission controls. Pi Child supplies reporting guidance; for other implementation launchers, choose **Worker → Report results → Implementation** if needed.
 
-**[Bundled · Light Worker](../presets/light-worker.json)** is for running tests, builds or factual repository searches. It keeps Worker’s project context, scope and security rules, but replaces implementation guidance with a brief report of results, evidence and blockers. It must not change source or fix failures, and stops instead of troubleshooting beyond the assignment.
+**[Bundled · Light Worker](../presets/light-worker.json)** is for assigned research, analysis, tests or builds. It keeps Worker’s project context, scope and security rules, but replaces implementation guidance with a brief report of results, evidence and blockers. It must not change source or fix failures, and stops instead of troubleshooting beyond the assignment.
 
 Save a local copy for [agent launches](agent-presets.md#choose-a-preset) and select it in **/pi-child → Light Pi Context** with Pi Child 0.31.0+. Pi Child’s Light tier passes `--tools read,bash`. Light Worker shortens those two descriptions and hides their exact stock summary. The preset itself does not restrict tools or extensions. **This is not a sandbox:** Bash can write files, and builds and tests can run project code.
 
