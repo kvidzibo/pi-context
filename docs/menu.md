@@ -28,7 +28,7 @@ Run **`/pi-context`** to open Presets. **Tab** and **Shift+Tab** switch sections
 
 ## Codemode output limit
 
-In a local preset, open **Extensions → builtin:codemode → Output limit**. Press **Enter** to choose Pi default, 1,000, 2,000, 5,000 or a custom positive whole number of tokens. **Ctrl+S** saves the preset. No reload is needed for this setting.
+In a local preset, open **Extensions → builtin:codemode → Output limit**. Press **Enter** to choose Pi default, 1,000, 2,000, 5,000 or a custom positive whole number of tokens. **Ctrl+S** saves the preset. No reload is needed for this setting. If an extension replaces the built-in with Pi’s own `createCodemodeExtension()`, the setting appears under that extension, and the limit and shortened description still apply.
 
 **Bundled · Minimal** and **Bundled · Worker** use 3,000 tokens per script (`"codemode": { "maxOutputTokens": 3000 }`). Use **Presets → a → Customize** to change the limit while following other bundle updates. Default and existing presets without this setting inherit Pi’s default (currently 10,000). This does not enable Codemode.
 

@@ -1,6 +1,14 @@
-import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionCommandContext, ToolInfo } from "@earendil-works/pi-coding-agent";
 import type { Preset } from "./preferences.ts";
 import type { Item } from "./preview.ts";
+
+// Settings follow Pi's codemode when an extension registers it through
+// createCodemodeExtension(). Its description documents the option used below;
+// an unrelated tool named codemode may not support it.
+export function isPiCodemode(tool: ToolInfo): boolean {
+  return tool.name === "codemode" && (tool.sourceInfo.path === "builtin:codemode" ||
+    tool.description?.includes('// @options: {"max_output_tokens":') === true);
+}
 
 // Supply a default to Pi's own truncator. Leave explicit limits (including zero)
 // and malformed directives alone so Pi retains its normal validation and errors.

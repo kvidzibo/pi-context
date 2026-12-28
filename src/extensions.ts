@@ -3,7 +3,7 @@ import type { Preset } from "./preferences.ts";
 import type { ExtensionAPI, ExtensionCommandContext, ResolvedResource, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { terminalSafe } from "./capture.ts";
 import { confirmAction, tokens, type Item, type Panel } from "./preview.ts";
-import { outputLimitItem } from "./codemode.ts";
+import { isPiCodemode, outputLimitItem } from "./codemode.ts";
 import { coreTool } from "./sources.ts";
 import { extensionName } from "./tree.ts";
 import { loadToggles } from "./toggle.ts";
@@ -69,7 +69,7 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
     const listed = saved.includes(key);
     const off = allowlist ? !listed : listed;
     const builtin = path.startsWith("builtin:");
-    if (path === "builtin:codemode" && tools.some(t => t.name === "codemode")) children.push(outputLimitItem(ctx, preset));
+    if (tools.some(isPiCodemode)) children.push(outputLimitItem(ctx, preset));
     const state = builtin && !allowlist ? "built-in" : !resource ? "read-only"
       : preset && !resource.enabled ? "off in Pi" : resource.enabled && !off ? "on" : "off";
     const editable = resource && (!builtin || allowlist) && (resource.enabled || listed);
