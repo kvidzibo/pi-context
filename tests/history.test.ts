@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { branches, filterStartup, flatten, type StartupMessage } from "../src/startup.ts";
@@ -244,12 +244,30 @@ test("moves the old log once and keeps entries from sessions running the old ver
   await contextHistory(agentDir)([system({ rules: "Four" })], origin);
   assert.deepEqual(await rules(), ["One", "Two", "Three", "Four"]);
 
-  // An old session can recreate the folder before the link exists.
+  // An old session can recreate the folder before the link exists. Its entries go beside
+  // the log, which is still compared with its own latest entry.
   await rm(old);
-  await logChange(old, origin, { rules: "Five" });
-  await contextHistory(agentDir)([system({ rules: "Six" })], origin);
-  assert.deepEqual(await rules(), ["One", "Two", "Three", "Four", "Five", "Six"]);
+  await logChange(old, origin, { rules: "Late" });
+  await contextHistory(agentDir)([system({ rules: "Four" })], origin);
+  assert.deepEqual(await rules(), ["One", "Two", "Three", "Four"]);
   assert.ok((await lstat(old)).isSymbolicLink());
+  const state = dirname(directory);
+  const beside = (await readdir(state)).filter(name => join(state, name) !== directory);
+  assert.equal(beside.length, 1);
+  const [id] = await readdir(directory);
+  assert.equal(JSON.parse(await readFile(join(state, beside[0], id, "000001.json"), "utf8")).context.rules, "Late");
+});
+
+test("moving an old log applies the limit without a new change", async t => {
+  const { agentDir, directory, origin, files } = await setup(t);
+  const old = join(agentDir, "context-log");
+  await logChange(old, origin, { rules: "Same" });
+  const [id] = await readdir(old);
+  for (let i = 2; i <= HISTORY_LIMIT + 5; i++) await cp(join(old, id, "000001.json"), join(old, id, String(i).padStart(6, "0") + ".json"));
+  await contextHistory(agentDir)([system({ rules: "Same" })], origin);
+  const names = await files();
+  assert.deepEqual([names.length, names[0]], [HISTORY_LIMIT, join(id, "000006.json")]);
+  assert.equal((await readdir(directory)).length, 1);
 });
 
 test("reordering sections is a change", async t => {
