@@ -89,11 +89,9 @@ export function codemodeOnlyItem(ctx: ExtensionCommandContext, agentDir: string,
       if (adding) await setBuiltin(false);
       else if (readCodemodeOnly(path).every(key => key === model)) await (await setBuiltin(true))?.();
       const saved = await saveCodemodeOnly(path, model, adding);
-      if (saved.length) {
-        await (await setBuiltin(false))?.();
-        // Another session can remove the last model meanwhile.
-        if (!readCodemodeOnly(path).length) await (await setBuiltin(true))?.();
-      }
+      await (await setBuiltin(!saved.length))?.();
+      // Another session can remove the last model meanwhile.
+      if (saved.length && !readCodemodeOnly(path).length) await (await setBuiltin(true))?.();
       ctx.ui.notify(saved.length && other ? `Saved. Disable ${source}, which also registers codemode, then run /reload.`
         : "Saved. Run /reload to apply.", saved.length && other ? "warning" : "info");
     },

@@ -58,9 +58,9 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
   const only = registered.some(t => active.has(t.name) && t.name === "codemode" && isContextCodemode(t.sourceInfo.path)) &&
     isCodemodeOnly(pi, ctx.model, codemodeOnly);
   // Pi-context's own codemode does nothing until a model needs it. Keep it reachable when nothing else provides codemode.
-  if (registered.some(isPiCodemode) && !readCodemodeOnly(join(agentDir, "context-settings.json")).length) {
-    for (const [key, { path, tools }] of entries) if (!tools.length && !saved.includes(key) && isContextCodemode(path)) entries.delete(key);
-  }
+  const dormant = registered.some(isPiCodemode) && !readCodemodeOnly(join(agentDir, "context-settings.json")).length;
+  const shown = [...entries].filter(([key, { path, tools }]) =>
+    !(dormant && !tools.length && !saved.includes(key) && isContextCodemode(path))).map(([, entry]) => entry);
   function togglePath(key: string) {
     if (!preset) return;
     const next = saved.includes(key) ? saved.filter(p => p !== key) : [...saved, key];
@@ -68,7 +68,7 @@ export async function extensionsPanel(pi: ExtensionAPI, ctx: ExtensionCommandCon
     else preset.disabledExtensions = next;
   }
 
-  const items: Panel["items"] = [...entries.values()].map(({ path, tools, resource }) => {
+  const items: Panel["items"] = shown.map(({ path, tools, resource }) => {
     const children: Item[] = tools.map(tool => {
       const raw = JSON.stringify({ name: tool.name, description: tool.description, parameters: tool.parameters });
       const nested = only && active.has(tool.name) && tool.exposure === "direct";

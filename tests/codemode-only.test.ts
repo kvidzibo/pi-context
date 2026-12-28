@@ -6,8 +6,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
 import { createAgentSession, createCodemodeExtension, createEventBus, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager,
-  type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+  type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { codemodeOnlyItem, readCodemodeOnly } from "../src/codemode-only.ts";
+import { extensionsPanel } from "../src/extensions.ts";
+import { defaultPreset, type Preset } from "../src/preferences.ts";
 import { startupContext } from "../src/projection.ts";
 import { readCatalog } from "../src/catalog.ts";
 
@@ -106,4 +108,14 @@ test("the menu saves listed models and switches Pi's built-in codemode off and b
   await item().enter!();
   assert.deepEqual(readCodemodeOnly(path), []);
   assert.deepEqual(await extensions(), [own]);
+
+  // The unused entry is hidden, but switching to an allowlist still keeps it.
+  const tool = { name: "codemode", description: "", sourceInfo: { path: "builtin:codemode" } };
+  const pi = { getActiveTools: () => [], getAllTools: () => [tool], getCommands: () => [] } as unknown as ExtensionAPI;
+  const draft: Preset = { ...defaultPreset(), name: "Draft" };
+  const panel = await extensionsPanel(pi, ctx, dir, new Set(), draft);
+  assert.ok(!panel.items.some(row => row.source === own));
+  pick = 1;
+  await panel.actions!();
+  assert.ok(draft.allowedExtensions!.includes(own));
 });
