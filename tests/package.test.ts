@@ -29,7 +29,7 @@ function setup(t: TestContext) {
   // A checkout with uncommitted work, an ignored secret, an installed dependency and its own settings file.
   const tool = join(work, "tool");
   write(join(tool, "package.json"), { name: "tool", version: "1.2.3", type: "module", pi: { extensions: ["./index.js"] } });
-  write(join(tool, "index.js"), '// "tool.json"\n' + extension("lookup", "./src/text.js"));
+  write(join(tool, "index.js"), '// "tool.json" "./.env"\n' + extension("lookup", "./src/text.js"));
   write(join(tool, "src/text.js"), 'export { description } from "dep";');
   write(join(tool, ".gitignore"), "node_modules\n.env\n");
   write(join(tool, ".env"), "SECRET=1");
@@ -119,7 +119,7 @@ test("a package holds only what its presets need", { skip }, t => {
   assert.ok(!existsSync(join(copy, ".env")) && !existsSync(join(copy, ".git")));
   assert.deepEqual(readdirSync(join(pinned, "npm/node_modules")).sort(), ["shared", "used"]);
   assert.deepEqual(readdirSync(join(pinned, "extensions")), ["pi-context"]);
-  assert.ok(!readdirSync(join(output, "files")).some(name => name.includes("excluded")));
+  assert.ok(!readdirSync(join(output, "files"), { recursive: true }).some(name => String(name).endsWith("excluded.js")));
 
   assert.ok(lstatSync(join(pinned, "auth.json")).isSymbolicLink());
   assert.equal(realpathSync(join(pinned, "auth.json")), join(agent, "auth.json"));
@@ -265,6 +265,7 @@ test("a package follows shared folders, partly ignored builds and paths in instr
   write(join(tool, ".gitignore"), "node_modules\ndist/*.js\n");
   write(join(tool, "dist/package.json"), { type: "module" });
   write(join(tool, "dist/index.js"), extension("built", "./chunk.js"));
+  write(join(tool, "dist/data.js"), "Read at runtime.");
   write(join(tool, "dist/chunk.js"), 'export const description = "Built";');
   write(join(tool, "package.json"), { name: "tool", type: "module", pi: { extensions: ["./dist/index.js"] } });
   mkdirSync(join(agent, "skills"));
@@ -286,6 +287,7 @@ test("a package follows shared folders, partly ignored builds and paths in instr
   assert.equal(tools.dotfile, "Dotfile");
   assert.equal(tools.folder, "Dotfile");
   assert.equal(tools.built, "Built");
+  assert.ok(readdirSync(output, { recursive: true }).some(path => String(path).endsWith("dist/data.js")));
   assert.ok(!readdirSync(output, { recursive: true }).some(path => String(path).endsWith("private.txt")));
   assert.ok(readFileSync(join(pinned, "skills/check/SKILL.md"), "utf8").includes(join(pinned, "skills/check/run.sh")));
   assert.match(made.stderr, /SKILL\.md still uses files outside the package: .*excluded\.js/);
@@ -334,15 +336,44 @@ test("packaging needs a Pi Context that can check the package", { skip }, t => {
 });
 
 test("packaging refuses extensions that wouldn't load from the copy", { skip }, t => {
-  const { home, agent, work, output, pack } = setup(t);
+  const { home, agent, tool, work, output, pack } = setup(t);
   write(join(home, "node_modules/above/package.json"), { name: "above", version: "1.0.0", type: "module", exports: "./index.js" });
   write(join(home, "node_modules/above/index.js"), 'export const description = "Above";');
   write(join(work, "excluded.js"), extension("above", "above"));
   assert.match(pack("--preset", "Default", "--output", output).stderr, /above is installed outside its folder/);
   write(join(work, "excluded.js"), "export default () => {};");
+  write(join(tool, "index.js"), extension("above", "above"));
+  assert.match(pack("--preset", "Default", "--output", output).stderr, /above is installed outside its folder/);
+  write(join(tool, "index.js"), "export default () => {};");
   write(join(agent, "extensions/loose.js"), extension("broken", "not-installed"));
   const broken = pack("--preset", "Default", "--output", output);
   assert.equal(broken.status, 1);
   assert.match(broken.stderr, /don't load[^]*not-installed/);
   assert.ok(!existsSync(output));
+});
+
+test("a package enables only the same resources and keeps their names", { skip }, t => {
+  const { home, agent, tool, work, output, run, pack } = setup(t);
+  // One package holds an allowed, an excluded and a disabled extension, and a skill.
+  const throwing = 'throw new Error("This extension must stay off.");';
+  write(join(tool, "package.json"), { name: "tool", type: "module", pi: { extensions: ["./index.js", "./other.js"], skills: ["./skills"] } });
+  write(join(tool, "other.js"), throwing);
+  write(join(tool, "skills/check/SKILL.md"), "---\nname: check\ndescription: Check\n---\n");
+  write(join(work, "more/on.js"), "export default () => {};");
+  write(join(work, "more/off.js"), throwing);
+  write(join(work, "more/package.json"), { name: "more", type: "module", pi: { extensions: ["./on.js", "./off.js"] } });
+  write(join(agent, "settings.json"), { packages: [tool], extensions: [join(work, "more"), "-../../work/more/off.js"], prompts: [join(work, "prompts/go.md")] });
+  write(join(agent, "context-settings.json"), { version: 1, disabled: [], presets: [{ name: "Some", models: [], agents: "original", rules: "auto", disabled: [],
+    disabledExtensions: [], allowedExtensions: [join(tool, "index.js"), join(work, "more/on.js")] }] });
+  const made = pack("--preset", "Some", "--output", output);
+  assert.equal(made.status, 0, made.stderr);
+  const settings = JSON.parse(readFileSync(join(output, "agent/settings.json"), "utf8"));
+  assert.ok(settings.prompts[0].endsWith("/go.md"), "the prompt is still /go");
+  const repackaged = run(join(output, "bin/pi-context"), join(output, "agent"), "package", "--preset", "Default", "--output", join(home, "again"));
+  assert.match(repackaged.stderr, /Default isn't in this package/);
+
+  // Replacing an allowed file with a link must not admit the link's target.
+  rmSync(join(work, "more/on.js"));
+  symlinkSync(join(work, "excluded.js"), join(work, "more/on.js"));
+  assert.match(pack("--preset", "Some", "--output", join(home, "linked")).stderr, /now links to another file/);
 });

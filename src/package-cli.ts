@@ -14,7 +14,7 @@ import { localPresets, namedPreset, readCatalog } from "./catalog.ts";
 import { isContext } from "./cli.ts";
 import { defaultFolder, loadFolders } from "./config.ts";
 import { stored } from "./links.ts";
-import { manifestName } from "./pinned.ts";
+import { manifestName, requirePackagedDefault } from "./pinned.ts";
 import { extensionAllowed, real } from "./reload.ts";
 import { builtinExtensions } from "./toggle.ts";
 
@@ -25,6 +25,7 @@ const logins = ["auth.json", "mcp-auth.json", "oauth.json"];
 const piFiles = ["AGENTS.md", "SYSTEM.md", "APPEND_SYSTEM.md", "keybindings.json", "mcp.json", "models.json", "models-store.json",
   "trust.json", "context-settings.json", "pi-model-rules.json"];
 const resourceTypes = ["skills", "prompts", "themes"] as const;
+const types = ["extensions", ...resourceTypes] as const;
 
 const inside = (path: string, dir: string) => path === dir || path.startsWith(dir.endsWith(sep) ? dir : dir + sep);
 const expand = (path: string, base: string) => resolve(base, path.replace(/^~(?=\/|$)/, homedir()));
@@ -36,6 +37,9 @@ const system = /^\/(bin|sbin|usr|lib\w*|etc|dev|proc|sys|run|System|Library|[^/]
 // Where a path can start, including after a line break inside a JSON string.
 const pathStart = "(?<=^|[^\\w./~-]|\\\\[nrt])";
 const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
+
+// `import x from "y"`, `import("y")`, `require("y")` and `new URL("y", import.meta.url)`.
+const imports = (file: string) => [...readFileSync(file, "utf8").matchAll(/\b(?:from|import|require|URL)\s*\(?\s*["'`]([^"'`\n]+)["'`]/g)].map(match => match[1]);
 
 /** The checkout or package holding an entry point, since it can import anything in there. */
 function codeRoot(entry: string, agentDir: string) {
@@ -56,7 +60,7 @@ function importedFiles(entry: string, found = new Set<string>()) {
   if (found.has(entry) || !statSync(entry).isFile()) return found;
   found.add(entry);
   importedFiles(realpathSync(entry), found);
-  for (const [, path] of readFileSync(entry, "utf8").matchAll(/["'`](\.\.?\/[^"'`\n]+)["'`]/g)) {
+  for (const path of imports(entry).filter(path => /^\.\.?\//.test(path))) {
     const base = resolve(dirname(entry), path);
     const file = [base, base + ".ts", base + ".js", base.replace(/\.js$/, ".ts"), join(base, "index.ts"), join(base, "index.js")]
       .find(file => statSync(file, { throwIfNoEntry: false })?.isFile());
@@ -95,9 +99,9 @@ class Snapshot {
 
   /** Where a copied path now lives. */
   locate(path: string) {
-    const target = realpathSync(path);
-    return this.sources.filter(s => inside(target, s.from)).sort((a, b) => b.from.length - a.from.length)
-      .map(s => join(s.to, relative(s.from, target))).find(existsSync);
+    // A link in a copied folder was replaced by what it points to, so its own path counts too.
+    return [realpathSync(path), path].flatMap(target => this.sources.filter(s => inside(target, s.from))
+      .sort((a, b) => b.from.length - a.from.length).map(s => join(s.to, relative(s.from, target)))).find(existsSync);
   }
 
   /** Links within `top` stay links. Anything they reach outside it is copied, so nothing in the package stays live. */
@@ -131,8 +135,9 @@ class Snapshot {
 
   private place(from: string) {
     // Keep npm and Git installs in place, so node_modules lookups and saved preset paths still work.
+    // Keep names too, since prompt commands and skills can be named after them.
     return inside(from, this.agentDir) ? join(this.agent, relative(this.agentDir, from))
-      : join(this.output, "files", `${this.sources.length + 1}-${basename(from)}`);
+      : join(this.output, "files", String(this.sources.length + 1), basename(from));
   }
 
   /** Copies one file or folder as is. */
@@ -155,17 +160,20 @@ class Snapshot {
     const imported = importedFiles(entry);
     const files = new Set(own ? [folder, ...imported] : imported);
     const root = loose ? commonFolder(files, this.agentDir) : folder;
-    if (loose) this.checkModules(files, root);
+    if (loose || tracked) this.checkModules(imported, root);
     // Keep helpers shared with the package's neighbours, such as ../../lib/format.ts.
-    else if (inside(root, this.agentDir)) for (const file of files) if (!inside(file, root) && inside(file, this.agentDir)) this.copy(file, this.place(file));
+    if (!loose && inside(root, this.agentDir)) for (const file of files) if (!inside(file, root) && inside(file, this.agentDir)) this.copy(file, this.place(file));
     const known = this.sources.find(s => s.from === root);
     const to = known?.to ?? this.place(root), hash = createHash("sha256");
     const source: Source = known ?? { from: root, to, sha256: "" };
     if (tracked) {
       const list = (...args: string[]) => git(root, "ls-files", "-z", "--exclude-standard", ...args).split("\0").filter(Boolean).map(file => join(root, file));
       // Leave out ignored files, such as results and local secrets, but not installed dependencies or builds the entry point uses.
-      const ignored = list("--others", "--ignored", "--directory").filter(path => basename(path) === "node_modules" || [...imported].some(file => inside(file, resolve(path))));
-      for (const file of [...known ? [] : list("--cached", "--others"), ...ignored]) files.add(resolve(file));
+      const ignored = list("--others", "--ignored", "--directory").map(path => resolve(path));
+      const modules = (path: string) => basename(path) === "node_modules";
+      const built = [...imported].filter(file => !modules(file) && ignored.some(path => inside(file, path)));
+      const wanted = ignored.filter(path => modules(path) || built.some(file => inside(file, path) || (dirname(file) !== root && inside(path, dirname(file)))));
+      for (const file of [...known ? [] : list("--cached", "--others"), ...wanted]) files.add(resolve(file));
       source.commit = git(root, "rev-parse", "HEAD").trim();
       source.dirty = !!git(root, "status", "--porcelain").trim();
     }
@@ -183,13 +191,14 @@ class Snapshot {
     return this.locate(entry)!;
   }
 
-  /** Modules installed above a loose extension aren't copied. Refuse rather than break it or load them live. */
+  /** Modules installed above a loose extension or checkout aren't copied. Refuse rather than break it or load them live. */
   private checkModules(files: Iterable<string>, root: string) {
     if (inside(root, this.agentDir)) return;
     for (const file of files) {
       if (!statSync(file).isFile()) continue;
-      for (const [, name] of readFileSync(file, "utf8").matchAll(/(?:from|import|require)\s*\(?\s*["']((?:@[\w.-]+\/)?[\w-][\w.-]*)/g)) {
-        if (name.startsWith("@earendil-works/pi-")) continue;
+      for (const path of imports(file)) {
+        const name = /^(@[\w.-]+\/)?[\w-][\w.-]*/.exec(path)?.[0];
+        if (!name || name.startsWith("@earendil-works/pi-")) continue;
         let dir = dirname(file);
         while (!existsSync(join(dir, "node_modules", name)) && dir !== dirname(dir)) dir = dirname(dir);
         const found = join(dir, "node_modules", name);
@@ -259,6 +268,37 @@ function configNames(dirs: string[], names: string[]) {
   return found;
 }
 
+/** Paths moved and packages were copied whole, so make Pi enable exactly the resources it should. */
+async function limitResources(agent: string, file: string, expected: Record<typeof types[number], Set<string>>) {
+  const difference = async () => {
+    const settingsManager = SettingsManager.create(agent, agent, { projectTrusted: false });
+    const resolved = await new DefaultPackageManager({ cwd: agent, agentDir: agent, settingsManager, builtinExtensions }).resolve(async () => "error");
+    return types.flatMap(type => {
+      const found = resolved[type].filter(r => r.metadata.scope === "user" && !r.path.startsWith("builtin:"));
+      const enabled = new Set(found.filter(r => r.enabled).map(r => real(r.path)));
+      const missing = [...expected[type]].filter(path => !enabled.has(path)).map(path => ({ type, path, enable: true, resource: found.find(r => real(r.path) === path) }));
+      return [...missing, ...found.filter(r => r.enabled && !expected[type].has(real(r.path))).map(r => ({ type, path: r.path, enable: false, resource: r }))];
+    });
+  };
+  const changes = await difference();
+  if (!changes.length) return;
+  const settings = readJson(file);
+  for (const { type, enable, resource } of changes) {
+    if (!resource) continue;
+    const { origin, source } = resource.metadata;
+    let target = settings;
+    if (origin === "package") {
+      const index = settings.packages.findIndex((pkg: PackageSource) => (typeof pkg === "string" ? pkg : pkg.source) === source);
+      if (typeof settings.packages[index] === "string") settings.packages[index] = { source };
+      target = settings.packages[index];
+    }
+    target[type] = [...target[type] ?? [], (enable ? "+" : "-") + resource.path];
+  }
+  writeFileSync(file, JSON.stringify(settings, null, 2) + "\n");
+  const left = await difference();
+  if (left.length) throw new Error(`Cannot keep the same resources enabled in the package: ${left.map(change => change.path).join(", ")}`);
+}
+
 /** Listing models loads every extension without starting a session, so a missing import shows up now rather than during the run. */
 function checkExtensions(agent: string) {
   const host = getPackageDir();
@@ -266,7 +306,7 @@ function checkExtensions(agent: string) {
     cwd: agent, encoding: "utf8", timeout: 60_000, maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1" },
   });
-  if (error || status || stderr.includes("Failed to load extension")) throw new Error(`The packaged extensions don't load. Check that they load in Pi now.\n${error?.message ?? stderr.trim()}`);
+  if (error || status !== 0 || stderr.includes("Failed to load extension")) throw new Error(`The packaged extensions don't load. Check that they load in Pi now.\n${error?.message ?? stderr.trim()}`);
 }
 
 export async function packageContext(args: string[]) {
@@ -279,6 +319,12 @@ export async function packageContext(args: string[]) {
   const presets = localPresets(await readCatalog(join(agentDir, "context-settings.json"), agentDir));
   const selected = names.map(name => namedPreset(presets, name));
   const everything = selected.includes(undefined);
+  if (everything) requirePackagedDefault(agentDir);
+  for (const preset of everything ? presets : selected) {
+    // Pi Context doesn't follow these links, so a preset can't gain an extension. Its copy must not either.
+    const link = preset?.allowedExtensions?.find(path => real(path) !== path);
+    if (link) throw new Error(`Preset ${preset!.name} allows ${link}, which now links to another file. Update the preset first.`);
+  }
 
   const settingsManager = SettingsManager.create(agentDir, agentDir, { projectTrusted: false });
   const [failure] = settingsManager.drainErrors();
@@ -294,7 +340,8 @@ export async function packageContext(args: string[]) {
   const context = [...needed].find(r => isContext(r.path));
   if (!context) throw new Error("Enable pi-context in Pi's user settings first.");
   if (!existsSync(join(dirname(realpathSync(context.path)), "src", "pinned.ts"))) throw new Error(`Update the pi-context enabled in Pi first: ${context.path}`);
-  const others = resourceTypes.flatMap(type => user(resolved[type]).filter(r => r.enabled));
+  const enabled = (type: typeof types[number]) => user(resolved[type]).filter(r => r.enabled);
+  const others = resourceTypes.flatMap(enabled);
 
   mkdirSync(dirname(resolve(requested)), { recursive: true });
   const output = join(realpathSync(dirname(resolve(requested))), basename(resolve(requested)));
@@ -443,6 +490,8 @@ export async function packageContext(args: string[]) {
     const cli = join(dirname(snapshot.locate(context.path)!), "bin", "pi-context.js");
     writeFileSync(join(output, "bin", "pi-context"), ["#!/bin/sh", `export PI_CODING_AGENT_DIR=${quote(agent)}`,
       `[ -n "$PI_PACKAGE_DIR" ] || export PI_PACKAGE_DIR=${quote(getPackageDir())}`, `exec node ${quote(cli)} "$@"`, ""].join("\n"), { mode: 0o755 });
+    const copies = (resources: Iterable<ResolvedResource>) => new Set([...resources].map(r => real(snapshot.locate(r.path) ?? r.path)));
+    await limitResources(agent, settingsFile, { extensions: copies(needed), skills: copies(enabled("skills")), prompts: copies(enabled("prompts")), themes: copies(enabled("themes")) });
     checkExtensions(agent);
     const { sources, warnings } = snapshot;
     writeFileSync(join(output, manifestName), JSON.stringify({
