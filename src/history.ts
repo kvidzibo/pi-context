@@ -118,7 +118,7 @@ export function logDirectory(agentDir: string) {
 
 const entryPath = (folder: string, number: number) => join(folder, `${String(number).padStart(6, "0")}.json`);
 const entryNumbers = async (folder: string) => (await readdir(folder))
-  .filter(name => /^\d+\.json$/.test(name)).map(name => parseInt(name)).sort((a, b) => a - b);
+  .filter(name => /^\d{6,}\.json$/.test(name)).map(name => parseInt(name)).sort((a, b) => a - b);
 
 async function prune(folder: string) {
   for (const number of (await entryNumbers(folder)).slice(0, -HISTORY_LIMIT)) await rm(entryPath(folder, number), { force: true });
@@ -138,6 +138,10 @@ async function moveOldLog(old: string, directory: string) {
   await mkdir(dirname(directory), { recursive: true, mode: 0o700 });
   let moved = directory;
   try {
+    // Before the move, so an interruption is resumed.
+    for (const id of await readdir(old)) {
+      if (/^[\da-f]{16}$/.test(id) && await isFolder(join(old, id))) await prune(join(old, id));
+    }
     // Windows reports EPERM when the target folder exists.
     await rename(old, directory).catch(unless("ENOTEMPTY", "EEXIST", "EPERM"));
     if (await isFolder(old)) {
@@ -154,9 +158,6 @@ async function moveOldLog(old: string, directory: string) {
   if (!await isFolder(moved)) await rm(moved, { force: true });
   // An older session can recreate the folder first. The next logged change then moves it.
   await symlink(directory, old, "junction").catch(unless("EEXIST"));
-  for (const id of await readdir(moved).catch(unless("ENOENT")) ?? []) {
-    if (/^[\da-f]{16}$/.test(id) && await isFolder(join(moved, id))) await prune(join(moved, id));
-  }
 }
 
 /** Save a change when this history last recorded different context. */
