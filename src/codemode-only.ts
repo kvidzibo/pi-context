@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { createCodemodeExtension, type ExtensionAPI, type ExtensionCommandContext, type ToolInfo } from "@earendil-works/pi-coding-agent";
+import { createCodemodeExtension, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext, type ToolInfo } from "@earendil-works/pi-coding-agent";
 import { declarationOverride } from "./descriptions.ts";
 import { saveCodemodeOnly, validModels, type Preset } from "./preferences.ts";
 import type { Item } from "./preview.ts";
@@ -23,11 +23,17 @@ export function isContextCodemode(path: string) {
   } catch { return false; }
 }
 
+/** Whether pi-context's codemode hides direct tools from this model. Unlisted models follow Pi's setting. */
+export function isCodemodeOnly(pi: Partial<Pick<ExtensionAPI, "getSettings">>, model: ExtensionContext["model"], models: string[] = []) {
+  return (!!model && models.includes(model.provider + "/" + model.id)) || pi.getSettings?.().codemode?.mode === "only";
+}
+
 /** Apply a preset to the tools Pi lists in the codemode section, where declaration overrides don't reach. */
 export function shortenTools(tools: ToolInfo[], preset?: Preset): ToolInfo[] {
   if (!preset) return tools;
   const override = declarationOverride(tools, preset);
-  const excluded = new Set(preset.disabled.filter(e => e.source === "section:rules").map(e => e.text.trim()));
+  // An exclusion of one repeated line depends on the others, which aren't known here.
+  const excluded = new Set(preset.disabled.filter(e => e.source === "section:rules" && e.count === 1).map(e => e.text.trim()));
   return tools.map(tool => {
     const { description, parameters } = override?.(tool) ?? tool;
     return { ...tool, description, parameters,
@@ -40,7 +46,7 @@ export function codemodeSection(pi: Partial<Pick<ExtensionAPI, "getPendingNamesp
   active: string[], only: boolean, preset?: Preset) {
   let render: ((event: unknown) => void) | undefined;
   const settings = pi.getSettings?.() ?? {};
-  createCodemodeExtension({ mode: only ? "only" : settings.codemode?.mode ?? "on" })({
+  createCodemodeExtension({ mode: only ? "only" : "on" })({
     registerTool() {},
     on(name: string, handler: typeof render) { if (name === "before_agent_start") render = handler; },
     getAllTools: () => shortenTools(tools, preset),
@@ -70,12 +76,24 @@ export function codemodeOnlyItem(ctx: ExtensionCommandContext, agentDir: string,
       if (!choice) return;
       const model = choice === add ? await choose() : choice.slice("Remove ".length);
       if (!model) return;
-      const saved = await saveCodemodeOnly(path, model, choice === add);
-      // Pi warns on every start when an extension replaces an enabled built-in.
-      const { resources, set } = await loadToggles(ctx.cwd, agentDir, true);
-      const builtin = resources.find(r => r.path === "builtin:codemode");
-      const enabled = !saved.length;
-      if (builtin && builtin.enabled !== enabled && !(enabled && other)) await set(builtin, enabled);
+      const adding = choice === add;
+      async function setBuiltin(enabled: boolean) {
+        const { resources, set } = await loadToggles(ctx.cwd, agentDir, true);
+        if (!enabled && !resources.some(r => r.enabled && isContextCodemode(r.path))) {
+          throw new Error("Enable pi-context's codemode extension in Pi's user settings first (pi config).");
+        }
+        const builtin = resources.find(r => r.path === "builtin:codemode");
+        if (builtin && builtin.enabled !== enabled && !(enabled && other)) return () => set(builtin, enabled);
+      }
+      // Overlap for a moment rather than leave no codemode if a step fails: Pi only warns about two.
+      if (adding) await setBuiltin(false);
+      else if (readCodemodeOnly(path).every(key => key === model)) await (await setBuiltin(true))?.();
+      const saved = await saveCodemodeOnly(path, model, adding);
+      if (saved.length) {
+        await (await setBuiltin(false))?.();
+        // Another session can remove the last model meanwhile.
+        if (!readCodemodeOnly(path).length) await (await setBuiltin(true))?.();
+      }
       ctx.ui.notify(saved.length && other ? `Saved. Disable ${source}, which also registers codemode, then run /reload.`
         : "Saved. Run /reload to apply.", saved.length && other ? "warning" : "info");
     },

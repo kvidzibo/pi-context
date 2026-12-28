@@ -1,6 +1,6 @@
 import type { BeforeAgentStartEvent, ExtensionAPI, ExtensionCommandContext, ExtensionContext, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { coreTool, reserved } from "./sources.ts";
-import { codemodeSection, isContextCodemode } from "./codemode-only.ts";
+import { codemodeSection, isCodemodeOnly, isContextCodemode } from "./codemode-only.ts";
 import { applyDescriptions } from "./descriptions.ts";
 import { extensionInventory } from "./extensions.ts";
 import { currentProfile, customPrompt, projectGuidelines, provisionalPrompt, type PromptContext } from "./models.ts";
@@ -183,21 +183,23 @@ export function projectedStartup(pi: Registry, ctx: PromptContext, agentDir: str
   const selectedTools = [...names].filter(name => effective.has(name));
   const options = ctx.getSystemPromptOptions?.();
   const codemode = selected.find(t => t.name === "codemode" && isContextCodemode(t.sourceInfo.path));
-  const only = !!codemode && !!codemodeOnly?.includes(modelKey(ctx.model));
+  const only = !!codemode && isCodemodeOnly(pi, ctx.model, codemodeOnly);
   const listed = new Map([...pi.getAllTools().filter(t => !allowed || coreTool(t.name, t.sourceInfo) || allowed(real(t.sourceInfo.path))),
     ...selected].map(t => [t.name, t]));
   const section = codemode && codemodeSection(pi, [...listed.values()], selectedTools, only, preset);
   // Pi leaves these out of the request and its tool and rule lists. The section declares them instead.
   const hidden = new Set(only && section !== undefined ? selected.filter(t => t.exposure === "direct") : []);
-  let text = forced && base !== undefined ? base : provisionalPrompt(ctx, agentDir, profile, base, options);
-  if (hidden.size && !forced) text = text.replace(/<tools>\n[\s\S]*?\n<\/tools>(?=\n\n<rules>)/, block =>
+  const text = forced && base !== undefined ? base : provisionalPrompt(ctx, agentDir, profile, base, options);
+  const custom = customPrompt(text, options);
+  // A custom prompt has no generated lists, only examples that can look like them.
+  const visible = custom ? text : text.replace(/<tools>\n[\s\S]*?\n<\/tools>(?=\n\n<rules>)/, block =>
     block.split("\n").filter(line => ![...hidden].some(t => line.startsWith(`- ${t.name}: `))).join("\n"));
   // A forced prompt is opaque and can already include unwrapped guidance.
   const { prompt, preview } = forced || options?.forceSystemPrompt !== undefined
     ? { prompt: text, preview: undefined }
-    : previewPrompt(pi, text, selectedTools, customPrompt(text, options),
+    : previewPrompt(pi, visible, selectedTools, custom,
       [...profile.bullets, ...(options?.promptGuidelines ?? []), ...selected.filter(t => !hidden.has(t)).flatMap(t => t.promptGuidelines ?? [])], allowed, options?.customPrompt,
-      codemode && section !== undefined ? { path: codemode.sourceInfo.path, section: "codemode", content: section } : undefined, [...hidden]);
+      codemode && section !== undefined ? { path: codemode.sourceInfo.path, section: "codemode", content: section } : undefined, custom ? [] : [...hidden]);
   const tools = selected.filter(t => t.exposure !== "hidden" && !hidden.has(t));
   const messages: StartupMessage[] = [{ role: "system", content: prompt,
     toolsAdded: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) }, ...startupMessages(ctx, snapshot)];

@@ -90,7 +90,7 @@ export async function readCatalog(settingsPath: string, agentDir: string,
     legacy ??= structuredClone({ previous: presets.filter(p => !bundles.has(p.name)).map(stored), previousBundles: {} });
     for (const p of presets) p.models = p.models.filter(key => !key.startsWith("/agent/"));
   }
-  return { presets, bundles, legacy, saveError, footer: config.footer, codemodeOnly: config.codemodeOnly };
+  return { presets, bundles, legacy, saveError, footer: config.footer };
 }
 
 // Only saved copies can launch. Template display names can change with local collisions.
@@ -122,7 +122,6 @@ export type Catalog = {
   bundles: Map<string, string>;
   legacy?: { previous: StoredPreset[]; previousBundles: BundleModels };
   saveError?: string;
-  codemodeOnly?: string[];
 };
 
 export async function saveCatalog(settingsPath: string, { presets, bundles, legacy, saveError }: Catalog, next: Preset[]) {
