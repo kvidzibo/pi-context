@@ -11,13 +11,13 @@ const sourceOf = (tool: ToolInfo) => isPiCodemode(tool) ? "builtin:codemode" : t
 // Filtered launches register the resolved entry, normal sessions may use
 // its symlink. An override can be edited or reset in either session.
 function matches(tool: ToolInfo, entry: DescriptionOverride) {
-  const path = sourceOf(tool);
-  return entry.name === tool.name && (entry.source === path ||
+  const path = tool.sourceInfo.path;
+  return entry.name === tool.name && (entry.source === path || entry.source === sourceOf(tool) ||
     (isAbsolute(path) && isAbsolute(entry.source) && real(entry.source) === real(path)));
 }
 
 export function descriptionFor(tool: ToolInfo, entries: DescriptionOverride[]) {
-  return entries.find(entry => entry.name === tool.name && entry.source === sourceOf(tool))?.text
+  return entries.find(entry => entry.name === tool.name && entry.source === tool.sourceInfo.path)?.text
     ?? entries.find(entry => matches(tool, entry))?.text;
 }
 

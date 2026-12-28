@@ -1016,8 +1016,12 @@ test("codemode settings follow an extension that re-registers Pi's codemode", as
   assert.equal(descriptionFor(replacement, entries), "Short");
   assert.equal(isPiCodemode(other), false);
   assert.equal(descriptionFor(other, entries), undefined);
-  const draft = preset();
+  // Edits saved under the extension's own path win over inherited text until replaced.
+  const saved = { name: "codemode", source: "/ext/codemode.ts", text: "Saved" };
+  assert.equal(descriptionFor(replacement, [...entries, saved]), "Saved");
+  const draft = { ...preset(), descriptions: [...entries, saved] };
   setDescription(draft, replacement, "Edited");
+  assert.equal(draft.descriptions.length, 1);
   assert.equal(descriptionFor(at("builtin:codemode"), draft.descriptions!), "Edited");
 });
 
