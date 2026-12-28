@@ -13,7 +13,8 @@ type Entry = Override | { kind: "launchExtensions"; value: string } | { kind: "t
 
 /** Linked copies store their overrides. For other presets, list what differs from Default. */
 function overrides(p: Preset): Entry[] {
-  if (p.link) return p.link.overrides;
+  // An allowlist replaces the denylist, so stored extension overrides have no effect.
+  if (p.link) return p.link.overrides.filter(o => o.kind !== "extension" || p.allowedExtensions === undefined);
   const base = settings(defaultPreset());
   const entries: Entry[] = [...settings(p)].filter(([key, o]) => !isDeepStrictEqual(o, base.get(key))).map(([, o]) => o);
   if (p.launchExtensions) entries.push({ kind: "launchExtensions", value: p.launchExtensions });
@@ -74,6 +75,7 @@ async function lastLogged(agentDir: string, warnings: string[]) {
       const number = (await entryNumbers(folder)).at(-1);
       if (number === undefined) continue;
       const { time, model, preset, mode, variant, context } = JSON.parse(await readFile(entryPath(folder, number), "utf8"));
+      if (Object.prototype.toString.call(context) !== "[object Object]") throw new Error();
       const texts: unknown[] = Object.values(context);
       if (![model, preset, mode, ...texts].every(value => typeof value === "string") || new Date(time).toISOString() !== time) throw new Error();
       const characters = (texts as string[]).reduce((sum, text) => sum + text.length, 0);

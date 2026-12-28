@@ -91,7 +91,8 @@ test("CLI status shows the saved setup without instruction text or file changes"
   await writeFile(settings, JSON.stringify({ version: 1, disabled: [], presets: [
     { name: "Mine", models: ["test/a"], rules: [], agents: "off", disabledExtensions: [], disabled, descriptions, launchExtensions: "providers" },
     { name: "Copy", models: ["test/b"], link: { bundle: "worker", approved: [], overrides: [
-      { kind: "launchTools", value: ["read"], text: "SECRET extra" }, { kind: "exclusion", value: true, entry: disabled[0] }] } },
+      { kind: "launchTools", value: ["read"], text: "SECRET extra" },
+      { kind: "allowedExtensions", value: ["/local"] }, { kind: "extension", path: "/local", value: true }, { kind: "exclusion", value: true, entry: disabled[0] }] } },
   ] }));
   const previous = process.env.XDG_STATE_HOME;
   process.env.XDG_STATE_HOME = state;
@@ -108,6 +109,7 @@ test("CLI status shows the saved setup without instruction text or file changes"
   await entry("b".repeat(16), "000001", JSON.stringify({ time: day(1), ...origin, context: {} }));
   await entry("c".repeat(16), "000001", "SECRET broken");
   await entry("d".repeat(16), "000001", JSON.stringify({ time: "unknown", ...origin, context: { base: [] } }));
+  await entry("e".repeat(16), "000001", JSON.stringify({ time: day(5), ...origin, context: false }));
 
   const before = await files();
   const json = run("--json"), text = run();
@@ -122,11 +124,11 @@ test("CLI status shows the saved setup without instruction text or file changes"
       { kind: "exclusion", source: "section:tools", value: true },
       { kind: "description", name: "read", source: "builtin:read", value: true }, { kind: "launchExtensions", value: "providers" }] },
     { name: "Copy", bundle: "worker", models: ["test/b"], overrides: [{ kind: "launchTools", value: ["read"] },
-      { kind: "exclusion", source: "section:tools", value: true }] },
+      { kind: "allowedExtensions", value: ["/local"] }, { kind: "exclusion", source: "section:tools", value: true }] },
   ]);
   assert.ok(result.bundles.some((b: { id: string }) => b.id === "worker"));
   assert.deepEqual(result.lastLogged, { time: day(2), ...origin, characters: 9, tokens: 3 });
-  assert.equal(result.warnings.length, 2);
+  assert.equal(result.warnings.length, 3);
   assert.match(text.stdout, /Copy \(linked to worker\)\n    Models: test\/b\n[^]*Launch tools: read[^]*≈ 3 tokens/);
 
   // Logs set aside during a move, or not moved yet, also count.

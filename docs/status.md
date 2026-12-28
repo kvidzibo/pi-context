@@ -9,7 +9,7 @@ pi-context status --json
 
 It reads `context-settings.json` in `PI_CODING_AGENT_DIR` (normally `~/.pi/agent`) and shows:
 
-- **Presets:** each saved preset, the bundle it is linked to, its assigned models and its overrides. For a linked copy, overrides are the settings that differ from its bundle. For other presets, they are the settings that differ from Default.
+- **Presets:** each saved preset, the bundle it is linked to, its assigned models and its overrides. For a linked copy, overrides are the settings changed in the copy, even if its bundle has since adopted the same value. Extension overrides are left out while an allowlist replaces them. For other presets, they are the settings that differ from Default.
 - **Bundles:** the bundled presets in this version.
 - **Last logged context:** the size, time, model, preset and mode of the newest entry in the [context change log](capture.md#context-change-log), across all models and presets. Tokens are estimated at four characters each.
 - **Warnings:** settings or log files that could not be read.
