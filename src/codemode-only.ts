@@ -6,7 +6,7 @@ import { localPresets, readCatalog } from "./catalog.ts";
 import { declarationOverride } from "./descriptions.ts";
 import { saveCodemodeOnly, validModels, type Preset } from "./preferences.ts";
 import type { Item } from "./preview.ts";
-import { real } from "./reload.ts";
+import { extensionAllowed, real } from "./reload.ts";
 import { loadToggles } from "./toggle.ts";
 
 /** Synchronous, because extensions must register tools while they load. The menu reports unreadable settings. */
@@ -63,7 +63,7 @@ export function codemodeSection(pi: Partial<Pick<ExtensionAPI, "getPendingNamesp
   return sections.codemode ?? "";
 }
 
-// Built-in and own codemode are separate allowlist entries. Name the presets that allow the previous provider but not the new one.
+// Presets choose built-in and own codemode separately. Name those that allow the previous provider but not the new one.
 async function blockedPresets(ctx: ExtensionCommandContext, agentDir: string, settingsPath: string, source: string, listed: boolean) {
   const { resources } = await loadToggles(ctx.cwd, agentDir, true);
   const own = resources.filter(r => r.enabled && isContextCodemode(r.path)).map(r => real(r.path));
@@ -72,8 +72,10 @@ async function blockedPresets(ctx: ExtensionCommandContext, agentDir: string, se
   if (!next.length) return [];
   const previous = listed ? ["builtin:codemode", real(source)] : own;
   const presets = localPresets(await readCatalog(settingsPath, agentDir, () => {}));
-  return presets.filter(({ allowedExtensions: allowed }) => allowed?.some(path => previous.includes(path)) && !allowed.some(path => next.includes(path)))
-    .map(p => terminalSafe(p.name));
+  return presets.filter(p => {
+    const allowed = extensionAllowed(p);
+    return previous.some(allowed) && !next.some(allowed);
+  }).map(p => terminalSafe(p.name));
 }
 
 export function codemodeOnlyItem(ctx: ExtensionCommandContext, agentDir: string, source: string,

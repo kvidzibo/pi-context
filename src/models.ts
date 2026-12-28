@@ -126,9 +126,10 @@ export function provisionalPrompt(ctx: PromptContext, agentDir: string, profile:
   }
   if (profile.replacement || profile.omitGlobal) {
     const file = globalFile(agentDir, options?.contextFiles);
-    const open = file ? fileOpen(file.path) : renderedGlobal(agentDir, text);
+    const open = options ? file && fileOpen(file.path) : renderedGlobal(agentDir, text);
     const close = "\n</project_instructions>";
-    const start = open ? text.indexOf(open) : -1;
+    if (!open) return text;
+    const start = text.indexOf(open);
     if (start < 0) return text;
     const at = start + open.length;
     const content = file?.content;

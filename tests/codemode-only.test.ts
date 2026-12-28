@@ -154,10 +154,11 @@ test("the menu saves listed models and switches Pi's built-in codemode off and b
   await writeFile(settings, JSON.stringify({ extensions: [own] }));
   const allowlist = (name: string, allowedExtensions?: string[]) => ({ ...defaultPreset(), name, allowedExtensions });
   await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [allowlist("Built-in", ["builtin:codemode"]), allowlist("Own", [own]),
-    allowlist("Both", ["builtin:codemode", own]), allowlist("None", []), allowlist("Denylist")] }));
+    allowlist("Both", ["builtin:codemode", own]), allowlist("None", []), allowlist("Denylist"),
+    { ...allowlist("Denied"), disabledExtensions: [own] }] }));
   await item("/ext/other.ts").enter!();
   assert.match(notices.at(-1)!, /Disable \/ext\/other\.ts/);
-  assert.match(notices.at(-1)!, /Enable codemode under Extensions in these presets, or they lose Codemode: Built-in\./);
+  assert.match(notices.at(-1)!, /Enable codemode under Extensions in these presets, or they lose Codemode: Built-in, Denied\./);
   assert.deepEqual(readCodemodeOnly(path), ["test/opus"]);
   assert.equal(item().value, "test/opus");
   assert.deepEqual(await extensions(), [own, "-builtin:codemode"]);

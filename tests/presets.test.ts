@@ -596,6 +596,9 @@ test("preset instruction choices control projection and injection without replac
     if (expected) assert.ok(preview.includes(expected));
     else assert.ok(!preview.includes(global.path));
   }
+  // Without a loaded global file, a project file quoting one stays intact.
+  const unloaded = { ...ctx, getSystemPromptOptions: () => ({ ...options(), contextFiles: [local] }) } as unknown as ExtensionCommandContext;
+  assert.ok(provisionalPrompt(unloaded, dir, await currentProfile(unloaded, dir, { ...draft, agents: "off" })).includes(global.path));
   draft.rules = [];
   assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, []);
   draft.rules = ["missing.md"];
