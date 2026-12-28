@@ -6,7 +6,7 @@ import { terminalSafe } from "./capture.ts";
 import { confirmAction, tokens, type Item, type Panel } from "./preview.ts";
 import { isPiCodemode, outputLimitItem } from "./codemode.ts";
 import { codemodeOnlyItem, isCodemodeOnly, isContextCodemode, readCodemodeOnly } from "./codemode-only.ts";
-import { chooseModel } from "./presets.ts";
+import { chooseModel } from "./model-picker.ts";
 import { coreTool } from "./sources.ts";
 import { extensionName } from "./tree.ts";
 import { loadToggles } from "./toggle.ts";

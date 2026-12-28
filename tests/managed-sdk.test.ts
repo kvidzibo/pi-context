@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -117,4 +117,17 @@ test("a malformed or missing active managed release does not silently use local 
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, message);
   }
+});
+
+test("CLI commands load only the peers the launcher resolves", async () => {
+  const files = ["cli.ts", "export-cli.ts", "package-cli.ts"].map(name => new URL("../src/" + name, import.meta.url).href);
+  for (const file of files) {
+    const source = await readFile(new URL(file), "utf8");
+    for (const [, name] of source.matchAll(/^(?:import|export) (?!type )[^;]*?from "([^"]+)";/gm)) {
+      if (name.startsWith("@earendil-works/")) assert.ok([sdk, tui].includes(name), file + " imports " + name);
+      const next = name.startsWith(".") && new URL(name, file).href;
+      if (next && !files.includes(next)) files.push(next);
+    }
+  }
+  assert.ok(files.length > 20);
 });
