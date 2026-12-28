@@ -1,4 +1,15 @@
-import { Lexer, type Token, type Tokens } from "marked";
+import { Lexer, Tokenizer, type Token, type Tokens } from "marked";
+
+class NoUnderlinedHeadings extends Tokenizer {
+  override lheading() { return undefined; }
+}
+
+function lex(text: string) {
+  // At every line of a list item, Marked searches all following text for a heading underline.
+  // Skip that when no line could be one, or long items take quadratic time.
+  const underline = /[=-][ \t\r]*$/m.test(text);
+  return Lexer.lex(text, { gfm: false, pedantic: false, ...(underline ? {} : { tokenizer: new NoUnderlinedHeadings() }) });
+}
 
 export function codeSpan(line: string, length?: number): number | undefined {
   for (const match of line.matchAll(/(\\*)(`+)/g)) {
@@ -12,7 +23,7 @@ export function codeSpan(line: string, length?: number): number | undefined {
 // Tag/JSON extraction must not split a surrounding Markdown container.
 export function markdownContainer(text: string): "list" | "literal" | "html" | undefined {
   try {
-    let token = Lexer.lex(text, { gfm: false, pedantic: false }).filter((item) => item.type !== "space").at(-1);
+    let token = lex(text).filter((item) => item.type !== "space").at(-1);
     const inList = token?.type === "list";
     while (token?.type === "list") {
       token = (token as Tokens.List).items.at(-1)?.tokens.filter((item) => item.type !== "space").at(-1);
@@ -88,7 +99,7 @@ function blocks(tokens: Token[], depth = 0): { content: unknown[]; structured: b
 export function markdown(text: string): string | unknown[] {
   try {
     // CommonMark block parsing; inline syntax (including task markers) stays text.
-    const tokens = Lexer.lex(text, { gfm: false, pedantic: false });
+    const tokens = lex(text);
     const result = blocks(tokens);
     if (result.structured) return result.content;
     // Remove prose-only padding without touching literal blocks or multiline code spans.

@@ -9,10 +9,19 @@ const opening = new RegExp(`^<(${NAME})(${ATTRS})\\s*>$`);
 const inline = new RegExp(`^<(${NAME})(${ATTRS})\\s*>([^<>]*)</\\1\\s*>$`);
 const closing = new RegExp(`^</(${NAME})\\s*>$`);
 
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function json(text: string): { value: unknown } | undefined {
   if (!/^[\[{]/.test(text.trimStart())) return;
+  if (!isJson(text)) return; // Accept JSON only, not YAML-like prose.
   try {
-    JSON.parse(text); // Accept JSON only, not YAML-like prose.
     const document = parseDocument(text, { schema: "json", intAsBigInt: true, uniqueKeys: true });
     if (!document.errors.length) return { value: document.toJS() };
   } catch { /* Invalid or ambiguous JSON remains text. */ }
@@ -25,8 +34,8 @@ function attributes(source: string): Record<string, string> | undefined {
   return Object.fromEntries(entries);
 }
 
-// Find an entire standalone JSON block without interpreting braces inside strings.
-function jsonEnd(lines: string[], start: number): number {
+// Find an entire standalone JSON block without interpreting braces inside strings. Undefined if it never closes.
+function jsonEnd(lines: string[], start: number): number | undefined {
   let depth = 0;
   let quoted = false;
   let escaped = false;
@@ -41,7 +50,6 @@ function jsonEnd(lines: string[], start: number): number {
       else if ((char === "}" || char === "]") && --depth <= 0) return i;
     }
   }
-  return lines.length - 1;
 }
 
 interface Frame {
@@ -102,6 +110,11 @@ function normalizeText(text: string, depth: number): unknown {
     const open = opening.exec(trimmed);
     const close = closing.exec(trimmed);
     const startsJson = /^[\[{]/.test(trimmed);
+    // Lines like "[timestamp] INFO" stay text in any container, so skip parsing everything before them.
+    if (startsJson && jsonEnd([line], 0) !== undefined && !isJson(line)) {
+      frame.text += line;
+      continue;
+    }
     if (single || open || close || startsJson) {
       const container = markdownContainer(frame.text + line);
       // A wrapper's closing tag still ends its content, even after a final list.
@@ -112,7 +125,7 @@ function normalizeText(text: string, depth: number): unknown {
       }
     }
     if (startsJson) {
-      const end = jsonEnd(lines, i);
+      const end = jsonEnd(lines, i) ?? lines.length - 1;
       const source = lines.slice(i, end + 1).join("");
       const parsed = json(source);
       if (parsed) {

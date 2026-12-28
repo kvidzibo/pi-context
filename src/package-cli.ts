@@ -511,6 +511,8 @@ export async function packageContext(args: string[]) {
       addText(to);
     }
     for (const name of logins) if (top.includes(name)) symlinkSync(realpathSync(join(agentDir, name)), join(agent, name));
+    // Pi keeps its MCP refresh lock in each agent directory, not beside the file the link points to.
+    if (top.includes("mcp-auth.json")) snapshot.warnings.push("MCP logins are shared with your live Pi, but their refresh lock isn't. If both refresh the same login at once, the server may revoke it and you must sign in again. Avoid using the same MCP server in both at the same time.");
 
     const settingsFile = join(agent, "settings.json");
     writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + "\n", { mode: 0o600 });
