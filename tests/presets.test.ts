@@ -9,7 +9,7 @@ import { bundledTexts, parseBundledRules } from "../src/instructions.ts";
 import { expandPreset, loadBundles, portablePreset } from "../src/bundles.ts";
 import { createAgentSession, createEventBus, DefaultResourceLoader, getDocsPath, ModelRuntime, SessionManager, SettingsManager,
   createCodemodeExtension, type ExtensionAPI, type ExtensionCommandContext, type ToolInfo } from "@earendil-works/pi-coding-agent";
-import { defaultPreset, loadPreferences, savePreferences, validPresets, type Preset } from "../src/preferences.ts";
+import { defaultPreset, loadPreferences, saveCodemodeOnly, saveFooter, savePreferences, validPresets, type Preset } from "../src/preferences.ts";
 import { readCatalog, saveCatalog } from "../src/catalog.ts";
 import { customize, editedLink, linkedSettings, overrideLabel, resolveLink, stored } from "../src/links.ts";
 import { extensionsPanel } from "../src/extensions.ts";
@@ -531,7 +531,27 @@ test("preset writes retain global preferences and reject conflicting edits or un
   await assert.rejects(savePreferences(path, [], undefined, { previous: [], next: [] }), /Repair invalid presets/);
 });
 
-test("preset instruction choices control projection and injection without replacing project files", async t => {
+test("unrelated saves keep unknown and invalid settings", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-unknown-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const kept = { version: 1, disabled: [], future: { a: [1] }, codemodeOnly: ["one/model", 1] };
+  await writeFile(path, JSON.stringify({ ...kept, footer: { icon: false, future: "x" } }));
+  const saved = async () => JSON.parse(await readFile(path, "utf8"));
+  assert.equal((await saveFooter(path, { usageBar: true })).icon, false);
+  await savePreferences(path, [], "vim");
+  await savePreferences(path, [], undefined, { previous: [], next: [preset()] });
+  const next = { ...kept, editor: "vim", presets: [preset()] };
+  assert.deepEqual(await saved(), { ...next, footer: { icon: false, future: "x", usageBar: true } });
+  await saveFooter(path, null);
+  assert.deepEqual(await saved(), { ...next, footer: { future: "x" } });
+  await writeFile(path, JSON.stringify({ ...next, codemodeOnly: ["one/model"] }));
+  await saveCodemodeOnly(path, "two/model", true);
+  assert.deepEqual(await saved(), { ...next, codemodeOnly: ["one/model", "two/model"] });
+});
+
+for (const name of ["AGENTS.md", "AGENTS.override.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"])
+test("preset instruction choices control projection and injection without replacing project files: " + name, async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-instructions-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   for (const folder of ["model-rules", "model-agents"]) await mkdir(join(dir, folder));
@@ -539,8 +559,8 @@ test("preset instruction choices control projection and injection without replac
   await writeFile(join(dir, "model-rules", "other.md"), "- Manual");
   await writeFile(join(dir, "model-agents", "model.md"), "Auto global");
   await writeFile(join(dir, "model-agents", "other.md"), "Manual global");
-  const global = { path: join(dir, "AGENTS.md"), content: "Original" };
-  const local = { path: join(dir, "project/AGENTS.md"), content: "Local" };
+  const global = { path: join(dir, name), content: "Original" };
+  const local = { path: join(dir, "project", name), content: "Local" };
   const prompt = "<tools>\n</tools>\n\n<rules>\n- Base\n</rules>\n\n<docs>\n</docs>\n\n" +
     [global, local].map(f => '<project_instructions path="' + f.path + '">\n' + f.content + '\n</project_instructions>').join("\n\n");
   const options = () => ({ cwd: dir, contextFiles: structuredClone([global, local]), promptGuidelines: [] });
@@ -555,7 +575,11 @@ test("preset instruction choices control projection and injection without replac
   await (await panel()).find(row => row.id === "mode")!.enter!();
   await (await panel()).find(row => row.label.includes("other.md"))!.space!();
   choice = "other.md";
-  await (await panel()).find(row => row.id === "global")!.enter!();
+  const row = (await panel()).find(row => row.id === "global")!;
+  assert.equal(row.label, "Global " + name);
+  await row.enter!();
+  // Lifecycle events expose only rendered text.
+  const rendered = { ...ctx, getSystemPromptOptions: undefined } as unknown as ExtensionCommandContext;
   for (const [mode, expected] of [["other.md", "Manual global"], ["original", "Original"], ["off", ""], ["auto", "Auto global"]]) {
     draft.agents = mode;
     const actual = options();
@@ -563,11 +587,18 @@ test("preset instruction choices control projection and injection without replac
     assert.deepEqual(actual.promptGuidelines, ["Manual"]);
     assert.deepEqual(actual.contextFiles, expected ? [{ ...global, content: expected }, local] : [local]);
     const preview = provisionalPrompt(ctx, dir, await currentProfile(ctx, dir, draft));
+    const profile = await currentProfile(rendered, dir, draft);
+    assert.equal(provisionalPrompt(rendered, dir, profile), preview);
+    assert.equal(replacementSource(dir, profile, branches([{ role: "system", content: preview }]))?.original,
+      profile.replacement && global.path);
     assert.match(preview, /- Manual/);
     assert.match(preview, /Local/);
     if (expected) assert.ok(preview.includes(expected));
     else assert.ok(!preview.includes(global.path));
   }
+  // Without a loaded global file, a project file quoting one stays intact.
+  const unloaded = { ...ctx, getSystemPromptOptions: () => ({ ...options(), contextFiles: [local] }) } as unknown as ExtensionCommandContext;
+  assert.ok(provisionalPrompt(unloaded, dir, await currentProfile(unloaded, dir, { ...draft, agents: "off" })).includes(global.path));
   draft.rules = [];
   assert.deepEqual((await currentProfile(ctx, dir, draft)).bullets, []);
   draft.rules = ["missing.md"];

@@ -38,7 +38,7 @@ The limit applies to returned text, not images, individual nested calls or direc
 
 Pi's codemode can hide direct tools, so a model reaches them only from scripts. Pi has one setting for all models; pi-context can choose it **per model**. Open **Extensions → builtin:codemode → Codemode only** (later under **codemode**) and add a model. The list is saved immediately as `codemodeOnly` in `context-settings.json`, applies to all presets, and takes effect in each session after `/reload`. Other models follow Pi's `codemode.mode`. This doesn't enable Codemode itself: add `"+codemode"` to Pi's `defaultTools`.
 
-While the list has a model, pi-context registers Pi's codemode itself through its `codemode` extension and turns `builtin:codemode` off in Pi's user settings. Removing the last model turns the built-in back on. If another extension also registers codemode, disable it first. In presets with an extension allowlist, enable the new `codemode` entry after `/reload`.
+While the list has a model, pi-context registers Pi's codemode itself through its `codemode` extension and turns `builtin:codemode` off in Pi's user settings. Removing the last model turns the built-in back on. If another extension also registers codemode, disable it first. Presets that limit extensions need the active entry enabled: `codemode` while the list has a model, `builtin:codemode` otherwise. Saving the list names the presets that would lose Codemode.
 
 Pi lists the hidden tools in a `<codemode>` prompt section instead. Presets apply there too: shorter tool and parameter descriptions, and excluded guidelines. Estimates and exports show the section for the current model. To edit a hidden tool's description, open Startup with a model that isn't listed. Requires Pi 1.9 or later.
 

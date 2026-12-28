@@ -226,7 +226,9 @@ function hasCode(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === code;
 }
 
-export async function loadPreferences(path: string): Promise<Preferences> {
+type Stored = Record<string, unknown> & { version: 1; disabled: Exclusion[] };
+
+async function readStored(path: string): Promise<Stored> {
   let text: string;
   try {
     text = await readFile(path, "utf8");
@@ -243,13 +245,20 @@ export async function loadPreferences(path: string): Promise<Preferences> {
   ) {
     throw new Error(`Invalid preferences at ${path}`);
   }
-  const presets = "presets" in value ? value.presets : undefined;
-  const bundledModels = "bundledModels" in value ? value.bundledModels : undefined;
+  return value as Stored;
+}
+
+export async function loadPreferences(path: string): Promise<Preferences> {
+  return parsePreferences(await readStored(path));
+}
+
+function parsePreferences(value: Stored): Preferences {
+  const { presets, bundledModels } = value;
   const result: Preferences = { version: 1, disabled: value.disabled };
-  if ("editor" in value && isEditor(value.editor)) result.editor = value.editor;
-  if ("codemodeOnly" in value && validModels(value.codemodeOnly)) result.codemodeOnly = value.codemodeOnly;
-  if ("footer" in value && value.footer && typeof value.footer === "object" && !Array.isArray(value.footer)) {
-    const footer = value.footer as Record<string, unknown>;
+  if (isEditor(value.editor)) result.editor = value.editor;
+  if (validModels(value.codemodeOnly)) result.codemodeOnly = value.codemodeOnly;
+  const footer = footerFields(value.footer);
+  if (footer) {
     result.footer = {};
     for (const key of footerKeys) {
       if (typeof footer[key] === "boolean") result.footer[key] = footer[key];
@@ -270,6 +279,10 @@ export async function loadPreferences(path: string): Promise<Preferences> {
   return result;
 }
 
+function footerFields(value: unknown) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
 /** Merges exclusions into the file; `editor`, when given, replaces the saved editor command. */
 export async function savePreferences(path: string, disabled: Exclusion[], editor?: string,
   change?: { previous: StoredPreset[]; next: StoredPreset[]; previousBundles?: BundleModels }): Promise<void> {
@@ -283,7 +296,7 @@ export async function savePreferences(path: string, disabled: Exclusion[], edito
   if (editor !== undefined && !isEditor(editor)) throw new Error("Invalid editor command: refusing to save preferences");
   // Snapshot caller-owned values before yielding, preserving exact text.
   const additions = disabled.map(({ source, text, occurrence, count }) => ({ source, text, occurrence, count }));
-  await updatePreferences(path, latest => {
+  await updatePreferences(path, (stored, latest) => {
     const { invalidPresets, invalidBundledModels } = latest;
     if (change && invalidPresets !== undefined) throw new Error(`Repair invalid presets in ${path} before saving presets.`);
     if (change && invalidBundledModels !== undefined) throw new Error(`Unknown or invalid bundled assignments in ${path}. Check your pi-context version before saving presets.`);
@@ -292,49 +305,55 @@ export async function savePreferences(path: string, disabled: Exclusion[], edito
       throw new Error("Presets changed in another session. Reopen /pi-context and retry.");
     }
     if (change) {
-      latest.presets = change.next;
-      delete latest.bundledModels;
+      stored.presets = change.next;
+      delete stored.bundledModels;
     }
     const seen = new Set<string>();
     const merged: Exclusion[] = [];
-    for (const { source, text, occurrence, count } of [...latest.disabled, ...additions]) {
+    for (const entry of [...latest.disabled, ...additions]) {
+      const { source, text, occurrence, count } = entry;
       const key = JSON.stringify([source, text, occurrence, count]);
       if (!seen.has(key)) {
         seen.add(key);
-        merged.push({ source, text, occurrence, count });
+        merged.push(entry);
       }
     }
-    latest.disabled = merged;
-    if (editor !== undefined) latest.editor = editor;
+    stored.disabled = merged;
+    if (editor !== undefined) stored.editor = editor;
   });
 }
 
 // Merge only the toggled setting under the same lock as preset and editor writes.
 export async function saveFooter(path: string, patch: Partial<FooterSettings> | null) {
   let saved: Partial<FooterSettings> | undefined;
-  await updatePreferences(path, latest => {
-    saved = latest.footer = patch ? { ...latest.footer, ...patch } : undefined;
+  await updatePreferences(path, (stored, latest) => {
+    saved = patch ? { ...latest.footer, ...patch } : undefined;
+    const footer = { ...footerFields(stored.footer), ...patch };
+    if (!patch) for (const key of footerKeys) delete footer[key];
+    stored.footer = Object.keys(footer).length ? footer : undefined;
   });
   return { ...footerDefaults, ...saved };
 }
 
 export async function saveCodemodeOnly(path: string, model: string, on: boolean) {
   let saved: string[] = [];
-  await updatePreferences(path, latest => {
+  await updatePreferences(path, (stored, latest) => {
+    if (stored.codemodeOnly !== undefined && !latest.codemodeOnly) {
+      throw new Error(`Repair invalid codemodeOnly in ${path} before changing Codemode only.`);
+    }
     const others = latest.codemodeOnly?.filter(key => key !== model) ?? [];
     saved = on ? [...others, model] : others;
-    latest.codemodeOnly = saved.length ? saved : undefined;
+    stored.codemodeOnly = saved.length ? saved : undefined;
   });
   return saved;
 }
 
-async function updatePreferences(path: string, update: (latest: Preferences) => void) {
+// Update only the changed keys of the stored object, so settings that are invalid or
+// from a newer version survive. `latest` holds the validated values.
+async function updatePreferences(path: string, update: (stored: Stored, latest: Preferences) => void) {
   await updateLocked(path, async () => {
-    const preferences = await loadPreferences(path);
-    update(preferences);
-    const { invalidPresets, invalidBundledModels, ...latest } = preferences;
-    const presets = invalidPresets !== undefined ? invalidPresets : latest.presets;
-    const bundledModels = invalidBundledModels !== undefined ? invalidBundledModels : latest.bundledModels;
-    return `${JSON.stringify({ ...latest, presets, bundledModels }, null, 2)}\n`;
+    const stored = await readStored(path);
+    update(stored, parsePreferences(stored));
+    return `${JSON.stringify(stored, null, 2)}\n`;
   });
 }

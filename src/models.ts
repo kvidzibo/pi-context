@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { BeforeAgentStartEvent, ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { bundledProfileText, globalProfiles, instructionLibrary, knownRules, savedRuleIds, selectedRules, type BundledRule } from "./instructions.ts";
 import { defaultPreset, type Preset } from "./preferences.ts";
@@ -10,7 +10,13 @@ import { matches } from "./rules.ts";
 import type { Item, Panel } from "./preview.ts";
 import { flatten, holdsFile, type Branch } from "./startup.ts";
 
-const globalPath = (agentDir: string) => join(agentDir, "AGENTS.md");
+// Pi loads the first of these from the agent directory, and never a second one.
+const globalPaths = (agentDir: string) =>
+  ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"].map(name => join(agentDir, name));
+function globalFile(agentDir: string, files?: { path: string; content: string }[]) {
+  const paths = globalPaths(agentDir);
+  return files?.find(file => paths.includes(file.path));
+}
 
 // Until the model replies, at the start of a session or after compaction,
 // there is no cached conversation for new rules to invalidate.
@@ -39,7 +45,7 @@ export function modelRules(pi: ExtensionAPI, agentDir: string, active: () => Pre
       return;
     }
     const options = event.systemPromptOptions;
-    const global = options.contextFiles?.find(file => file.path === globalPath(agentDir));
+    const global = globalFile(agentDir, options.contextFiles);
     const latest = await loadProfile(agentDir, ctx.model, !!global, preset);
     const key = JSON.stringify([ctx.model?.provider, ctx.model?.id, !!global, preset.rules, preset.agents, preset.bundledRules]);
     if (pinned?.key !== key || !hasCache(ctx)) pinned = { key, profile: latest };
@@ -71,12 +77,15 @@ const errors = (p: Profile) => [
 // Lifecycle events have only a rendered prompt; commands also expose the
 // structured inputs. Use Pi's file boundary for status recounts on reload.
 export type PromptContext = ExtensionContext & Partial<Pick<ExtensionCommandContext, "getSystemPromptOptions">>;
-const globalOpen = (agentDir: string) => `<project_instructions path="${globalPath(agentDir)}">\n`;
+const fileOpen = (path: string) => `<project_instructions path="${path}">\n`;
+// Pi puts the global file before project files, which could quote another global path.
+const renderedGlobal = (agentDir: string, text: string) => globalPaths(agentDir).map(fileOpen)
+  .filter(open => text.includes(open)).sort((a, b) => text.indexOf(a) - text.indexOf(b))[0];
 
 export function currentProfile(ctx: PromptContext, agentDir: string, preset?: Preset, base?: string) {
   const options = ctx.getSystemPromptOptions?.();
-  const global = options ? options.contextFiles?.some(file => file.path === globalPath(agentDir))
-    : (base ?? ctx.getSystemPrompt()).includes(globalOpen(agentDir));
+  const global = options ? globalFile(agentDir, options.contextFiles)
+    : renderedGlobal(agentDir, base ?? ctx.getSystemPrompt());
   return loadProfile(agentDir, ctx.model, !!global, preset);
 }
 
@@ -116,12 +125,14 @@ export function provisionalPrompt(ctx: PromptContext, agentDir: string, profile:
     }
   }
   if (profile.replacement || profile.omitGlobal) {
-    const open = globalOpen(agentDir);
+    const file = globalFile(agentDir, options?.contextFiles);
+    const open = options ? file && fileOpen(file.path) : renderedGlobal(agentDir, text);
     const close = "\n</project_instructions>";
+    if (!open) return text;
     const start = text.indexOf(open);
     if (start < 0) return text;
     const at = start + open.length;
-    const content = options?.contextFiles?.find(file => file.path === globalPath(agentDir))?.content;
+    const content = file?.content;
     const end = content !== undefined ? at + content.length : text.indexOf(close, at);
     if (end >= at && text.startsWith(close, end) && (content === undefined || text.startsWith(content, at))) {
       if (profile.replacement) text = text.slice(0, at) + profile.replacement.content + text.slice(end);
@@ -137,13 +148,14 @@ export function provisionalPrompt(ctx: PromptContext, agentDir: string, profile:
 }
 
 // Pi deliberately retains the global path on a replacement. Do not attribute
-// its contents to AGENTS.md, or to a profile that no longer matches the snapshot.
+// its contents to that file, or to a profile that no longer matches the snapshot.
 export function replacementSource(agentDir: string, profile: Profile, roots: Branch[]) {
   const file = profile.replacement;
   if (!file) return;
-  const original = globalPath(agentDir);
-  const wrapper = `<project_instructions path="${original}">\n${file.content}\n</project_instructions>`;
-  if (!holdsFile(flatten(roots), original, wrapper)) return;
+  const nodes = flatten(roots);
+  const original = globalPaths(agentDir).find(path =>
+    holdsFile(nodes, path, fileOpen(path) + file.content + "\n</project_instructions>"));
+  if (!original) return;
   return { original, path: file.path, content: file.content };
 }
 
@@ -222,7 +234,8 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
   // The shared folder editor lists available files even on Default.
   const p = await currentProfile(ctx, agentDir, preset ?? defaultPreset());
   const items: Item[] = [];
-  const global = ctx.getSystemPromptOptions().contextFiles?.find(file => file.path === globalPath(agentDir));
+  const global = globalFile(agentDir, ctx.getSystemPromptOptions().contextFiles);
+  const globalLabel = "Global " + (global ? basename(global.path) : "AGENTS.md");
   if (preset) {
     const selected = preset.rules;
     // Selection follows filenames even when one parse error leaves p.active empty.
@@ -264,17 +277,17 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
   }
   const value = preset?.agents === "auto" && p.replacement ? "Auto · " + p.replacement.file : selected?.label ?? preset?.agents;
   items.push({ section: ["Global instructions", "Project files unchanged"], enterLabel: "choose file",
-    id: "global", label: "Global AGENTS.md", value: value ?? p.replacement?.file ?? (global ? "original" : "not loaded"),
+    id: "global", label: globalLabel, value: value ?? p.replacement?.file ?? (global ? "original" : "not loaded"),
     enter: preset ? async () => {
-      const answer = await ctx.ui.select(`Global AGENTS.md  /  ${preset.name}\nCurrent: ${terminalSafe(value ?? "Original")}   ·   Project instructions stay in place.`,
+      const answer = await ctx.ui.select(`${globalLabel}  /  ${preset.name}\nCurrent: ${terminalSafe(value ?? "Original")}   ·   Project instructions stay in place.`,
         choices.map(c => terminalSafe(c.label)));
       const choice = choices.find(c => terminalSafe(c.label) === answer);
       if (!choice) return;
-      if ("note" in choice && !await ctx.ui.confirm(`Use ${choice.label} instead of global AGENTS.md?`,
+      if ("note" in choice && !await ctx.ui.confirm(`Use ${choice.label} instead of ${globalLabel.replace("G", "g")}?`,
         choice.note + " After choosing, press v to review before saving. Your files stay unchanged.")) return;
       preset.agents = choice.id;
     } : undefined,
-    source: previewOnly?.path ?? p.replacement?.path ?? globalPath(agentDir),
+    source: previewOnly?.path ?? p.replacement?.path ?? global?.path ?? join(agentDir, "AGENTS.md"),
     raw: previewText ?? (p.omitGlobal ? "Global file excluded." : p.replacement?.content ?? global?.content ?? "Pi did not load a global AGENTS.md.") });
   for (const key of ["rulesDir", "agentsDir"] as const) {
     const label = key === "rulesDir" ? "Rule files" : "AGENTS.md replacements";
