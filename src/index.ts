@@ -5,7 +5,7 @@ import { basename, join, resolve } from "node:path";
 import { getAgentDir, SettingsManager, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { extensionsPanel } from "./extensions.ts";
-import { checkPinnedPi } from "./pinned.ts";
+import { checkPinnedPi, requirePackaged } from "./pinned.ts";
 import { namedPreset, presetNames, readCatalog } from "./catalog.ts";
 import { contextSources } from "./sources.ts";
 import { livePanel } from "./live.ts";
@@ -192,6 +192,7 @@ export default function contextInspector(pi: ExtensionAPI) {
     const { presets } = await readCatalog(settingsPath, agentDir);
     const name = requested ?? await ctx.ui.select("Export unredacted startup context as Normalized YAML", presetNames(presets));
     if (!name) return;
+    requirePackaged(agentDir, name);
     const data = await controls.startupContext(ctx, namedPreset(presets, name));
     const path = await saveRequest(data, await prepareDirectory(directory, ctx.cwd), "Normalized YAML", "startup");
     const warning = data.warnings.length ? " · Check instruction warnings in the file" : "";

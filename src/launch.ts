@@ -66,10 +66,8 @@ export async function launchPlan({ preset: name, model, cwd, providerExtensions 
   if (providerExtensions.length && (!isolated || !model)) {
     throw new Error("--provider-extension requires a provider-only preset and a provider/id model.");
   }
-  if (!preset) {
-    requirePackaged(agentDir);
-    return;
-  }
+  requirePackaged(agentDir, preset?.name);
+  if (!preset) return;
   const result: LaunchPlan = {
     fingerprint: fingerprint(preset), launchTools: preset.launchTools,
     launchExtensions: preset.launchExtensions, tags: preset.tags, ruleIds: ruleIds(preset),

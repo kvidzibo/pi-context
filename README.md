@@ -69,7 +69,7 @@ Every Pi process that inherits `PI_CODING_AGENT_DIR` uses the copies. The comman
 | Option | Use |
 | --- | --- |
 | `--preset NAME` | A saved preset or `Default`. Repeat it for each preset the run uses. `Default` includes every enabled extension and saved preset |
-| `--output DIR` | A new folder, outside Pi's settings and the extensions being copied |
+| `--output DIR` | A new folder, outside Pi's settings, the extensions being copied and any folder with `node_modules` |
 | `--include FILE` | Also copy this file or folder from Pi's settings directory. Repeatable |
 
 | Part | In the package |

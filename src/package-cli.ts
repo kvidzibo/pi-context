@@ -164,10 +164,12 @@ class Snapshot {
       this.warnings.push(`${entry} may use files beside it at runtime. Only the files it imports by name are copied. Give it its own folder with a package.json to copy everything.`);
     }
     this.checkModules(imported, root);
-    if (!loose && !inside(root, this.agentDir)) {
-      const linked = new Set([...imported].filter(file => inside(file, root)).map(real));
-      const outside = [...imported].filter(file => !inside(file, root) && !linked.has(file) && basename(file) !== "node_modules");
-      if (outside.length) this.warnings.push(`${entry} imports files outside ${root}, which aren't copied: ${outside.join(", ")}`);
+    if (!loose) {
+      // Neighbours in Pi's settings directory are copied below.
+      const reach = inside(root, this.agentDir) ? this.agentDir : root;
+      const linked = new Set([...imported].filter(file => inside(file, reach)).map(real));
+      const outside = [...imported].filter(file => !inside(file, reach) && !linked.has(file) && basename(file) !== "node_modules");
+      if (outside.length) this.warnings.push(`${entry} imports files outside ${reach}, which aren't copied: ${outside.join(", ")}`);
     }
     // Keep helpers shared with the package's neighbours, such as ../../lib/format.ts.
     if (!loose && inside(root, this.agentDir)) for (const file of files) if (!inside(file, root) && inside(file, this.agentDir)) this.copy(file, this.place(file));
@@ -182,7 +184,11 @@ class Snapshot {
       const built = [...imported].filter(file => !modules(file) && ignored.some(path => inside(file, path)));
       const wanted = ignored.filter(path => modules(path) || built.some(file => inside(file, path) || (dirname(file) !== root && inside(path, dirname(file)))));
       const folders = new Set([...imported].filter(file => !modules(file) && inside(file, root)).map(file => dirname(file)));
-      const left = ignored.filter(path => !wanted.includes(path) && [...folders].some(dir => dir === root ? dirname(path) === root && !basename(path).startsWith(".") && statSync(path, { throwIfNoEntry: false })?.isFile() : inside(path, dir)));
+      const code = [...folders].includes(root) ? [...imported].filter(file => statSync(file).isFile()).map(file => readFileSync(file, "utf8")).join("\n") : "";
+      // The top folder also holds unrelated files, so report only its loose files and the folders the code names.
+      const beside = (path: string) => dirname(path) === root && !basename(path).startsWith(".") &&
+        (statSync(path, { throwIfNoEntry: false })?.isFile() || new RegExp(`["'\`/]${basename(path).replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}["'\`/]`).test(code));
+      const left = ignored.filter(path => !wanted.includes(path) && [...folders].some(dir => dir === root ? beside(path) : inside(path, dir)));
       if (left.length) this.warnings.push(`${root} has ignored files beside its code, which aren't copied: ${left.map(path => relative(root, path)).join(", ")}`);
       for (const file of [...known ? [] : list("--cached", "--others"), ...wanted]) files.add(resolve(file));
       source.commit = git(root, "rev-parse", "HEAD").trim();
@@ -330,7 +336,7 @@ export async function packageContext(args: string[]) {
   const presets = localPresets(await readCatalog(join(agentDir, "context-settings.json"), agentDir));
   const selected = names.map(name => namedPreset(presets, name));
   const everything = selected.includes(undefined);
-  if (everything) requirePackaged(agentDir);
+  for (const name of names) requirePackaged(agentDir, name);
   for (const preset of everything ? presets : selected) {
     // Pi Context doesn't follow these links, so a preset can't gain an extension. Its copy must not either.
     const link = preset?.allowedExtensions?.find(path => real(path) !== path);
@@ -509,6 +515,10 @@ export async function packageContext(args: string[]) {
       `[ -n "$PI_PACKAGE_DIR" ] || export PI_PACKAGE_DIR=${quote(getPackageDir())}`, `exec node ${quote(cli)} "$@"`, ""].join("\n"), { mode: 0o755 });
     const copies = (resources: Iterable<ResolvedResource>) => new Set([...resources].map(r => real(snapshot.locate(r.path) ?? r.path)));
     await limitResources(agent, settingsFile, { extensions: copies(needed), skills: copies(enabled("skills")), prompts: copies(enabled("prompts")), themes: copies(enabled("themes")) });
+    for (let dir = dirname(output); ; dir = dirname(dir)) {
+      if (existsSync(join(dir, "node_modules"))) throw new Error(`Choose an output directory outside ${dir}. Extensions there could load live modules from ${join(dir, "node_modules")}.`);
+      if (dir === dirname(dir)) break;
+    }
     checkExtensions(agent);
     const { sources, warnings } = snapshot;
     writeFileSync(join(output, manifestName), JSON.stringify({

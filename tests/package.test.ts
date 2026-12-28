@@ -136,6 +136,12 @@ test("a package holds only what its presets need", { skip }, t => {
     assert.match(result.stderr, /Default isn't in this package/);
   }
   assert.match(run(join(output, "bin/pi-context"), pinned, "export", "--preset", "Bundled · Worker").stderr, /Bundled · Worker isn't in this package/);
+  // Saved later in the package, so its extensions may be missing.
+  const catalog = JSON.parse(readFileSync(join(pinned, "context-settings.json"), "utf8"));
+  write(join(pinned, "context-settings.json"), { ...catalog, presets: [...catalog.presets, { ...catalog.presets[0], name: "Later" }] });
+  for (const args of [["launch"], ["package", "--output", output + "-2"]]) {
+    assert.match(run(join(output, "bin/pi-context"), pinned, ...args, "--preset", "Later").stderr, /Later isn't in this package/);
+  }
 });
 
 test("a package can hold several presets, or everything with Default", { skip }, t => {
@@ -355,6 +361,9 @@ test("packaging refuses extensions that wouldn't load from the copy", { skip }, 
   write(join(tool, "index.js"), "export default () => {};");
   write(join(agent, "extensions/loose.js"), extension("above", "above"));
   assert.match(pack("--preset", "Default", "--output", output).stderr, /above is installed outside its folder/);
+  write(join(agent, "extensions/loose.js"), "export default () => {};");
+  assert.match(pack("--preset", "Default", "--output", output).stderr, /could load live modules/);
+  rmSync(join(home, "node_modules"), { recursive: true });
   write(join(agent, "extensions/loose.js"), extension("broken", "not-installed"));
   const broken = pack("--preset", "Default", "--output", output);
   assert.equal(broken.status, 1);
@@ -396,7 +405,9 @@ test("a package keeps extensions disabled by an old linked path, and reports fil
   write(join(work, "excluded.js"), 'import { readFileSync } from "node:fs"; export default pi => pi.on("input", () => readFileSync(import.meta.dirname + "/x.md"));');
   write(join(tool, ".gitignore"), "node_modules\n.env\n*.wasm\n");
   write(join(tool, "model.wasm"), "x");
-  write(join(tool, "index.js"), 'export default () => () => [import("../shared.js"), "review"];');
+  write(join(tool, "assets/data.wasm"), "x");
+  write(join(tool, "results/run.wasm"), "x");
+  write(join(tool, "index.js"), 'export default () => () => [import("../shared.js"), "review", "assets"];');
   write(join(work, "shared.js"), "");
   write(join(agent, "review/settings.json"), {});
   write(join(agent, "extensions/loose.js"), 'export default () => mode => import("./modes/" + mode + ".js");');
@@ -405,7 +416,7 @@ test("a package keeps extensions disabled by an old linked path, and reports fil
   const made = pack("--preset", "Default", "--preset", "Off", "--output", output);
   assert.equal(made.status, 0, made.stderr);
   assert.match(made.stderr, /excluded\.js may use files beside it/);
-  assert.match(made.stderr, /ignored files beside its code, which aren't copied: model\.wasm/);
+  assert.match(made.stderr, /ignored files beside its code, which aren't copied: assets, model\.wasm\n/);
   assert.match(made.stderr, /loose\.js may use files beside it/);
   assert.match(made.stderr, /imports files outside .*tool, which aren't copied: .*shared\.js/);
   assert.match(made.stderr, /Not copied .*review\//);
