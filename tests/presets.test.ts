@@ -524,7 +524,7 @@ test("preset instruction choices control projection and injection without replac
   const options = () => ({ cwd: dir, contextFiles: structuredClone([global, local]), promptGuidelines: [] });
   let choice = "";
   const ctx = { model: { provider: "one", id: "model" }, getSystemPrompt: () => prompt, getSystemPromptOptions: options,
-    ui: { select: async () => choice } } as unknown as ExtensionCommandContext;
+    sessionManager: SessionManager.inMemory(dir), ui: { select: async () => choice, setStatus() {} } } as unknown as ExtensionCommandContext;
   const draft = preset();
   let inject!: (event: any, ctx: ExtensionCommandContext) => Promise<void>;
   modelRules({ on: (_: string, handler: typeof inject) => { inject = handler; } } as unknown as ExtensionAPI, dir, () => draft);
@@ -564,7 +564,7 @@ test("invalid matching rules preserve automatic and explicit file choices throug
 
   const warnings: string[] = [];
   const ctx = { model: { provider: "one", id: "model" }, hasUI: true, getSystemPromptOptions: () => ({}),
-    ui: { select: async () => "Select files", notify: (message: string) => warnings.push(message) } } as unknown as ExtensionCommandContext;
+    sessionManager: SessionManager.inMemory(dir), ui: { select: async () => "Select files", setStatus() {}, notify: (message: string) => warnings.push(message) } } as unknown as ExtensionCommandContext;
   const draft = preset();
   const panel = await modelPanel(ctx, dir, draft);
   assert.match(panel.note!, /Rule files not applied: one__model\.md:1/);
@@ -605,8 +605,8 @@ test("bundled rules compose with file choices and custom prompts without a globa
   await writeFile(join(dir, "model-rules/model.md"), "- From file\n- " + text);
   const draft = { ...preset(), bundledRules: ["reasoning/challenge-assumptions", "environment/isolated-ui-sessions"] };
   const options = { customPrompt: "Base", sections: {}, promptGuidelines: [] };
-  const ctx = { model: { provider: "other", id: "model" }, getSystemPrompt: () => "Base",
-    getSystemPromptOptions: () => options } as unknown as ExtensionCommandContext;
+  const ctx = { model: { provider: "other", id: "model" }, getSystemPrompt: () => "Base", ui: { setStatus() {} },
+    sessionManager: SessionManager.inMemory(dir), getSystemPromptOptions: () => options } as unknown as ExtensionCommandContext;
   const expected = "- From file\n- " + text + "\n- Use isolated sessions for UI testing.";
   const p = await currentProfile(ctx, dir, draft);
   assert.equal(provisionalPrompt(ctx, dir, p), "Base\n\n<model_rules>\n" + expected + "\n</model_rules>");
@@ -878,8 +878,8 @@ test("bundled global profiles are explicit, previewable and independent of same-
   const ctx = { model: { provider: "test", id: "gpt-6.3-astra" }, getSystemPrompt: () => loaded ? prompt : "",
     getSystemPromptOptions: options, ui: {
       select: async (_: string, choices: string[]) => { assert.ok(choices.includes(choice)); return choice; },
-      confirm: async () => confirm,
-    } } as unknown as ExtensionCommandContext;
+      confirm: async () => confirm, setStatus() {},
+    }, sessionManager: SessionManager.inMemory(dir) } as unknown as ExtensionCommandContext;
   const draft = preset();
   const row = async () => (await modelPanel(ctx, dir, draft)).items.find(item => item.id === "global")!;
   assert.equal((await currentProfile(ctx, dir, draft)).replacement, undefined);
