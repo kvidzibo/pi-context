@@ -267,7 +267,12 @@ test("moving an old log applies the limit without a new change", async t => {
   await contextHistory(agentDir)([system({ rules: "Same" })], origin);
   const names = await files();
   assert.deepEqual([names.length, names[0]], [HISTORY_LIMIT, join(id, "000006.json")]);
-  assert.equal((await readdir(directory)).length, 1);
+
+  // Earlier versions add entries through the link without removing any.
+  const [last] = names.slice(-1);
+  await cp(join(directory, last), join(old, id, "000106.json"));
+  await contextHistory(agentDir)([system({ rules: "Same" })], origin);
+  assert.deepEqual([(await files()).length, (await files())[0]], [HISTORY_LIMIT, join(id, "000007.json")]);
 });
 
 test("reordering sections is a change", async t => {

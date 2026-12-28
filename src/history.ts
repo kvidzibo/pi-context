@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { cp, link, lstat, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
@@ -136,52 +136,27 @@ const isFolder = async (path: string) => (await lstat(path).catch(unless("ENOENT
 async function moveOldLog(old: string, directory: string) {
   if (!await isFolder(old)) return;
   await mkdir(dirname(directory), { recursive: true, mode: 0o700 });
-  let moved: string | undefined = directory;
-  try { await rename(old, directory); }
-  catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    // Another session moved it first, and may have left the link.
-    if (code === "ENOENT" || code === "EISDIR") return;
-    unless("EXDEV", ...EXISTS)(error as NodeJS.ErrnoException);
-    moved = await moveSeparately(old, directory);
+  let moved = directory;
+  try {
+    // Windows reports EPERM when the target folder exists.
+    await rename(old, directory).catch(unless("ENOTEMPTY", "EEXIST", "EPERM"));
+    if (await isFolder(old)) {
+      // The new log keeps its order, so late entries go beside it.
+      moved = `${directory}-${randomUUID().slice(0, 8)}`;
+      await rename(old, moved);
+    }
+  } catch (error) {
+    // Another session moved it first (EISDIR: and left the link), or the new log is on
+    // another file system. That can't be moved atomically, so the old log stays.
+    return unless("ENOENT", "EISDIR", "EXDEV")(error as NodeJS.ErrnoException);
   }
+  // Another session can replace the folder with its link between the check and the move.
+  if (!await isFolder(moved)) await rm(moved, { force: true });
   // An older session can recreate the folder first. The next logged change then moves it.
   await symlink(directory, old, "junction").catch(unless("EEXIST"));
-  if (!moved) return;
-  for (const item of await readdir(moved, { withFileTypes: true })) {
-    if (item.isDirectory()) await prune(join(moved, item.name));
+  for (const id of await readdir(moved).catch(unless("ENOENT")) ?? []) {
+    if (/^[\da-f]{16}$/.test(id) && await isFolder(join(moved, id))) await prune(join(moved, id));
   }
-}
-
-// Windows reports EPERM when the target folder exists.
-const EXISTS = ["ENOTEMPTY", "EEXIST", "EPERM"];
-
-/** For another file system, or an existing new log. That log keeps its order, so late entries go beside it. */
-async function moveSeparately(old: string, directory: string) {
-  // Take the folder first, so nothing is added to it or moved twice.
-  const claim = `${old}.${randomUUID()}`, beside = `${directory}-${randomUUID().slice(0, 8)}`;
-  try { await rename(old, claim); }
-  catch (error) { return void unless("ENOENT")(error as NodeJS.ErrnoException); }
-  // Another session just moved the folder, so this is its link.
-  if (!await isFolder(claim)) return void await rm(claim);
-  try { await rename(claim, beside); }
-  catch (error) {
-    try {
-      unless("EXDEV")(error as NodeJS.ErrnoException);
-      await cp(claim, beside, { recursive: true });
-    } catch (failure) {
-      await rm(beside, { recursive: true, force: true });
-      await rename(claim, old).catch(() => {});
-      throw failure;
-    }
-    await rm(claim, { recursive: true, force: true });
-  }
-  try { await rename(beside, directory); }
-  catch (error) {
-    unless(...EXISTS)(error as NodeJS.ErrnoException);
-    return beside;
-  }
-  return directory;
 }
 
 /** Save a change when this history last recorded different context. */
@@ -198,7 +173,8 @@ export async function logChange(directory: string, origin: Origin, context: Part
       // Older files can hold names that are masked now.
       const known = Object.fromEntries(Object.entries(before ?? {}).map(([part, text]) => [part, stable(text)]));
       const changes = changedParts(known, context);
-      if (before && !changes.length) return;
+      // Earlier versions add entries without removing old ones.
+      if (before && !changes.length) return await prune(folder);
       const entry = { time: new Date().toISOString(), event: before ? "changed" : "first", ...origin, changes, context };
       await writeFile(temp, JSON.stringify(entry, null, 2) + "\n", { mode: 0o600 });
       try { await link(temp, entryPath(folder, last + 1)); }

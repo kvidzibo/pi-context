@@ -21,11 +21,12 @@ delete process.env.PI_CONTEXT_FINGERPRINT;
 
 async function offline(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), "pi-codemode-only-"));
-  const previous = process.env.PI_CODING_AGENT_DIR;
+  const previous = process.env.PI_CODING_AGENT_DIR, state = process.env.XDG_STATE_HOME;
   process.env.PI_CODING_AGENT_DIR = dir;
   process.env.XDG_STATE_HOME = join(dir, "state");
   t.after(async () => {
     if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previous;
+    if (state === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = state;
     await rm(dir, { recursive: true, force: true });
   });
   const modelRuntime = await ModelRuntime.create({ authPath: join(dir, "auth.json"), modelsPath: null, modelsStorePath: join(dir, "models-store.json") });
