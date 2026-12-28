@@ -2,14 +2,17 @@ import { isAbsolute } from "node:path";
 import type { ToolInfo } from "@earendil-works/pi-coding-agent";
 import type { DescriptionOverride, Preset } from "./preferences.ts";
 import type { StartupMessage, StartupTool } from "./startup.ts";
+import { isPiCodemode } from "./codemode.ts";
 import { compactParameters } from "./parameters.ts";
 import { real } from "./reload.ts";
+
+const sourceOf = (tool: ToolInfo) => isPiCodemode(tool) ? "builtin:codemode" : tool.sourceInfo.path;
 
 // Filtered launches register the resolved entry, normal sessions may use
 // its symlink. An override can be edited or reset in either session.
 function matches(tool: ToolInfo, entry: DescriptionOverride) {
   const path = tool.sourceInfo.path;
-  return entry.name === tool.name && (entry.source === path ||
+  return entry.name === tool.name && (entry.source === path || entry.source === sourceOf(tool) ||
     (isAbsolute(path) && isAbsolute(entry.source) && real(entry.source) === real(path)));
 }
 
@@ -21,7 +24,7 @@ export function descriptionFor(tool: ToolInfo, entries: DescriptionOverride[]) {
 export function setDescription(preset: Preset, tool: ToolInfo, text?: string) {
   const entries = preset.descriptions?.filter(entry => !matches(tool, entry)) ?? [];
   if (text !== undefined) {
-    entries.push({ name: tool.name, source: tool.sourceInfo.path, text });
+    entries.push({ name: tool.name, source: sourceOf(tool), text });
   }
   if (entries.length) preset.descriptions = entries;
   else delete preset.descriptions;

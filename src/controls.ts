@@ -8,7 +8,7 @@ import type { Preset } from "./preferences.ts";
 import { launchEnvironment } from "./verify.ts";
 import { fingerprint, registerLauncher } from "./launch.ts";
 import { launchPreset, localPresets, readCatalog, saveCatalog, type Catalog } from "./catalog.ts";
-import { withOutputLimit } from "./codemode.ts";
+import { isPiCodemode, withOutputLimit } from "./codemode.ts";
 import { real, currentLoadout } from "./reload.ts";
 import { loadToggles } from "./toggle.ts";
 import { modelKey, projectedStartup, projectionBase, startupContext } from "./projection.ts";
@@ -198,7 +198,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   pi.on("tool_call", (event) => {
     const limit = active?.codemode?.maxOutputTokens;
     if (limit === undefined || event.toolName !== "codemode" || typeof event.input.code !== "string") return;
-    if (pi.getAllTools().find(t => t.name === "codemode")?.sourceInfo.path !== "builtin:codemode") return;
+    if (!pi.getAllTools().some(isPiCodemode)) return;
     event.input.code = withOutputLimit(event.input.code, limit);
   });
   pi.on("before_agent_start", (event) => {

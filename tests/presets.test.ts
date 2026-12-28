@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { bundledTexts, parseBundledRules } from "../src/instructions.ts";
 import { expandPreset, loadBundles, portablePreset } from "../src/bundles.ts";
 import { createAgentSession, createEventBus, DefaultResourceLoader, getDocsPath, ModelRuntime, SessionManager, SettingsManager,
-  type ExtensionAPI, type ExtensionCommandContext, type ToolInfo } from "@earendil-works/pi-coding-agent";
+  createCodemodeExtension, type ExtensionAPI, type ExtensionCommandContext, type ToolInfo } from "@earendil-works/pi-coding-agent";
 import { defaultPreset, loadPreferences, savePreferences, validPresets, type Preset } from "../src/preferences.ts";
 import { readCatalog, saveCatalog } from "../src/catalog.ts";
 import { customize, editedLink, linkedSettings, overrideLabel, resolveLink, stored } from "../src/links.ts";
@@ -16,6 +16,7 @@ import { extensionsPanel } from "../src/extensions.ts";
 import { currentLoadout, reloadExtensions } from "../src/reload.ts";
 import { branches, filterStartup } from "../src/startup.ts";
 import { startupCosts } from "../src/breakdown.ts";
+import { isPiCodemode } from "../src/codemode.ts";
 import { declarationOverride, descriptionFor, setDescription } from "../src/descriptions.ts";
 import { projectedStartup } from "../src/projection.ts";
 import { startupPanel } from "../src/tree.ts";
@@ -1002,6 +1003,26 @@ test("allowlisted built-ins survive project overrides only when enabled in both 
   ctx.reload = async () => { started = true; await loader.reload(); };
   await assert.rejects(reloadExtensions(ctx, pi, draft, currentLoadout(), agentDir));
   assert.equal(started, false);
+});
+
+test("codemode settings follow an extension that re-registers Pi's codemode", async () => {
+  let registered: any;
+  createCodemodeExtension()({ registerTool: (tool: unknown) => { registered = tool; }, on() {} } as any);
+  const at = (path: string, description = registered.description) =>
+    ({ ...registered, description, sourceInfo: { path } }) as ToolInfo;
+  const replacement = at("/ext/codemode.ts"), other = at("/ext/other.ts", "Runs code");
+  const entries = [{ name: "codemode", source: "builtin:codemode", text: "Short" }];
+  assert.equal(isPiCodemode(replacement), true);
+  assert.equal(descriptionFor(replacement, entries), "Short");
+  assert.equal(isPiCodemode(other), false);
+  assert.equal(descriptionFor(other, entries), undefined);
+  // Edits saved under the extension's own path win over inherited text until replaced.
+  const saved = { name: "codemode", source: "/ext/codemode.ts", text: "Saved" };
+  assert.equal(descriptionFor(replacement, [...entries, saved]), "Saved");
+  const draft = { ...preset(), descriptions: [...entries, saved] };
+  setDescription(draft, replacement, "Edited");
+  assert.equal(draft.descriptions.length, 1);
+  assert.equal(descriptionFor(at("builtin:codemode"), draft.descriptions!), "Edited");
 });
 
 test("description edits and resets follow a stable installation across filtered and normal sessions", async t => {
