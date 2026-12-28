@@ -30,7 +30,7 @@ node eval/run.ts score --out /tmp/eval-NAME    # offline: score again
 
 | Option | Default |
 |---|---|
-| `--model` | `astra`: GPT-6.3 Astra, medium. Or `opus`: Claude Opus 5.6, low |
+| `--model` | `astra`: GPT-6.3 Astra, medium. Or `opus`: Claude Opus 5.6, low, with tools only available from scripts |
 | `--limits` | `3000,5000,10000` |
 | `--cases`, `--reps` | All six, 3 |
 | `--ref` | `HEAD`: commit to take the extension from |
