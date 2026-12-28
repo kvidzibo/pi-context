@@ -1,11 +1,12 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { VERSION } from "@earendil-works/pi-coding-agent";
 
 export const manifestName = "pi-context-package.json";
 
 function readPackage(agentDir: string): { path: string; pi: string; presets: string[] } | undefined {
-  const path = join(dirname(agentDir), manifestName);
+  if (!existsSync(agentDir)) return;
+  const path = join(dirname(realpathSync(agentDir)), manifestName);
   return existsSync(path) ? { ...JSON.parse(readFileSync(path, "utf8")), path } : undefined;
 }
 

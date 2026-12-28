@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
@@ -43,7 +43,7 @@ function setup(t: TestContext) {
 
   // Shares node_modules with an unrelated package.
   const modules = join(agent, "npm", "node_modules");
-  write(join(modules, "shared/package.json"), { name: "shared", version: "2.0.0", type: "module", dependencies: { used: "1" }, pi: { extensions: ["./index.js"] } });
+  write(join(modules, "shared/package.json"), { name: "shared", version: "2.0.0", type: "module", devDependencies: { used: "1" }, pi: { extensions: ["./index.js"] } });
   write(join(modules, "shared/index.js"), extension("shared_tool", "used"));
   write(join(modules, "used/package.json"), { name: "used", version: "1.0.0", type: "module", exports: "./index.js" });
   write(join(modules, "used/index.js"), 'export const description = "Shared";');
@@ -67,7 +67,7 @@ function setup(t: TestContext) {
   write(join(work, "rules/*.md"), "- Follow the frozen rule.");
 
   const run = (bin: string, agentDir: string, ...args: string[]) => spawnSync(bin, args, { cwd: work, encoding: "utf8", timeout: 30_000,
-    env: { HOME: home, PATH: process.env.PATH, PI_CODING_AGENT_DIR: agentDir, ...(agentDir === agent && { PI_PACKAGE_DIR: getPackageDir() }), PI_OFFLINE: "1" } });
+    env: { HOME: home, PATH: process.env.PATH, PI_CODING_AGENT_DIR: agentDir, ...(!bin.endsWith("bin/pi-context") && { PI_PACKAGE_DIR: getPackageDir() }), PI_OFFLINE: "1" } });
   const pack = (...args: string[]) => run(join(repo, "bin/pi-context.js"), agent, "package", ...args);
   return { home, agent, work, tool, output, run, pack };
 }
@@ -197,9 +197,13 @@ test("a package stops when another Pi version runs it", { skip }, t => {
   assert.equal(pack("--preset", "Lean", "--output", output).status, 0);
   const path = join(output, "pi-context-package.json");
   write(path, { ...JSON.parse(readFileSync(path, "utf8")), pi: "0.0.1" });
-  const result = run(join(output, "bin/pi-context"), join(output, "agent"), "export", "--preset", "Lean");
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /made for Pi 0\.0\.1/);
+  const link = output + "-link";
+  symlinkSync(join(output, "agent"), link);
+  const cli = JSON.parse(readFileSync(path, "utf8")).sources.find((s: { to: string }) => s.to.endsWith("/" + basename(repo))).to;
+  for (const result of [run(join(output, "bin/pi-context"), join(output, "agent"), "export", "--preset", "Lean"), run(join(output, cli, "bin/pi-context.js"), link, "export", "--preset", "Lean")]) {
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /made for Pi 0\.0\.1/);
+  }
 });
 
 test("a package keeps linked folders, built entry points and modules of loose extensions", { skip }, t => {
@@ -410,7 +414,7 @@ test("a package keeps extensions disabled by an old linked path, and reports fil
   write(join(tool, "index.js"), 'export default () => () => [import("../shared.js"), "review", "assets"];');
   write(join(work, "shared.js"), "");
   write(join(agent, "review/settings.json"), {});
-  write(join(agent, "extensions/loose.js"), 'export default () => mode => import("./modes/" + mode + ".js");');
+  write(join(agent, "extensions/loose.js"), 'export default () => mode => require("./modes/" + mode + ".js");');
   write(join(agent, "context-settings.json"), { version: 1, disabled: [], presets: [{ name: "Off", models: [], agents: "original", rules: "auto", disabled: [],
     disabledExtensions: [join(work, "old.js")] }] });
   const made = pack("--preset", "Default", "--preset", "Off", "--output", output);

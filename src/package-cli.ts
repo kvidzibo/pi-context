@@ -160,7 +160,7 @@ class Snapshot {
     const imported = importedFiles(entry);
     const files = new Set(own ? [folder, ...imported] : imported);
     const root = loose ? commonFolder(files, this.agentDir) : folder;
-    if (loose && !own && [...imported].some(file => statSync(file).isFile() && /import\.meta\.|__dirname|import\(\s*(?!["'][^"'\n]*["']\s*[,)])/.test(readFileSync(file, "utf8")))) {
+    if (loose && !own && [...imported].some(file => statSync(file).isFile() && /import\.meta\.|__dirname|\b(?:import|require)\(\s*(?!["'][^"'\n]*["']\s*[,)])/.test(readFileSync(file, "utf8")))) {
       this.warnings.push(`${entry} may use files beside it at runtime. Only the files it imports by name are copied. Give it its own folder with a package.json to copy everything.`);
     }
     this.checkModules(imported, root);
@@ -184,11 +184,11 @@ class Snapshot {
       const built = [...imported].filter(file => !modules(file) && ignored.some(path => inside(file, path)));
       const wanted = ignored.filter(path => modules(path) || built.some(file => inside(file, path) || (dirname(file) !== root && inside(path, dirname(file)))));
       const folders = new Set([...imported].filter(file => !modules(file) && inside(file, root)).map(file => dirname(file)));
-      const code = [...folders].includes(root) ? [...imported].filter(file => statSync(file).isFile()).map(file => readFileSync(file, "utf8")).join("\n") : "";
-      // The top folder also holds unrelated files, so report only its loose files and the folders the code names.
+      const code = [...imported].filter(file => statSync(file).isFile()).map(file => readFileSync(file, "utf8")).join("\n");
+      // The top folder also holds unrelated files, so report only files next to imported code there and names the code mentions.
       const beside = (path: string) => dirname(path) === root && !basename(path).startsWith(".") &&
-        (statSync(path, { throwIfNoEntry: false })?.isFile() || new RegExp(`["'\`/]${basename(path).replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}["'\`/]`).test(code));
-      const left = ignored.filter(path => !wanted.includes(path) && [...folders].some(dir => dir === root ? beside(path) : inside(path, dir)));
+        ((folders.has(root) && statSync(path, { throwIfNoEntry: false })?.isFile()) || new RegExp(`["'\`/]${basename(path).replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}["'\`/]`).test(code));
+      const left = ignored.filter(path => !wanted.includes(path) && (beside(path) || [...folders].some(dir => dir !== root && inside(path, dir))));
       if (left.length) this.warnings.push(`${root} has ignored files beside its code, which aren't copied: ${left.map(path => relative(root, path)).join(", ")}`);
       for (const file of [...known ? [] : list("--cached", "--others"), ...wanted]) files.add(resolve(file));
       source.commit = git(root, "rev-parse", "HEAD").trim();
@@ -220,8 +220,17 @@ class Snapshot {
         while (!existsSync(join(dir, "node_modules", name)) && dir !== dirname(dir)) dir = dirname(dir);
         const found = join(dir, "node_modules", name);
         if (existsSync(found) && !inside(found, copied)) throw new Error(`Cannot package ${file}: ${name} is installed outside its folder, in ${found}`);
+        // An npm install can provide modules that the package doesn't declare. The top node_modules is copied whole.
+        if (existsSync(join(found, "package.json")) && !inside(found, root) && !inside(found, join(this.agentDir, "node_modules"))) {
+          this.addModule(found);
+          this.addDependencies(found, found);
+        }
       }
     }
+  }
+
+  private addModule(path: string) {
+    if (!this.sources.some(s => s.from === realpathSync(path))) this.addData(path, this.place(path));
   }
 
   // npm installs share one large node_modules. Copy only what this package can import.
@@ -241,8 +250,7 @@ class Snapshot {
       }
       if (!inside(found, root)) {
         if (!inside(found, this.agentDir)) throw new Error(`Cannot package ${dir}: ${name} is installed outside it, in ${found}`);
-        const to = this.place(found);
-        this.addData(found, to);
+        this.addModule(found);
       }
       this.addDependencies(found, root);
     }
