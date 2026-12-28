@@ -103,9 +103,9 @@ async function session(root: string, extension: string, setup: Setup, limit: num
   }
   const child = spawn("bwrap", box(work, [
     "--setenv", "PI_SKIP_VERSION_CHECK", "1", "--bind", home, "/home/eval",
-    ...provider ? [] : ["--ro-bind", join(agent, "auth.json"), "/home/eval/.pi/agent/auth.json"],
-    ...setup.bridge ? ["--ro-bind", join(agent, "npm/node_modules"), "/bridge/node_modules",
-      "--ro-bind", join(homedir(), ".claude/.credentials.json"), "/home/eval/.claude/.credentials.json"] : [],
+    ...provider ? [] : setup.bridge ? ["--ro-bind", join(agent, "npm/node_modules"), "/bridge/node_modules",
+      "--ro-bind", join(homedir(), ".claude/.credentials.json"), "/home/eval/.claude/.credentials.json"]
+      : ["--ro-bind", join(agent, "auth.json"), "/home/eval/.pi/agent/auth.json"],
     "--ro-bind", join(agent, "bin/rg"), "/local/rg", "--ro-bind", join(agent, "install/releases", setup.pi), "/pi",
     "--ro-bind", extension, "/extension", "--ro-bind", deps, "/extension/node_modules",
   ], ["node", "/pi/node_modules/.bin/pi", "--print", "--no-approve", "--no-context-files", "--no-extensions", "-e", "/extension/index.ts",
@@ -184,7 +184,7 @@ async function dry(limits: number[], ref?: string) {
   }
 }
 
-async function live(out: string, limits: number[], names: string[], reps: number, cap: number, ref?: string, model = models.astra, provider?: object) {
+async function live(out: string, limits: number[], names: string[], reps: number, cap: number, ref: string | undefined, model: { model: string; thinking: string }, provider?: object) {
   const file = join(out, "setup.json");
   if (!existsSync(file)) {
     if (readdirSync(out).length) throw new Error(out + " is not empty. Choose another --out.");
@@ -268,7 +268,7 @@ const { positionals: [mode], values } = parseArgs({ allowPositionals: true, opti
 } });
 const limits = [...new Set(values.limits.split(",").map(Number))], names = [...new Set(values.cases.split(","))];
 const reps = Number(values.reps), cap = Number(values.cap);
-if (limits.some(limit => !Number.isSafeInteger(limit) || limit < 1) || names.some(name => !cases[name]) || !models[values.model] || !Number.isSafeInteger(reps) || reps < 1 || !(cap > 0)) {
+if (limits.some(limit => !Number.isSafeInteger(limit) || limit < 1) || names.some(name => !cases[name]) || !Object.hasOwn(models, values.model) || !Number.isSafeInteger(reps) || reps < 1 || !(cap > 0)) {
   throw new Error("Unknown case or model, or invalid --limits, --reps or --cap.");
 }
 // Transcripts are private.
