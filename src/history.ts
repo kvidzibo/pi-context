@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { link, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { link, lstat, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import type { StartupMessage } from "./startup.ts";
 
@@ -102,39 +102,99 @@ function historyKey({ model, preset, mode, variant }: Origin) {
   return variant ? [model, preset, mode, variant] : [model, preset, mode];
 }
 
+/** Changes kept per history. The latest is always kept, since the next one is compared with it. */
+export const HISTORY_LIMIT = 100;
+
+const hash = (text: string, length: number) => createHash("sha256").update(text).digest("hex").slice(0, length);
+
+/** Each agent directory has its own log, so pinned setups don't mix with normal use. */
+export function logDirectory(agentDir: string) {
+  const path = resolve(agentDir);
+  const { XDG_STATE_HOME: custom } = process.env;
+  // The XDG specification ignores relative paths.
+  const state = custom && isAbsolute(custom) ? custom : join(homedir(), ".local", "state");
+  return join(state, "pi-context", "context-log", `${basename(path)}-${hash(path, 8)}`);
+}
+
+const entryPath = (folder: string, number: number) => join(folder, `${String(number).padStart(6, "0")}.json`);
+const entryNumbers = async (folder: string) => (await readdir(folder))
+  .filter(name => /^\d{6,}\.json$/.test(name)).map(name => parseInt(name)).sort((a, b) => a - b);
+
+async function prune(folder: string) {
+  for (const number of (await entryNumbers(folder)).slice(0, -HISTORY_LIMIT)) await rm(entryPath(folder, number), { force: true });
+}
+
+const unless = (...codes: string[]) => (error: NodeJS.ErrnoException) => {
+  if (!codes.includes(error.code ?? "")) throw error;
+};
+const isFolder = async (path: string) => (await lstat(path).catch(unless("ENOENT")))?.isDirectory();
+
+/**
+ * Earlier versions logged inside the agent directory. Move that log, then leave a link
+ * so sessions still running those versions write to the new location too.
+ */
+async function moveOldLog(old: string, directory: string) {
+  if (!await isFolder(old)) return;
+  await mkdir(dirname(directory), { recursive: true, mode: 0o700 });
+  let moved = directory;
+  try {
+    // Before the move, so an interruption is resumed.
+    for (const id of await readdir(old)) {
+      if (/^[\da-f]{16}$/.test(id) && await isFolder(join(old, id))) await prune(join(old, id));
+    }
+    // Windows reports EPERM when the target folder exists.
+    await rename(old, directory).catch(unless("ENOTEMPTY", "EEXIST", "EPERM"));
+    if (await isFolder(old)) {
+      // The new log keeps its order, so late entries go beside it.
+      moved = `${directory}-${randomUUID().slice(0, 8)}`;
+      await rename(old, moved);
+    }
+  } catch (error) {
+    // Another session moved it first (EISDIR: and left the link), or the new log is on
+    // another file system. That can't be moved atomically, so the old log stays.
+    return unless("ENOENT", "EISDIR", "EXDEV")(error as NodeJS.ErrnoException);
+  }
+  // Another session can replace the folder with its link between the check and the move.
+  if (!await isFolder(moved)) await rm(moved, { force: true });
+  // An older session can recreate the folder first. The next logged change then moves it.
+  await symlink(directory, old, "junction").catch(unless("EEXIST"));
+}
+
 /** Save a change when this history last recorded different context. */
 export async function logChange(directory: string, origin: Origin, context: Parts) {
-  const id = createHash("sha256").update(JSON.stringify(historyKey(origin))).digest("hex").slice(0, 16);
-  const folder = join(directory, id);
+  const folder = join(directory, hash(JSON.stringify(historyKey(origin)), 16));
   await mkdir(folder, { recursive: true, mode: 0o700 });
   const temp = join(folder, `${randomUUID()}.tmp`);
   try {
     // Linking a complete file to the next number is atomic. Parallel sessions that
     // lose the race compare again, so a shared change is saved once without locks.
     for (;;) {
-      const last = Math.max(0, ...(await readdir(folder)).filter(name => /^\d+\.json$/.test(name)).map(name => parseInt(name)));
-      const path = (number: number) => join(folder, `${String(number).padStart(6, "0")}.json`);
-      const before: Parts | undefined = last ? JSON.parse(await readFile(path(last), "utf8")).context : undefined;
+      const last = (await entryNumbers(folder)).at(-1) ?? 0;
+      const before: Parts | undefined = last ? JSON.parse(await readFile(entryPath(folder, last), "utf8")).context : undefined;
       // Older files can hold names that are masked now.
       const known = Object.fromEntries(Object.entries(before ?? {}).map(([part, text]) => [part, stable(text)]));
       const changes = changedParts(known, context);
-      if (before && !changes.length) return;
+      // Earlier versions add entries without removing old ones.
+      if (before && !changes.length) return await prune(folder);
       const entry = { time: new Date().toISOString(), event: before ? "changed" : "first", ...origin, changes, context };
       await writeFile(temp, JSON.stringify(entry, null, 2) + "\n", { mode: 0o600 });
-      try { return await link(temp, path(last + 1)); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+      try { await link(temp, entryPath(folder, last + 1)); }
+      catch (error) { unless("EEXIST")(error as NodeJS.ErrnoException); continue; }
+      return await prune(folder);
     }
   } finally { await rm(temp, { force: true }); }
 }
 
 /** Check a session's first request, then only when its context or history key changes. */
 export function contextHistory(agentDir: string) {
+  const directory = logDirectory(agentDir);
   let previous: string | undefined;
   return async (messages: Messages, origin: Origin, source: Source) => {
     const parts = contextParts(messages, agentDir, source);
     const current = JSON.stringify([origin.session, historyKey(origin), parts]);
     if (!parts || current === previous) return;
-    await logChange(join(agentDir, "context-log"), origin, parts);
+    await moveOldLog(join(agentDir, "context-log"), directory);
+    await logChange(directory, origin, parts);
     previous = current;
   };
 }
