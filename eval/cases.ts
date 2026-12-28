@@ -29,7 +29,7 @@ const failing = (names: string) => `Tests in ${names} are failing. Find the caus
 
 const current = "ff380da";
 export const cases: Record<string, Case> = {
-  history: { commit: "69c9374^", fix: "69c9374", tests: ["history", "menu"], prompt: failing("tests/history.test.ts and tests/menu.test.ts") },
+  history: { commit: "69c9374^", fix: "69c9374", tests: ["history", "menu"], setup: dropOutdatedTest, prompt: failing("tests/history.test.ts and tests/menu.test.ts") },
   sections: { commit: "f98fcac^", fix: "f98fcac", tests: ["startup"], prompt: failing("tests/startup.test.ts") },
   presets: { commit: "0e7b898^", fix: "0e7b898", tests: ["presets"], prompt: failing("tests/presets.test.ts") },
   trace: {
@@ -58,6 +58,15 @@ export const cases: Record<string, Case> = {
     ...exactly(() => ({ ids: incidents.filter(i => i.hit).map(i => i.id) })),
   },
 };
+
+// This old test checks a tool catalog that newer Pi versions no longer build, so no fix passes it.
+function dropOutdatedTest(work: string) {
+  const file = join(work, "tests/menu.test.ts");
+  const source = readFileSync(file, "utf8");
+  const start = source.indexOf('test("Pi\'s Codemode loadout keeps'), end = source.indexOf("\ntest(", start);
+  if (start < 0 || end < 0) throw new Error("History fixture changed.");
+  writeFileSync(file, source.slice(0, start) + source.slice(end + 1));
+}
 
 // Three regressions behind harmless renames that touch most of the file.
 function plantBugs(work: string) {

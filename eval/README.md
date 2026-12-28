@@ -18,24 +18,26 @@ incident notes are generated.
 ## Run
 
 Needs Linux, `bwrap`, `npm ci`, full Git history, Pi installed under
-`~/.pi/agent/install` and, for `live`, a signed-in Codex account.
+`~/.pi/agent/install` and, for `live`, a signed-in Codex account. `--model opus`
+needs `pi-claude-bridge` and a signed-in Claude account instead.
 
 ```sh
 node eval/run.ts fixtures                      # offline: check the cases
 node eval/run.ts dry                           # offline: check limits and resuming with real Pi
-node eval/run.ts live --out /tmp/eval-NAME     # 54 Astra sessions, then scores
+node eval/run.ts live --out /tmp/eval-NAME     # 54 sessions, then scores
 node eval/run.ts score --out /tmp/eval-NAME    # offline: score again
 ```
 
 | Option | Default |
 |---|---|
+| `--model` | `astra`: GPT-6.3 Astra, medium. Or `opus`: Claude Opus 5.6, low |
 | `--limits` | `3000,5000,10000` |
 | `--cases`, `--reps` | All six, 3 |
 | `--ref` | `HEAD`: commit to take the extension from |
 | `--cap` | 12 (USD). No new group starts once reached. Running sessions can exceed it |
 
-An interrupted run resumes with the same command, unless Pi, the eval or the
-limits changed. A provider error stops the run and that session is run again.
+An interrupted run resumes with the same command, unless Pi, the eval, the
+model or the limits changed. A provider error stops the run and that session is run again.
 Only groups with a session for every limit are scored.
  Sessions run in a sandbox with
 a copy of the project and a temporary home, but they can use the network and

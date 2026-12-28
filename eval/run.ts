@@ -10,7 +10,10 @@ import { isDeepStrictEqual, parseArgs } from "node:util";
 import { cases, prepare, repo, show, type Case } from "./cases.ts";
 import { incomplete, measure, paired, spent, transcript, type Run } from "./measure.ts";
 
-const astra = { model: "openai-codex/gpt-6.3-astra", thinking: "medium" };
+const models: Record<string, { model: string; thinking: string }> = {
+  astra: { model: "openai-codex/gpt-6.3-astra", thinking: "medium" },
+  opus: { model: "claude-bridge/claude-opus-5-6", thinking: "low" },
+};
 const system = "Work only in the current project. Do not commit, install, access the network or change settings. " +
   "Dependencies are installed. Use targeted tests, not the full suite. Keep the final answer concise.";
 const deps = realpathSync(join(repo, "node_modules"));
@@ -85,7 +88,7 @@ function fixtures() {
   }
 }
 
-interface Setup { extension: string; pi: string; model: string; thinking: string; harness: string; limits: number[] }
+interface Setup { extension: string; pi: string; bridge?: string; model: string; thinking: string; harness: string; limits: number[] }
 
 async function session(root: string, extension: string, setup: Setup, limit: number, prompt: string, provider?: object) {
   const work = join(root, "work"), home = join(root, "home"), config = join(home, ".pi/agent");
@@ -94,13 +97,19 @@ async function session(root: string, extension: string, setup: Setup, limit: num
   save(join(config, "context-settings.json"), { version: 1, disabled: [], presets: [
     { name: "Eval", models: [setup.model], link: { bundle: "minimal", approved: [], overrides: [{ kind: "codemode", value: limit }] } }] });
   if (provider) save(join(config, "models.json"), provider);
+  if (setup.bridge) {
+    mkdirSync(join(home, ".claude"));
+    save(join(config, "claude-bridge.json"), { provider: { systemPromptPreset: false, userSettings: false } });
+  }
   const child = spawn("bwrap", box(work, [
     "--setenv", "PI_SKIP_VERSION_CHECK", "1", "--bind", home, "/home/eval",
-    ...provider ? [] : ["--ro-bind", join(agent, "auth.json"), "/home/eval/.pi/agent/auth.json"],
+    ...provider ? [] : setup.bridge ? ["--ro-bind", join(agent, "npm/node_modules"), "/bridge/node_modules",
+      "--ro-bind", join(homedir(), ".claude/.credentials.json"), "/home/eval/.claude/.credentials.json"]
+      : ["--ro-bind", join(agent, "auth.json"), "/home/eval/.pi/agent/auth.json"],
     "--ro-bind", join(agent, "bin/rg"), "/local/rg", "--ro-bind", join(agent, "install/releases", setup.pi), "/pi",
     "--ro-bind", extension, "/extension", "--ro-bind", deps, "/extension/node_modules",
   ], ["node", "/pi/node_modules/.bin/pi", "--print", "--no-approve", "--no-context-files", "--no-extensions", "-e", "/extension/index.ts",
-    "-e", "builtin:codemode", "--tools", "+codemode",
+    "-e", "builtin:codemode", "--tools", "+codemode", ...setup.bridge ? ["-e", "/bridge/node_modules/pi-claude-bridge"] : [],
     "--model", setup.model, "--thinking", setup.thinking, "--append-system-prompt", system, prompt]),
   { stdio: ["ignore", "pipe", "pipe"], timeout: 15 * 60_000, killSignal: "SIGKILL" });
   let answer = "", errors = "";
@@ -113,11 +122,12 @@ async function session(root: string, extension: string, setup: Setup, limit: num
   return { status: child.killed ? "timeout" as const : code, seconds: Math.round((Date.now() - start) / 1000) };
 }
 
-function currentSetup(ref: string, limits: number[], model = astra): Setup {
+function currentSetup(ref: string, limits: number[], model = models.astra): Setup {
   const harness = createHash("sha256");
   for (const file of ["eval/cases.ts", "eval/measure.ts", "eval/run.ts", "package-lock.json"]) harness.update(read(join(repo, file)));
   const pi = readdirSync(join(agent, "install/releases")).sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1)!;
-  return { extension: git(repo, "rev-parse", ref + "^{commit}").trim(), pi, ...model, harness: harness.digest("hex"), limits };
+  const bridge = model.model.startsWith("claude-bridge/") && { bridge: JSON.parse(read(join(agent, "npm/node_modules/pi-claude-bridge/package.json"))).version as string };
+  return { extension: git(repo, "rev-parse", ref + "^{commit}").trim(), pi, ...bridge, ...model, harness: harness.digest("hex"), limits };
 }
 
 function unpackExtension(out: string, commit: string) {
@@ -174,14 +184,14 @@ async function dry(limits: number[], ref?: string) {
   }
 }
 
-async function live(out: string, limits: number[], names: string[], reps: number, cap: number, ref?: string, model = astra, provider?: object) {
+async function live(out: string, limits: number[], names: string[], reps: number, cap: number, ref: string | undefined, model: { model: string; thinking: string }, provider?: object) {
   const file = join(out, "setup.json");
   if (!existsSync(file)) {
     if (readdirSync(out).length) throw new Error(out + " is not empty. Choose another --out.");
     save(file, currentSetup(ref ?? "HEAD", limits, model));
   }
   const setup: Setup = JSON.parse(read(file));
-  if (!isDeepStrictEqual(setup, currentSetup(ref ?? setup.extension, limits, model))) throw new Error("Pi, the eval, its limits or --ref changed since this run started. Choose another --out.");
+  if (!isDeepStrictEqual(setup, currentSetup(ref ?? setup.extension, limits, model))) throw new Error("Pi, the eval, its model, limits or --ref changed since this run started. Choose another --out.");
   const extension = unpackExtension(out, setup.extension);
   const groups = Array.from({ length: reps }, (_, i) => i + 1).flatMap(rep => names.map(name => ({ name, rep })));
   // Read transcripts only once their session has ended: it can still change them.
@@ -254,11 +264,12 @@ function score(out: string) {
 const { positionals: [mode], values } = parseArgs({ allowPositionals: true, options: {
   out: { type: "string" }, ref: { type: "string" }, limits: { type: "string", default: "3000,5000,10000" },
   cases: { type: "string", default: Object.keys(cases).join() }, reps: { type: "string", default: "3" }, cap: { type: "string", default: "12" },
+  model: { type: "string", default: "astra" },
 } });
 const limits = [...new Set(values.limits.split(",").map(Number))], names = [...new Set(values.cases.split(","))];
 const reps = Number(values.reps), cap = Number(values.cap);
-if (limits.some(limit => !Number.isSafeInteger(limit) || limit < 1) || names.some(name => !cases[name]) || !Number.isSafeInteger(reps) || reps < 1 || !(cap > 0)) {
-  throw new Error("Unknown case, or invalid --limits, --reps or --cap.");
+if (limits.some(limit => !Number.isSafeInteger(limit) || limit < 1) || names.some(name => !cases[name]) || !Object.hasOwn(models, values.model) || !Number.isSafeInteger(reps) || reps < 1 || !(cap > 0)) {
+  throw new Error("Unknown case or model, or invalid --limits, --reps or --cap.");
 }
 // Transcripts are private.
 process.umask(0o077);
@@ -267,6 +278,6 @@ else if (mode === "dry") await dry(limits, values.ref);
 else if ((mode === "live" || mode === "score") && values.out) {
   mkdirSync(values.out, { recursive: true });
   const out = realpathSync(values.out);
-  if (mode === "live" && !await live(out, limits, names, reps, cap, values.ref)) process.exitCode = 1;
+  if (mode === "live" && !await live(out, limits, names, reps, cap, values.ref, models[values.model])) process.exitCode = 1;
   score(out);
 } else throw new Error("Usage: node eval/run.ts fixtures | dry | live --out DIR [options] | score --out DIR");
