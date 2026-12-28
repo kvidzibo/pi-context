@@ -1,0 +1,21 @@
+# Extensions
+
+Use the **Extensions** tab of `/pi-context` to choose which extensions a preset loads.
+
+**Named presets** filter whole extensions, including their commands and hooks. Open a saved preset’s **Extensions** tab:
+
+- **Denylist** (default): press **Space** to exclude individual user extensions. New extensions follow Pi settings.
+- **Allowlist** (0.37.0+): press **a → Use allowlist** to keep the currently enabled user extensions and built-ins, minus existing exclusions. Press **Space** to remove or add entries. Newly discovered extensions stay off. Keep your provider and any required guards. Pi-context itself stays on, even with an empty list.
+- **a → Use denylist** converts currently excluded user extensions to exclusions. Built-ins and new extensions follow Pi settings again. Switching modes replaces the saved list with the current selection, not unavailable entries.
+
+Press **Ctrl+S** to save. **Presets → Apply extension changes** reloads the active preset in this session only. Apply again after switching presets or returning to Default if prompted. Neither mode enables globally disabled extensions. An allowlist also excludes discovered project extensions. It covers built-in extensions such as Codemode and MCP, not core tools such as Bash and Edit. Use **Launch tools** for those on a planned launch, or Pi’s `--tools` directly.
+
+In a saved preset, `allowedExtensions` holds resolved paths and `builtin:` IDs; `disabledExtensions` must be empty. Omitting `allowedExtensions` selects denylist mode. A linked copy overrides the whole allowlist, not individual entries. Portable export drops unsupported local paths but keeps the allowlist active. Allowlists are preset-only: **Apply extension settings globally** is for denylists.
+
+Pi loads extensions **before** the model is available to pi-context. A fresh start or ordinary `/reload` uses Pi's configured extensions first. Until you apply a pending reload, those hooks can run and their tools remain available. A reload cannot undo earlier side effects. The footer indicates pending changes. This is an interactive workflow, not a security boundary. Pi has no public per-reload filter: the adapter temporarily wraps the default resource loader in the reload's async context and filters its package resolver. Custom loaders, changes to Pi internals or explicit `-e` paths can prevent filtering. Check the loaded extensions and the pending indicator.
+
+**Apply globally** when you want the exclusions to take effect before extensions initialize on a normal `pi` launch. In **Presets**, highlight a saved preset with disabled extensions, press **a → Apply extension settings globally**, review the paths and confirm. This adds exact exclusions to Pi's user `settings.json` for enabled user extensions only. It skips missing paths, pi-context itself and extensions already off in Pi. It does not change model assignments or copy other preset settings. Run `/reload` to update an existing session.
+
+This is a one-time change for **all models and projects**, not a link to the preset. Editing, switching or deleting the preset will not undo it. To reverse it, highlight any preset (including Default) and press **a → Restore previous extension settings**. Review the paths and confirm. Pi-context keeps one undo record (`piContextExtensionUndo`) in the same file and removes only the exclusions it added. Restore before applying another preset globally. Project settings and explicit `-e` paths can still load extensions separately.
+
+**Default** retains the global extension manager. The **Live tokens** column estimates currently active declaration sizes, not the projected cost after reload. Expand a source to distinguish declared tools from tools that are not declared. A dash means no known active definition, not zero cost. Tool schemas are read-only. The tab also lists discovered user extensions, including disabled ones. Space on a writable extension asks for confirmation before updating the user-level Pi filters; run `/reload` to apply. Project, temporary and built-in entries are read-only. The manager excludes itself. Pi resolves the proposed settings in memory before saving. If a change would affect other resources it is rejected without writing; use `pi config` for more complex filters.
