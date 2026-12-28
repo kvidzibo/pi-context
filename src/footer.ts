@@ -188,9 +188,9 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
 
   // Extensions can read Pi's settings but not change them. Do what /settings does,
   // through the session held by Pi's footer.
-  function toggleAutoCompact(footer: Component, ctx: ExtensionContext) {
+  function toggleAutoCompact(footer: FooterComponent, ctx: ExtensionContext) {
     const session: Partial<AgentSession> | undefined = Reflect.get(footer, "session");
-    if (!(footer instanceof FooterComponent) || typeof session?.setAutoCompactionEnabled !== "function") return false;
+    if (typeof session?.setAutoCompactionEnabled !== "function") return false;
     const enabled = !session.autoCompactionEnabled;
     session.setAutoCompactionEnabled(enabled);
     if (session.autoCompactionEnabled !== enabled) {
@@ -218,7 +218,7 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     function restoreRender() {
       if (bottom.render === renderFooter) bottom.render = previousRender;
     }
-    const footer: Component | undefined = bottom.children.find(child => child instanceof FooterComponent);
+    const footer: (FooterComponent & Component) | undefined = bottom.children.find(child => child instanceof FooterComponent);
     if (!footer) return { ...widget, dispose: restoreRender };
 
     const previous = footer.handleMouse;
@@ -234,25 +234,28 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
       // A status extension may have wrapped the component since we attached.
       // Measure the mounted row, which can move down when the session ID wraps.
       const mounted = bottom.children.find(child => child instanceof FooterComponent);
-      const rendered = mounted?.render(width)[y];
-      if (!rendered) return;
-      const line = finishRow(rendered, tui);
-      const within = (mark: string) => {
-        const [before, target, after] = line.split(mark);
-        if (!target) return false;
-        const start = visibleWidth(before);
-        // If Pi truncated the closing marker, exclude the trailing "...".
-        return x >= start && x < start + visibleWidth(target) - (after === undefined ? 3 : 0);
-      };
+      const line = mounted?.render(width)[y];
+      if (!line) return;
       if (y === 1) {
         const stats = stripVTControlCharacters(line).split(/ {2,}/)[0];
         const meter = /(?:\d+(?:\.\d+)?%|\?)\/\d+(?:\.\d+)?[kM]?/.exec(stats);
         if (!meter) return;
         const start = visibleWidth(stats.slice(0, meter.index));
         if (x < start || x >= start + meter[0].length) return;
-      } else if (y >= 2 && within(pressMarker)) {
-        return toggleAutoCompact(footer, ctx) ? { handled: true } : undefined;
-      } else if (y < 2 || !within(marker)) return;
+      } else if (y >= 2) {
+        // Match the whole counter: a preset name or another status may contain the marker.
+        const at = counter ? line.indexOf(pressMarker + counter + pressMarker) : -1;
+        const press = visibleWidth(line.slice(0, at));
+        if (at >= 0 && x >= press && x < press + visibleWidth(counter)) {
+          return toggleAutoCompact(footer, ctx) ? { handled: true } : undefined;
+        }
+        const [before, usage, after] = line.split(marker);
+        if (!usage) return;
+        const start = visibleWidth(before);
+        // If Pi truncated the closing marker, exclude the trailing "...".
+        const end = start + visibleWidth(usage) - (after === undefined ? 3 : 0);
+        if (x < start || x >= end) return;
+      } else return;
       open();
       return { handled: true };
     };

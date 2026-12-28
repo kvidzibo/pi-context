@@ -1886,8 +1886,13 @@ test("clicking the Press icon switches auto-compaction in Pi and dims the icon",
   assert.equal(pi.getCompactionEnabled(), true);
   assert.ok(!status().includes("[2m") && native.render(80)[1].includes("(auto)"));
   assert.deepEqual([app.notices, app.requests], [[], []]);
+  app.statuses.delete("pi-context");
+  app.statuses.set("aaa", "A\u2064B");
+  await app.emit("session_tree");
+  assert.equal(click(1), undefined, "another status can contain the marker");
+  assert.equal(pi.getCompactionEnabled(), true);
   locked = true;
-  click(0);
+  click(3);
   assert.match(app.notices.join(), /This project’s settings keep auto-compaction on/);
   assert.ok(!status().includes("[2m") && native.render(80)[1].includes("(auto)"));
 });
