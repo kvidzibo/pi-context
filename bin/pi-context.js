@@ -41,7 +41,11 @@ function sdkHost() {
   return manifest;
 }
 
-try {
+async function run() {
+  const { help, helpFor } = await createJiti(import.meta.url).import("../src/help.ts");
+  const text = helpFor(process.argv.slice(2));
+  if (text) return console.log(text);
+  if (!["export", "launch", "package"].includes(process.argv[2])) throw new Error(help);
   // Resolve both peers from the same Pi installation, never from the project.
   const host = createJiti(sdkHost());
   const sdk = host.esmResolve(sdkName);
@@ -66,8 +70,12 @@ try {
     console.log(await packageContext(process.argv.slice(3)));
   } else {
     const { launch } = await loader.import("../src/cli.ts");
-    console.log(JSON.stringify(await launch(process.argv.slice(2))));
+    console.log(JSON.stringify(await launch(process.argv.slice(3))));
   }
+}
+
+try {
+  await run();
 } catch (error) {
   console.error("pi-context:", error.message);
   process.exitCode = 1;

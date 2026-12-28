@@ -36,7 +36,9 @@ async function fixture(t: TestContext) {
   const bin = join(cli, "bin", "pi-context.js");
   await write(join(cli, "package.json"), '{"type":"module"}');
   await mkdir(dirname(bin));
+  await mkdir(join(cli, "src"));
   await copyFile(new URL("../bin/pi-context.js", import.meta.url), bin);
+  await copyFile(new URL("../src/help.ts", import.meta.url), join(cli, "src", "help.ts"));
   const probe = `import { sdk, agentDir } from ${JSON.stringify(sdk)}; import { tui } from ${JSON.stringify(tui)};`;
   await write(join(cli, "src", "cli.ts"), `${probe} export const launch = () => ({ sdk, tui, agentDir });`);
   await write(join(cli, "src", "export-cli.ts"), `${probe} export const exportContext = (_: string[], builtins: string) =>

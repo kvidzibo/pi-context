@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { localPresets, readCatalog } from "./catalog.ts";
+import { usage } from "./help.ts";
 import { launchPlan } from "./launch.ts";
 
 // A CLI installed on PATH and the extension enabled in Pi can be different
@@ -17,12 +18,10 @@ export function isContext(path: string) {
 
 export async function launch(args: string[]) {
   const { values: { preset, model, "provider-extension": providerExtensions } } = parseArgs({
-    args: args.slice(1), options: { preset: { type: "string" }, model: { type: "string" },
+    args, options: { preset: { type: "string" }, model: { type: "string" },
       "provider-extension": { type: "string", multiple: true } },
   });
-  if (args[0] !== "launch" || !preset) {
-    throw new Error("Usage: pi-context launch --preset NAME [--model PROVIDER/ID] [--provider-extension PROVIDER=PATH]");
-  }
+  if (!preset) throw new Error(usage.launch);
   if (model !== undefined && !/^[^/\s]+\/\S+$/.test(model)) throw new Error("Expected a provider/id model.");
   const agentDir = getAgentDir();
   const presets = localPresets(await readCatalog(join(agentDir, "context-settings.json"), agentDir));

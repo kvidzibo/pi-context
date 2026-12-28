@@ -237,7 +237,9 @@ test("forced Startup restores only the system message in either order and keeps 
     assert.deepEqual(logged.changes, [{ part: "base prompt", added: ["Forced instructions"], removed: [] }]);
     const snapshot = app.entries.find(entry => entry.type === "context-startup")!;
     assert.deepEqual(snapshot.data, prefix.map(entry => entry === custom ? custom : { role: "system", content: forced, timestamp: 2 }));
-    const resumed = setup(dir, [snapshot]);
+    // Snapshots saved by older versions could also hold the conversation.
+    const resumed = setup(dir, [{ ...snapshot, data: [...snapshot.data,
+      { role: "compactionSummary", summary: "Private" }, { ...custom, content: "Later note" }] }]);
     resumed.ctx.getSystemPromptOptions = () => ({ cwd: dir, forceSystemPrompt: forced });
     await resumed.emit("session_start", { reason: "resume" });
     for (const session of [app, resumed]) {
@@ -618,6 +620,30 @@ test("Default startup stays read-only across legacy sessions, snapshots, forced 
   assert.deepEqual((await loadPreferences(join(dir, "context-settings.json"))).presets, [
     { name: "Copy", models: [], rules: [], knownBundledRules: [], agents: "original", disabled: [], disabledExtensions: [] },
   ]);
+});
+
+test("the first capture after compaction or on another branch stores only startup content", async () => {
+  const system = { role: "system", content: "Rules" }, note = { role: "custom", customType: "note", content: "Startup note", timestamp: 1 };
+  const patch = { role: "system", content: "", sections: { hint: "Later" } }, late = { ...note, content: "Later note", timestamp: 2 };
+  const work = [{ role: "assistant", content: [{ type: "text", text: "Private" }] }, { role: "toolResult", content: "Private" }];
+  const compaction = { role: "compactionSummary", summary: "Private" }, branch = { role: "branchSummary", summary: "Private" };
+  const user = { role: "user", content: "Private" };
+  const cases = [
+    [[system, compaction, ...work, late], [system]],
+    [[system, compaction, ...work, patch, user], [system]],
+    [[system, note, ...work], [system, note]],
+    [[system, note, branch, late, user], [system, note]],
+    [[system, { role: "bashExecution", command: "env", output: "Private" }, note, user], [system, note]],
+    [[system, note], [system, note]],
+  ];
+  for (const event of ["session_start", "session_tree"]) {
+    for (const [messages, expected] of cases) {
+      const app = setup();
+      await app.emit(event);
+      assert.deepEqual((await app.emit("context_with_system", { messages })).messages, messages);
+      assert.deepEqual(app.entries.find(entry => entry.type === "context-startup")!.data, expected);
+    }
+  }
 });
 
 test("startup branches filter only exact source matches and persist across requests and sessions", async (t) => {

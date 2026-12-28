@@ -4,7 +4,7 @@ Events for extension authors. To label contributions in Startup and Live, see [E
 
 ## Extension prompt previews
 
-Loaded extensions can preview rule bullets and custom system sections before the first request. For example, pi-child 0.42.0+ appears under **Prompt context** and as **pi-child · child_cli** in Startup. Its CLI path is a placeholder until the first run. Previews count toward estimates and appear in YAML exports, never in requests or captured snapshots. Exclusions still require exact text: a placeholder won't match a real session path. To omit an extension, disable it under **Extensions**.
+Loaded extensions can preview rule bullets and custom system sections before the first request. For example, pi-child 0.42.0+ appears under **Prompt context** and as **pi-child · child_cli** in Startup. Previews count toward estimates and appear in YAML exports, never in requests or captured snapshots. Exclusions still require exact text: a placeholder won't match a real session path. To omit an extension, disable it under **Extensions**.
 
 Any extension can request a preview on Pi’s event bus. To contribute a rule that becomes a section under a custom prompt, listen from your extension entry point:
 

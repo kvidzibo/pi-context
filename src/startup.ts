@@ -258,6 +258,14 @@ function systemBranch(message: StartupMessage, preview?: PromptPreview) {
   return root;
 }
 
+const conversation = ["user", "assistant", "toolResult", "compactionSummary", "branchSummary"];
+
+// After compaction or a branch change, history can precede the first user message, or have none.
+export function startupContent<T extends StartupMessage>(messages: T[]): T[] {
+  const end = messages.findIndex(message => conversation.includes(message.role));
+  return messages.slice(0, end < 0 ? undefined : end).filter(message => message.role === "system" || message.role === "custom");
+}
+
 function startupTrees(messages: StartupMessage[], preview?: PromptPreview, startup?: StartupMessage[]) {
   const roots: (Branch | undefined)[] = [];
   const shared: Branch[] = [];

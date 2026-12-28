@@ -101,17 +101,19 @@ export function localPresets({ presets, bundles }: Catalog) {
 export function launchPreset(locals: Preset[], name: string, model: string) {
   if (name === "Default") return locals.find(p => p.models.includes(model));
   if (typeof name !== "string" || !name) throw new Error("Expected a saved preset name or Default.");
-  return namedPreset(locals, name);
+  return namedPreset(locals, name, copyFirst);
 }
 
 export function presetNames(presets: Preset[]) {
   return ["Default", ...presets.map(p => p.name)];
 }
 
-export function namedPreset(presets: Preset[], name: string) {
+export const copyFirst = " To use a bundled preset, first copy it in /pi-context.";
+
+export function namedPreset(presets: Preset[], name: string, hint = "") {
   if (name === "Default") return undefined;
   const preset = presets.find(p => p.name === name);
-  if (!preset) throw new Error("Unknown preset: " + name + ". Choose a saved preset in /pi-context.");
+  if (!preset) throw new Error(`Unknown preset: ${name}. Available: ${presetNames(presets).join(", ")}.${hint}`);
   return preset;
 }
 

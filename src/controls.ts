@@ -3,7 +3,7 @@ import { type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext 
 import { Text } from "@earendil-works/pi-tui";
 import { terminalSafe } from "./capture.ts";
 import { createFooter } from "./footer.ts";
-import { branches, filterStartup, flatten, exclusionKey, type StartupMessage } from "./startup.ts";
+import { branches, filterStartup, flatten, exclusionKey, startupContent, type StartupMessage } from "./startup.ts";
 import type { Preset } from "./preferences.ts";
 import { launchEnvironment } from "./verify.ts";
 import { fingerprint, registerLauncher } from "./launch.ts";
@@ -105,7 +105,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
         const data = entry.data as { expanded?: unknown } | undefined;
         if (Array.isArray(data?.expanded) && data.expanded.every((value) => typeof value === "string")) expanded = new Set(data.expanded);
       }
-      if (entry.customType === SNAPSHOT && Array.isArray(entry.data)) snapshot = structuredClone(entry.data);
+      if (entry.customType === SNAPSHOT && Array.isArray(entry.data)) snapshot = structuredClone(startupContent(entry.data));
     }
     // Snapshot at startup, not when the menu opens: saving global filters
     // doesn't unload anything from a running session. Explicit -e can still
@@ -217,8 +217,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   pi.on("context_with_system", async (event, ctx) => {
     const firstCapture = !snapshot;
     if (firstCapture) {
-      const first = event.messages.findIndex((message) => message.role === "user");
-      snapshot = structuredClone(event.messages.slice(0, first < 0 ? undefined : first));
+      snapshot = structuredClone(startupContent(event.messages));
       const system = snapshot.find(message => message.role === "system");
       if (forcedOriginal !== undefined && system) {
         system.content = forcedOriginal;
