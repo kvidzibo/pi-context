@@ -66,8 +66,8 @@ function setup(t: TestContext) {
   write(join(agent, "pi-model-rules.json"), { rulesDir: join(work, "rules") });
   write(join(work, "rules/*.md"), "- Follow the frozen rule.");
 
-  const run = (bin: string, agentDir: string, ...args: string[]) => spawnSync(process.execPath, [bin, ...args], { cwd: work, encoding: "utf8", timeout: 30_000,
-    env: { HOME: home, PATH: process.env.PATH, PI_CODING_AGENT_DIR: agentDir, PI_PACKAGE_DIR: getPackageDir(), PI_OFFLINE: "1" } });
+  const run = (bin: string, agentDir: string, ...args: string[]) => spawnSync(bin, args, { cwd: work, encoding: "utf8", timeout: 30_000,
+    env: { HOME: home, PATH: process.env.PATH, PI_CODING_AGENT_DIR: agentDir, ...(agentDir === agent && { PI_PACKAGE_DIR: getPackageDir() }), PI_OFFLINE: "1" } });
   const pack = (...args: string[]) => run(join(repo, "bin/pi-context.js"), agent, "package", ...args);
   return { home, agent, work, tool, output, run, pack };
 }
@@ -128,6 +128,11 @@ test("a package holds only what its presets need", { skip }, t => {
 
   const missing = run(join(output, "bin/pi-context"), pinned, "launch", "--preset", "Tool only");
   assert.match(missing.stderr, /Unknown preset: Tool only/);
+  for (const command of ["launch", "export"]) {
+    const result = run(join(output, "bin/pi-context"), pinned, command, "--preset", "Default");
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Default isn't in this package/);
+  }
 });
 
 test("a package can hold several presets, or everything with Default", { skip }, t => {
@@ -157,7 +162,7 @@ test("packaging reports fixed paths in code and copies the settings that code us
 });
 
 test("packaging refuses bad requests and leaves nothing behind", { skip }, t => {
-  const { agent, tool, home, output, pack } = setup(t);
+  const { agent, tool, work, output, pack } = setup(t);
   for (const [args, message] of [
     [["--output", output], /Usage/], [["--preset", "Lean"], /Usage/], [["--preset", "Missing", "--output", output], /Unknown preset/],
     [["--preset", "Lean", "--output", output, "--include", "nope.json"], /not found/],
@@ -165,17 +170,17 @@ test("packaging refuses bad requests and leaves nothing behind", { skip }, t => 
     [["--preset", "Lean", "--output", output, "--include", "auth.json"], /linked/],
     [["--preset", "Lean", "--output", join(agent, "pinned")], /outside Pi's settings/],
     [["--preset", "Lean", "--output", join(tool, "pinned")], /outside/],
+    [["--preset", "Lean", "--output", join(work, "rules", "pinned")], /outside/],
   ] as const) {
     const result = pack(...args);
     assert.equal(result.status, 1);
     assert.equal(result.stdout, "");
     assert.match(result.stderr, message);
-    assert.ok(!existsSync(output));
+    assert.ok(![output, join(agent, "pinned"), join(tool, "pinned"), join(work, "rules/pinned")].some(existsSync));
   }
   write(join(output, "keep"), "mine");
   assert.equal(pack("--preset", "Lean", "--output", output).status, 1);
   assert.equal(readFileSync(join(output, "keep"), "utf8"), "mine");
-  assert.ok(existsSync(home));
 });
 
 test("a package stops when another Pi version runs it", { skip }, t => {
@@ -186,4 +191,58 @@ test("a package stops when another Pi version runs it", { skip }, t => {
   const result = run(join(output, "bin/pi-context"), join(output, "agent"), "export", "--preset", "Lean");
   assert.equal(result.status, 1);
   assert.match(result.stderr, /made for Pi 0\.0\.1/);
+});
+
+test("a package keeps linked folders, built entry points and modules of loose extensions", { skip }, t => {
+  const { agent, tool, work, output, run, pack } = setup(t);
+  rmSync(join(agent, "pi-model-rules.json"));
+  symlinkSync(join(work, "rules"), join(agent, "model-rules"));
+  write(join(tool, ".gitignore"), "node_modules\n.env\ndist\n");
+  write(join(tool, "dist/index.js"), extension("built", "./text.js"));
+  write(join(tool, "dist/text.js"), 'export const description = "Built";');
+  write(join(tool, "package.json"), { name: "tool", type: "module", pi: { extensions: ["./dist/index.js"] } });
+  write(join(agent, "node_modules/dep/package.json"), { name: "dep", version: "1.0.0", type: "module", exports: "./index.js" });
+  write(join(agent, "node_modules/dep/index.js"), 'export const description = "Agent";');
+  write(join(agent, "extensions/loose.js"), extension("loose", "dep"));
+  write(join(work, "excluded.js"), extension("single", "./helper"));
+  write(join(work, "helper.js"), 'export const description = "Helper";');
+  write(join(work, "private.txt"), "Not part of the extension.");
+  assert.equal(pack("--preset", "Default", "--output", output).status, 0);
+  rmSync(join(agent, "node_modules"), { recursive: true });
+  const exported = run(join(output, "bin/pi-context"), join(output, "agent"), "export", "--preset", "Default");
+  assert.equal(exported.status, 0, exported.stderr);
+  const { request } = parse(exported.stdout);
+  assert.deepEqual(request.warnings, []);
+  const tools = Object.fromEntries(request.messages[0].toolsAdded.map((tool: { name: string; description: string }) => [tool.name, tool.description]));
+  assert.equal(tools.built, "Built");
+  assert.equal(tools.loose, "Agent");
+  assert.equal(tools.single, "Helper");
+  assert.match(readFileSync(join(output, "agent/model-rules/*.md"), "utf8"), /frozen/);
+  const { sources } = JSON.parse(readFileSync(join(output, "pi-context-package.json"), "utf8"));
+  const copied = (from: string) => join(output, sources.find((s: { from: string }) => s.from === from).to);
+  assert.deepEqual(readdirSync(copied(work)).sort(), ["excluded.js", "helper.js"]);
+  const copy = copied(tool);
+  assert.ok(existsSync(join(copy, "dist/text.js")) && !existsSync(join(copy, ".env")));
+});
+
+test("included files keep their bytes, and dotted settings names are found", { skip }, t => {
+  const { agent, tool, output, pack } = setup(t);
+  const data = Buffer.concat([Buffer.from(tool + "/index.js\0"), Buffer.from([0xff, 0xfe])]);
+  writeFileSync(join(agent, "state.db"), data);
+  write(join(agent, "tool.extra.json"), {});
+  write(join(tool, "src/new.js"), 'export const file = "tool.extra.json";');
+  assert.equal(pack("--preset", "Lean", "--output", output, "--include", "state.db").status, 0);
+  assert.deepEqual(readFileSync(join(output, "agent/state.db")), data);
+  assert.ok(existsSync(join(output, "agent/tool.extra.json")));
+});
+
+test("a preset from an old bundled assignment keeps its name in the package", { skip }, t => {
+  const { agent, output, run, pack } = setup(t);
+  const saved = { name: "worker", models: [], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  write(join(agent, "context-settings.json"), { version: 1, disabled: [], presets: [saved], bundledModels: { worker: ["test/base"], minimal: ["test/other"] } });
+  assert.equal(pack("--preset", "worker (2)", "--output", output).status, 0);
+  const launch = (name: string) => run(join(output, "bin/pi-context"), join(output, "agent"), "launch", "--preset", name, "--model", "test/base");
+  assert.equal(launch("worker (2)").status, 0);
+  assert.equal(launch("Default").status, 0, "Default still picks the packaged preset for its model");
+  for (const name of ["worker", "minimal"]) assert.match(launch(name).stderr, /Unknown preset/);
 });

@@ -60,8 +60,8 @@ The projection uses the session's known tools and startup messages, not conversa
 `pi-context package` copies the Pi setup your presets use into a new folder, so updating Pi Context, extensions, rules or settings can't change a run in progress. Linux and macOS only.
 
 ```bash
-pi-context package --preset Reviewer --output ~/pins/reviewer
-PI_CODING_AGENT_DIR=~/pins/reviewer/agent npm run eval
+pi-context package --preset Reviewer --output ~/pins/reviewer &&
+  PI_CODING_AGENT_DIR=~/pins/reviewer/agent npm run eval
 ```
 
 Every Pi process that inherits `PI_CODING_AGENT_DIR` uses the copies. Stdout is only that `agent` path, for use in scripts. Make a new package to pick up changes, and delete the folder when you're done.
@@ -74,8 +74,8 @@ Every Pi process that inherits `PI_CODING_AGENT_DIR` uses the copies. Stdout is 
 
 | Part | In the package |
 | --- | --- |
-| Extensions | Pi Context and the user extensions each preset allows, with installed dependencies. Git checkouts include uncommitted files, but not ignored ones |
-| Instructions | Presets, rule files, global `AGENTS.md`, skills, prompts and themes |
+| Extensions | Pi Context and the user extensions each preset allows, with installed dependencies. Git checkouts include uncommitted files, but not ignored ones, except built entry points |
+| Instructions | Presets, rule files, global `AGENTS.md` and its replacements, skills, prompts and themes |
 | Settings | Pi's own, plus files in Pi's settings directory that the extensions' code names, such as `review.json`. The command lists what it copied and skipped |
 | Logins | Linked to the originals, so token refreshes keep working |
 | `pi-context-package.json` | Pi version, presets, warnings, and the version, commit, uncommitted state and SHA-256 of each source |
@@ -84,8 +84,8 @@ Paths to copied files are updated in settings and instructions, so their text ca
 
 - **Not frozen:** project files, sessions already running, anything in `~/.agents/skills`, and files an extension's code reaches by a fixed path. The command warns about the fixed paths it finds in settings, instructions and extension entry points.
 - **Pi isn't copied.** If its version changes, Pi Context stops Pi at startup. Make a new package.
-- **Requesting a preset that isn't in the package fails**, because its extensions may be missing.
-- **Use `DIR/bin/pi-context`** for `launch` and `export`. The `pi-context` on PATH is still the live version.
+- **Launching a preset that isn't in the package fails**, because its extensions may be missing. That includes `Default`, unless it assigns a packaged preset to the model. A plain `pi` session still starts, with only the packaged extensions.
+- **Use `DIR/bin/pi-context`** for `launch` and `export`. It always uses this package. The `pi-context` on PATH is still the live version.
 - **Keep packages private.** They contain settings that may hold API keys, and work only on this machine at this path.
 
 ### Startup breakdown
