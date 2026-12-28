@@ -3,7 +3,7 @@ import type { ToolInfo } from "@earendil-works/pi-coding-agent";
 import type { Exclusion, Preset } from "./preferences.ts";
 import { tokens, type Item, type Panel } from "./preview.ts";
 import { coreTool, startupSources, type Owner, type Sources } from "./sources.ts";
-import { emptyToolSummary, exclusionKey, overrideCost, type Branch } from "./startup.ts";
+import { emptyToolSummary, matchKey, overrideCost, type Branch } from "./startup.ts";
 
 export function extensionName(path: string) {
   const file = basename(path);
@@ -29,7 +29,13 @@ function title(node: Branch): string {
   return names[node.label] ?? node.label.replace(/:$/, "");
 }
 
-// Costs are computed on the same exact matches as filtering. A parent includes
+// Presets can hold several saved forms of one tool declaration. Restore them all.
+function restoreMatches(disabled: Exclusion[], value: Exclusion) {
+  const kept = disabled.filter(entry => matchKey(entry) !== matchKey(value));
+  return disabled.splice(0, disabled.length, ...kept).length > kept.length;
+}
+
+// Costs are computed on the same matches as filtering. A parent includes
 // its children plus its own wrapper; a disabled subtree is subtracted only once.
 export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclusion[] | undefined, expanded: Set<string>,
   save: (changed: boolean) => void, captured: boolean, replacement?: { original: string; path: string }, preset?: Preset, sources?: Sources): Panel {
@@ -40,10 +46,10 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
     entries.push(item);
     contributions.set(owner, entries);
   }
-  const off = new Set(disabled?.map(exclusionKey));
+  const off = new Set(disabled?.map(matchKey));
   const byName = new Map(tools.map(tool => [tool.name, tool]));
   function visit(node: Branch, inherited = false): Item {
-    const key = exclusionKey(node.exclusion);
+    const key = matchKey(node.exclusion);
     const excluded = inherited || off.has(key);
     const children = node.children.map(child => visit(child, excluded));
     const mixed = children.some(child => child.state !== "on");
@@ -63,8 +69,7 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
       if (node.label.startsWith("file:")) item.label = "Global AGENTS.md → " + basename(replacement.path);
     }
     if (disabled && !inherited) item.space = () => {
-      const index = disabled.findIndex(value => exclusionKey(value) === key);
-      if (index >= 0) disabled.splice(index, 1); else disabled.push(node.exclusion);
+      if (!restoreMatches(disabled, node.exclusion)) disabled.push(node.exclusion);
       save(true);
     };
     const claim = owners.get(node);
@@ -124,9 +129,8 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
       space: disabled && (() => {
         for (const child of children) {
           const value = declarations.get(child)!;
-          const index = disabled.findIndex(entry => exclusionKey(entry) === exclusionKey(value));
-          if (restore && index >= 0) disabled.splice(index, 1);
-          else if (!restore && index < 0) disabled.push(value);
+          if (restore) restoreMatches(disabled, value);
+          else if (!disabled.some(entry => matchKey(entry) === matchKey(value))) disabled.push(value);
         }
         save(true);
       }),

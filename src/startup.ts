@@ -12,6 +12,7 @@ export interface StartupMessage {
   content?: unknown;
   sections?: Record<string, string | null>;
   toolsAdded?: StartupTool[];
+  toolsRemoved?: { name: string }[];
 }
 export interface PromptPreview {
   base: string;
@@ -32,6 +33,22 @@ export interface Branch {
 // Round once per displayed tool or group, just like the description editor.
 export const overrideCost = (chars: number, original: number) => ({ delta: Math.ceil(chars / 4) - Math.ceil(original / 4) });
 export const exclusionKey = (value: Exclusion) => JSON.stringify([value.source, value.text, value.occurrence, value.count]);
+// Requests add constrainedSampling and Codemode's own suffix (before Pi 1.9, a nested tool catalog)
+// to the declaration a preset saved. Compare only the tool's name, description and parameters.
+const codemodeHint = /\n\nCodemode: `tools\.[\w$]+\(args\)` resolves to [\s\S]*\.$/;
+function declarationText(text: string) {
+  try {
+    const { name, description, parameters } = JSON.parse(text);
+    let base = String(description ?? "").replace(codemodeHint, "");
+    if (name === "codemode") base = base.replace(/\n\nNested tools:[\s\S]*$/, "");
+    return JSON.stringify([name, base.trim(), parameters]);
+  } catch { return text; }
+}
+/** Whether exclusions select the same content. Stored presets use exclusionKey, so equivalent entries stay valid. */
+export const matchKey = (value: Exclusion) => exclusionKey(
+  value.source.startsWith("tool:") ? { ...value, text: declarationText(value.text) } : value);
+const toolExclusion = (tool: StartupTool): Exclusion =>
+  ({ source: `tool:${tool.name}`, text: JSON.stringify(tool), occurrence: 0, count: 1 });
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const quote = (text: string) => JSON.stringify(text.trim());
 
@@ -296,9 +313,8 @@ export function branches(messages: StartupMessage[], override?: (tool: StartupTo
     const message = messages[index];
     if (root.raw) result.push(root);
     for (const tool of message.toolsAdded ?? []) {
-      const raw = JSON.stringify(tool);
-      const exclusion = { source: `tool:${tool.name}`, text: raw, occurrence: 0, count: 1 };
-      const node: Branch = { id: hash(exclusionKey(exclusion)), label: `tool: ${quote(tool.name)}`, raw, source: exclusion.source, exclusion, children: [] };
+      const exclusion = toolExclusion(tool);
+      const node: Branch = { id: hash(exclusionKey(exclusion)), label: `tool: ${quote(tool.name)}`, raw: exclusion.text, source: exclusion.source, exclusion, children: [] };
       const changed = override?.(tool);
       if (changed && changed !== tool) node.override = {
         description: changed.description ?? "", chars: JSON.stringify(changed).length,
@@ -328,8 +344,10 @@ export function emptyToolSummary(node: Branch, off: Set<string>) {
 /** Apply exact startup matches and system patches, never user/assistant/tool-result content. */
 export function filterStartup<T extends StartupMessage>(messages: T[], disabled: Exclusion[], startup?: StartupMessage[], preview?: PromptPreview): T[] {
   if (!disabled.length) return messages;
-  const keys = new Set(disabled.map(exclusionKey));
+  const keys = new Set(disabled.map(matchKey));
   const roots = startupTrees(messages, preview, startup);
+  const declared = new Set<string>();
+  const omitted = new Set<string>();
   return messages.flatMap((message, index) => {
     // Later system patches reapply exclusions independently of the startup prefix.
     let root = roots[index];
@@ -374,11 +392,19 @@ export function filterStartup<T extends StartupMessage>(messages: T[], disabled:
       }
     }
     if (message.role === "custom" && (content === "" || (Array.isArray(content) && content.every((block) => block.type === "text" && !block.text)))) return [];
+    // Don't announce the removal of a tool whose only declarations were excluded.
+    const toolsRemoved = message.toolsRemoved?.filter(tool => declared.delete(tool.name) || !omitted.has(tool.name));
+    const toolsAdded = message.toolsAdded?.filter(tool => {
+      const excluded = keys.has(matchKey(toolExclusion(tool)));
+      (excluded ? omitted : declared).add(tool.name);
+      return !excluded;
+    });
     return { ...message,
       content,
       ...(message.sections ? { sections: Object.fromEntries(Object.entries(message.sections).map(([name, text]) =>
         [name, text === null ? null : filter(text)])) } : {}),
-      ...(message.toolsAdded ? { toolsAdded: message.toolsAdded.filter((tool) => !keys.has(exclusionKey({ source: `tool:${tool.name}`, text: JSON.stringify(tool), occurrence: 0, count: 1 }))) } : {}),
+      ...(toolsAdded && { toolsAdded }),
+      ...(toolsRemoved && { toolsRemoved }),
     };
   });
 }

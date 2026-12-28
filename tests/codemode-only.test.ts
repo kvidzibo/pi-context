@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
 import { createAgentSession, createCodemodeExtension, createEventBus, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager,
-  type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+  type ExtensionAPI, type ExtensionCommandContext, type InlineExtension } from "@earendil-works/pi-coding-agent";
 import { codemodeOnlyItem, readCodemodeOnly } from "../src/codemode-only.ts";
 import { extensionsPanel } from "../src/extensions.ts";
 import { defaultPreset, type Preset } from "../src/preferences.ts";
@@ -19,7 +19,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 delete process.env.PI_CONTEXT_PRESET;
 delete process.env.PI_CONTEXT_FINGERPRINT;
 
-test("listed models get codemode only with the preset's short descriptions, and the projection matches the request", async t => {
+async function offline(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), "pi-codemode-only-"));
   const previous = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = dir;
@@ -28,23 +28,21 @@ test("listed models get codemode only with the preset's short descriptions, and 
     await rm(dir, { recursive: true, force: true });
   });
   const modelRuntime = await ModelRuntime.create({ authPath: join(dir, "auth.json"), modelsPath: null, modelsStorePath: join(dir, "models-store.json") });
-  const [listed, other] = modelRuntime.getModels().filter(m => m.provider === "openai");
+  const models = modelRuntime.getModels().filter(m => m.provider === "openai");
   await modelRuntime.setRuntimeApiKey("openai", "offline-test");
-  const key = (m: typeof listed) => m.provider + "/" + m.id;
   const path = join(dir, "context-settings.json");
-  await writeFile(path, JSON.stringify({ version: 1, disabled: [], codemodeOnly: [key(listed)],
-    bundledModels: { minimal: [key(listed), key(other)] } }));
-  for (const [model, mode] of [[listed, "on"], [other, "on"], [other, "only"]] as const) {
+  const key = (m: typeof models[number]) => m.provider + "/" + m.id;
+  async function open(model: typeof models[number], mode: "off" | "on" | "only", tools: string[], extension?: InlineExtension) {
     const events = createEventBus();
-    const settingsManager = SettingsManager.inMemory({ extensions: ["-builtin:codemode"], codemode: { mode } });
+    const settingsManager = SettingsManager.inMemory({ extensions: ["-builtin:codemode"], ...mode !== "off" && { codemode: { mode } } });
     const resourceLoader = new DefaultResourceLoader({ cwd: dir, agentDir: dir, settingsManager, eventBus: events, noExtensions: true, noSkills: true,
-      noContextFiles: true, additionalExtensionPaths: [join(root, "index.ts"), join(root, "codemode", "index.ts")],
-      extensionFactories: [{ name: "codemode", builtin: true, replaceable: true, factory: createCodemodeExtension() }] });
+      noContextFiles: true, additionalExtensionPaths: [join(root, "index.ts"), ...mode === "off" ? [] : [join(root, "codemode", "index.ts")]],
+      extensionFactories: [{ name: "codemode", builtin: true, replaceable: true, factory: createCodemodeExtension() }, ...extension ? [extension] : []] });
     await resourceLoader.reload();
     assert.deepEqual(resourceLoader.getExtensions().errors, []);
     const { runtime } = resourceLoader.getExtensions();
     const { session } = await createAgentSession({ cwd: dir, agentDir: dir, settingsManager, modelRuntime, model, resourceLoader,
-      sessionManager: SessionManager.inMemory(dir), tools: ["read", "bash", "edit", "write", "codemode"] });
+      sessionManager: SessionManager.inMemory(dir), tools });
     t.after(() => session.dispose());
     let request: any;
     session.agent.streamFunction = (_model, context) => {
@@ -57,16 +55,32 @@ test("listed models get codemode only with the preset's short descriptions, and 
       return stream;
     };
     await session.bindExtensions({});
+    return {
+      session,
+      send: async () => { await session.prompt("Offline test"); return request.messages as any[]; },
+      project: async () => {
+        const { presets } = await readCatalog(path, dir);
+        const data = await startupContext({ ...runtime, events }, session.extensionRunner.createCommandContext(),
+          dir, presets.find(p => p.models.includes(key(model))), { codemodeOnly: readCodemodeOnly(path) });
+        return data.messages[0];
+      },
+    };
+  }
+  return { models, path, key, open };
+}
+
+test("listed models get codemode only with the preset's short descriptions, and the projection matches the request", async t => {
+  const { models: [listed, other], path, key, open } = await offline(t);
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], codemodeOnly: [key(listed)],
+    bundledModels: { minimal: [key(listed), key(other)] } }));
+  for (const [model, mode] of [[listed, "on"], [other, "on"], [other, "only"]] as const) {
+    const opened = await open(model, mode, ["read", "bash", "edit", "write", "codemode"]);
     const project = async () => {
-      const { presets } = await readCatalog(path, dir);
-      const data = await startupContext({ ...runtime, events }, session.extensionRunner.createCommandContext(),
-        dir, presets.find(p => p.models.includes(key(model))), { codemodeOnly: readCodemodeOnly(path) });
-      const [{ content, toolsAdded }] = data.messages;
+      const { content, toolsAdded } = await opened.project();
       return { prompt: content as string, tools: toolsAdded!.map(tool => tool.name).sort() };
     };
     const before = await project();
-    await session.prompt("Offline test");
-    const system = request.messages.find((m: any) => m.role === "system");
+    const system = (await opened.send()).find(m => m.role === "system");
     const text = JSON.stringify(system);
     const only = model === listed || mode === "only";
     const names = only ? ["codemode"] : ["bash", "codemode", "edit", "read", "write"];
@@ -82,6 +96,44 @@ test("listed models get codemode only with the preset's short descriptions, and 
       assert.equal(section(projected.prompt), system.sections.codemode && section(system.sections.codemode));
       assert.equal(projected.prompt.includes("- Use read to examine files"), true);
       assert.equal(projected.prompt.split("- Use read to examine files").length, 2);
+    }
+  }
+});
+
+test("an excluded tool declaration is neither exported nor sent, and its later removal isn't announced", async t => {
+  const { models: [listed, model], path, key, open } = await offline(t);
+  const tools = ["read", "bash", "edit", "write", "lookup", "codemode"];
+  const extension = { name: "lookup", factory: (pi: ExtensionAPI) => pi.registerTool({ name: "lookup", label: "lookup",
+    description: "Look up a record. ", parameters: { type: "object", properties: { id: { type: "string" } } },
+    outputSchema: { type: "object", properties: { title: { type: "string", description: "Record title" } }, required: ["title"] },
+    execute: async () => ({ content: [], details: {}, structuredContent: { title: "" } }) }) };
+  const names = (added: { name: string }[] = []) => added.map(tool => tool.name).sort();
+  const save = (text?: { name: string }) => writeFile(path, JSON.stringify({ version: 1, disabled: [], codemodeOnly: [key(listed)], presets: [{ name: "Custom",
+    models: [key(model)], agents: "auto", rules: [], disabledExtensions: [],
+    disabled: text ? [{ source: "tool:" + text.name, text: JSON.stringify(text), occurrence: 0, count: 1 }] : [] }] }));
+  for (const mode of ["off", "on", "only"] as const) {
+    await save();
+    const all = await open(model, mode, tools, extension);
+    const declared = (await all.project()).toolsAdded!;
+    const sent = (await all.send())[0].toolsAdded as typeof declared;
+    assert.deepEqual(names(sent), names(declared));
+    assert.equal(names(sent).join(), { off: "bash,edit,lookup,read,write", on: "bash,codemode,edit,lookup,read,write", only: "codemode" }[mode]);
+    if (mode === "on") assert.match(sent.find(tool => tool.name === "lookup")!.description!, /\n\nCodemode: /);
+    // Saved from the preview, or with everything a request declares.
+    for (const saved of [...declared, ...sent]) {
+      await save(saved);
+      const { session, project, send } = await open(model, mode, tools, extension);
+      const rest = names(declared).filter(name => name !== saved.name);
+      assert.deepEqual(names((await project()).toolsAdded), rest, mode);
+      assert.deepEqual(names((await send())[0].toolsAdded), rest, mode);
+      session.setActiveToolsByName([]);
+      const messages = await send();
+      // Without codemode, Pi declares the tools that codemode only had hidden.
+      assert.deepEqual(names(messages.flatMap(m => m.toolsRemoved ?? [])), names(messages.flatMap(m => m.toolsAdded ?? [])), mode);
+    }
+    for (const change of [{ description: "Changed" }, { parameters: { type: "object" } }]) {
+      await save({ ...declared[0], ...change });
+      assert.deepEqual(names((await (await open(model, mode, tools, extension)).send())[0].toolsAdded), names(declared));
     }
   }
 });

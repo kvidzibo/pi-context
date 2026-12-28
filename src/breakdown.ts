@@ -4,7 +4,7 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { terminalSafe } from "./capture.ts";
 import { overrideBadge } from "./layout.ts";
 import type { Exclusion } from "./preferences.ts";
-import { emptyToolSummary, exclusionKey, flatten, overrideCost, type Branch } from "./startup.ts";
+import { emptyToolSummary, flatten, matchKey, overrideCost, type Branch } from "./startup.ts";
 import { coreTool, startupSources, type Sources } from "./sources.ts";
 import { extensionName } from "./tree.ts";
 
@@ -23,7 +23,7 @@ export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclu
   // Custom prompts get a separate section; their own <rules> are not from rule files.
   const ruleSection = flatten(roots).some(node => node.source === "section:model_rules") ? "section:model_rules" : "section:rules";
   const owners = startupSources(roots, sources);
-  const off = new Set(disabled.map(exclusionKey));
+  const off = new Set(disabled.map(matchKey));
   const byName = new Map(tools.map(tool => [tool.name, tool]));
   const overridden = new Map<string, string>();
   const extensions = new Map<string, Cost>();
@@ -31,7 +31,7 @@ export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclu
   let instructions = 0, declarations = 0, messages = 0;
 
   function visit(node: Branch, label: string): number {
-    if (off.size && (off.has(exclusionKey(node.exclusion)) || emptyToolSummary(node, off))) return 0;
+    if (off.size && (off.has(matchKey(node.exclusion)) || emptyToolSummary(node, off))) return 0;
     const claim = owners.get(node);
     if (claim) label = claim.owner.name;
     else if (label === BASE) {
@@ -53,7 +53,7 @@ export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclu
 
   for (const root of roots) {
     if (root.source.startsWith("tool:")) {
-      if (off.has(exclusionKey(root.exclusion))) continue;
+      if (off.has(matchKey(root.exclusion))) continue;
       const tool = byName.get(root.source.slice(5))!;
       const core = coreTool(tool.name, tool.sourceInfo);
       const rows = core ? prompt : extensions;

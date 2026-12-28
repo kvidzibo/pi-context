@@ -235,6 +235,27 @@ test("Minimal keeps new, changed and repeated summaries; projection and filterin
   }
 });
 
+test("equivalent saved tool exclusions stay valid and are restored together", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-tool-forms-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const tool = { name: "lookup", description: "Look up a record.", parameters: { type: "object" } };
+  const forms = [tool, { ...tool, constrainedSampling: { type: "json_schema" } }].map(form =>
+    ({ source: "tool:lookup", text: JSON.stringify(form), occurrence: 0, count: 1 }));
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [{ name: "Mine", models: [],
+    link: { bundle: "minimal", approved: [], overrides: forms.map(entry => ({ kind: "exclusion", value: true, entry })) } }] }));
+  const [{ disabled }] = (await readCatalog(path, dir)).presets;
+  const others = disabled.filter(entry => entry.source !== "tool:lookup");
+  assert.equal(disabled.length, others.length + 2);
+  const roots = branches([{ role: "system", content: "", toolsAdded: [tool] }]);
+  const row = () => startupPanel(roots, [], disabled, new Set(), () => {}, false).items.flatMap(item => [item, ...item.children ?? []])
+    .find(item => item.source === "tool:lookup")!;
+  assert.equal(row().state, "off");
+  row().space!();
+  assert.deepEqual(disabled, others);
+  assert.equal(row().state, "on");
+});
+
 function legacyMinimal() {
   const rows = [readRow, "bash: Execute bash commands (ls, grep, find, etc.)",
     "edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call",
