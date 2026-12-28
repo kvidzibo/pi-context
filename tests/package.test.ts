@@ -29,10 +29,11 @@ function setup(t: TestContext) {
   // A checkout with uncommitted work, an ignored secret, an installed dependency and its own settings file.
   const tool = join(work, "tool");
   write(join(tool, "package.json"), { name: "tool", version: "1.2.3", type: "module", pi: { extensions: ["./index.js"] } });
-  write(join(tool, "index.js"), '// "tool.json"\n// import "./.env"\n' + extension("lookup", "./src/text.js"));
+  write(join(tool, "index.js"), '// "tool.json"\n/*\nimport "./secrets.json";\n*/\n' + extension("lookup", "./src/text.js"));
   write(join(tool, "src/text.js"), 'export { description } from "dep";');
-  write(join(tool, ".gitignore"), "node_modules\n.env\n");
+  write(join(tool, ".gitignore"), "node_modules\n.env\nsecrets.json\n");
   write(join(tool, ".env"), "SECRET=1");
+  write(join(tool, "secrets.json"), {});
   write(join(tool, "node_modules/dep/package.json"), { name: "dep", version: "1.0.0", type: "module", exports: "./index.js" });
   write(join(tool, "node_modules/dep/index.js"), 'export const description = "Original";');
   const git = (...args: string[]) => execFileSync("git", ["-C", tool, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" });
@@ -116,7 +117,7 @@ test("a package holds only what its presets need", { skip }, t => {
   assert.equal(manifest.sources.find((s: { from: string }) => s.from.endsWith("node_modules/used")).version, "1.0.0");
   const copy = join(output, source.to);
   assert.ok(existsSync(join(copy, "src/new.js")), "uncommitted files are included");
-  assert.ok(!existsSync(join(copy, ".env")) && !existsSync(join(copy, ".git")));
+  assert.ok([".env", ".git", "secrets.json"].every(name => !existsSync(join(copy, name))));
   assert.deepEqual(readdirSync(join(pinned, "npm/node_modules")).sort(), ["shared", "used"]);
   assert.deepEqual(readdirSync(join(pinned, "extensions")), ["pi-context"]);
   assert.ok(!readdirSync(join(output, "files"), { recursive: true }).some(name => String(name).endsWith("excluded.js")));
@@ -267,6 +268,7 @@ test("a package follows shared folders, partly ignored builds and paths in instr
   rmSync(join(agent, "extensions"), { recursive: true });
   symlinkSync(join(dotfiles, "extensions"), join(agent, "extensions"));
   write(join(dotfiles, "named/tool.js"), extension("dotfile", "../lib/text.js"));
+  write(join(dotfiles, "node_modules/formatter/index.js"), "");
   write(join(dotfiles, "lib/text.js"), 'export const description = "Dotfile";');
   write(join(dotfiles, "lib/private.txt"), "Not imported.");
   write(join(dotfiles, "named/folder/index.js"), extension("folder", "../../lib/text.js"));
@@ -296,6 +298,7 @@ test("a package follows shared folders, partly ignored builds and paths in instr
   assert.equal(exported.status, 0, exported.stderr);
   const tools = Object.fromEntries(parse(exported.stdout).request.messages[0].toolsAdded.map((tool: { name: string; description: string }) => [tool.name, tool.description]));
   assert.equal(tools.dotfile, "Dotfile");
+  assert.ok(readdirSync(output, { recursive: true }).some(path => String(path).endsWith("dotfiles/node_modules/formatter/index.js")));
   assert.equal(tools.folder, "Dotfile");
   assert.equal(tools.built, "Built");
   assert.ok(readdirSync(output, { recursive: true }).some(path => String(path).endsWith("dist/data.js")));
@@ -357,7 +360,12 @@ test("packaging refuses extensions that wouldn't load from the copy", { skip }, 
   assert.match(pack("--preset", "Default", "--output", output).stderr, /above is installed outside its folder/);
   write(join(work, "package/package.json"), { type: "module", pi: { extensions: ["./index.js"] } });
   write(join(work, "package/index.js"), extension("above", "above"));
+  // The same, but only a locally installed module needs it.
   write(join(tool, "index.js"), "export default () => {};");
+  write(join(tool, "package.json"), { name: "tool", type: "module", dependencies: { dep: "1" }, pi: { extensions: ["./index.js"] } });
+  write(join(tool, "node_modules/dep/package.json"), { name: "dep", version: "1.0.0", peerDependencies: { above: "1" } });
+  assert.match(pack("--preset", "Default", "--output", output).stderr, /above is installed outside it/);
+  write(join(tool, "package.json"), { name: "tool", type: "module", pi: { extensions: ["./index.js"] } });
   const saved = readFileSync(join(agent, "settings.json"), "utf8");
   write(join(agent, "settings.json"), { packages: [join(work, "package")] });
   assert.match(pack("--preset", "Default", "--output", output).stderr, /above is installed outside its folder/);
@@ -410,8 +418,10 @@ test("a package keeps extensions disabled by an old linked path, and reports fil
   write(join(tool, ".gitignore"), "node_modules\n.env\n*.wasm\n");
   write(join(tool, "model.wasm"), "x");
   write(join(tool, "assets/data.wasm"), "x");
+  write(join(tool, "assets/README.md"), "x");
+  execFileSync("git", ["-C", tool, "add", "assets/README.md"]);
   write(join(tool, "results/run.wasm"), "x");
-  write(join(tool, "index.js"), 'export default () => () => [import("../shared.js"), "review", "assets"];');
+  write(join(tool, "index.js"), 'export default () => () => [import("../shared.js"), "review/settings.json", "assets"];');
   write(join(work, "shared.js"), "");
   write(join(agent, "review/settings.json"), {});
   write(join(agent, "extensions/loose.js"), 'export default () => mode => require("./modes/" + mode + ".js");');
@@ -420,7 +430,7 @@ test("a package keeps extensions disabled by an old linked path, and reports fil
   const made = pack("--preset", "Default", "--preset", "Off", "--output", output);
   assert.equal(made.status, 0, made.stderr);
   assert.match(made.stderr, /excluded\.js may use files beside it/);
-  assert.match(made.stderr, /ignored files beside its code, which aren't copied: assets, model\.wasm\n/);
+  assert.match(made.stderr, /ignored files beside its code, which aren't copied: assets\/data\.wasm, model\.wasm\n/);
   assert.match(made.stderr, /loose\.js may use files beside it/);
   assert.match(made.stderr, /imports files outside .*tool, which aren't copied: .*shared\.js/);
   assert.match(made.stderr, /Not copied .*review\//);

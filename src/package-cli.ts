@@ -38,8 +38,8 @@ const system = /^\/(bin|sbin|usr|lib\w*|etc|dev|proc|sys|run|System|Library|[^/]
 const pathStart = "(?<=^|[^\\w./~-]|\\\\[nrt])";
 const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 
-// `import x from "y"`, `import("y")`, `require("y")` and `new URL("y", import.meta.url)`, but not in comment lines.
-const imports = (file: string) => [...readFileSync(file, "utf8").replace(/^\s*(\/\/|\/?\*).*$/gm, "").matchAll(/\b(?:from|import|require|URL)\s*\(?\s*["'`]([^"'`\n]+)["'`]/g)].map(match => match[1]);
+// `import x from "y"`, `import("y")`, `require("y")` and `new URL("y", import.meta.url)`, but not in comments that start a line.
+const imports = (file: string) => [...readFileSync(file, "utf8").replace(/^\s*(\/\/.*$|\/\*[^]*?\*\/)/gm, "").matchAll(/\b(?:from|import|require|URL)\s*\(?\s*["'`]([^"'`\n]+)["'`]/g)].map(match => match[1]);
 
 /** The checkout or package holding an entry point, since it can import anything in there. */
 function codeRoot(entry: string, agentDir: string) {
@@ -173,6 +173,12 @@ class Snapshot {
     }
     // Keep helpers shared with the package's neighbours, such as ../../lib/format.ts.
     if (!loose && inside(root, this.agentDir)) for (const file of files) if (!inside(file, root) && inside(file, this.agentDir)) this.copy(file, this.place(file));
+    if (loose) for (const file of imported) {
+      for (let dir = dirname(file); inside(dir, root); dir = dirname(dir)) {
+        if (existsSync(join(dir, "node_modules"))) files.add(join(dir, "node_modules"));
+        if (dir === root) break;
+      }
+    }
     const known = this.sources.find(s => s.from === root);
     const to = known?.to ?? this.place(root), hash = createHash("sha256");
     const source: Source = known ?? { from: root, to, sha256: "" };
@@ -185,9 +191,10 @@ class Snapshot {
       const wanted = ignored.filter(path => modules(path) || built.some(file => inside(file, path) || (dirname(file) !== root && inside(path, dirname(file)))));
       const folders = new Set([...imported].filter(file => !modules(file) && inside(file, root)).map(file => dirname(file)));
       const code = [...imported].filter(file => statSync(file).isFile()).map(file => readFileSync(file, "utf8")).join("\n");
-      // The top folder also holds unrelated files, so report only files next to imported code there and names the code mentions.
-      const beside = (path: string) => dirname(path) === root && !basename(path).startsWith(".") &&
-        ((folders.has(root) && statSync(path, { throwIfNoEntry: false })?.isFile()) || new RegExp(`["'\`/]${basename(path).replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}["'\`/]`).test(code));
+      // The rest of the checkout also holds unrelated files, so report only files next to imported code and names the code mentions.
+      const named = (name: string) => !name.startsWith(".") && new RegExp(`["'\`/]${name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}["'\`/]`).test(code);
+      const beside = (path: string) => named(basename(path)) || named(relative(root, path).split(sep)[0]) ||
+        (folders.has(root) && dirname(path) === root && !basename(path).startsWith(".") && statSync(path, { throwIfNoEntry: false })?.isFile());
       const left = ignored.filter(path => !wanted.includes(path) && (beside(path) || [...folders].some(dir => dir !== root && inside(path, dir))));
       if (left.length) this.warnings.push(`${root} has ignored files beside its code, which aren't copied: ${left.map(path => relative(root, path)).join(", ")}`);
       for (const file of [...known ? [] : list("--cached", "--others"), ...wanted]) files.add(resolve(file));
@@ -202,7 +209,7 @@ class Snapshot {
     const manifest = join(root, "package.json");
     if (!loose && existsSync(manifest)) {
       source.version = readJson(manifest).version;
-      if (!tracked) this.addDependencies(root, root);
+      this.addDependencies(root, root);
     }
     if (!known) this.sources.push(source);
     return this.locate(entry)!;
@@ -286,7 +293,7 @@ function configNames(dirs: string[], names: string[]) {
       for (const name of readdirSync(path)) if (!/^(\.|(node_modules|tests|eval)$)/.test(name)) visit(join(path, name));
     } else if (info.isFile() && /\.[cm]?[jt]s$/.test(path)) {
       const text = readFileSync(path, "utf8");
-      for (const name of names) if (['"', "'", "`"].some(quote => text.includes(quote + name + quote))) found.add(name);
+      for (const name of names) if (['"', "'", "`"].some(quote => text.includes(quote + name + quote) || text.includes(quote + name + "/"))) found.add(name);
     }
   };
   for (const dir of dirs) visit(dir);
