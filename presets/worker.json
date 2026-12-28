@@ -93,6 +93,8 @@
     "development/smallest-correct-change",
     "development/inspect-the-implementation",
     "development/prefer-icons",
+    "development/useful-logging",
+    "development/log-location",
     "verification/verify-in-the-intended-runtime",
     "verification/never-weaken-tests",
     "verification/limit-new-tests",

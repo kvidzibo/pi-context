@@ -11,3 +11,5 @@
 - **Consider generic solutions**: Consider generic solutions first. Prefer the simplest approach that avoids unnecessary coupling and special cases. <!-- id:consider-generic-solutions -->
 - **Prefer existing patterns**: Prefer existing patterns and workflows unless switching offers major gains. <!-- id:prefer-existing-patterns -->
 - **Remove unnecessary code**: Remove unneeded code and features, including speculative ones. <!-- id:remove-unnecessary-code -->
+- **Useful logging**: Log enough to debug later: key actions, decisions with their inputs and results, and failures with causes. Never log secrets. <!-- id:useful-logging -->
+- **Log location**: Put logs in `~/.local/state/<app>/`. <!-- id:log-location -->
