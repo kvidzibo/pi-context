@@ -486,3 +486,22 @@ test("preview exposes mixed/inherited states and reads full branches without cha
   assert.match(render(), /Captured snapshot/);
   assert.doesNotMatch(render(), /May change before/);
 });
+
+test("content previews show tabs as spaces but escape other controls and tabs in labels", async () => {
+  const menu = await layoutMenu({ tab: "Startup", selected: {} }, {
+    title: "Startup", summary: "",
+    items: [{ id: "file", label: "a\tb", source: "fixture", raw: "if (ok) {\n\treturn \x1b[2J;\n}" }],
+  });
+  const check = (width: number) => {
+    const lines = menu.render(width).map(stripVTControlCharacters);
+    assert.ok(lines.every(line => visibleWidth(line) <= width));
+    const text = lines.join("\n");
+    assert.match(text, / {4}return \\u001b\[2J;/);
+    assert.match(text, /a\\u0009b/);
+    assert.doesNotMatch(text, /\\u0009return/);
+  };
+  check(80); // Footer excerpt.
+  check(252); // Side pane.
+  menu.handleInput!("v");
+  check(80); // Full view.
+});

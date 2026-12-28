@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { sep } from "node:path";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { terminalSafe } from "./capture.ts";
+import { safeLines, terminalSafe } from "./capture.ts";
 import type { Navigation, Panel, Row, RuleOption, Tab } from "./preview.ts";
 
 export const tokens = (chars: number) => Math.ceil(chars / 4).toLocaleString("en-US");
@@ -289,7 +289,7 @@ export function renderList(list: List): { lines: string[]; height: number; split
   const footerLimit = Math.max(0, available - header.length - 2);
   const preview = current?.preview ?? current?.raw ?? "";
   const clipped = preview.length > 4096;
-  const previewText = () => preview.slice(0, 4096).split("\n").map(terminalSafe).join("\n");
+  const previewText = () => safeLines(preview.slice(0, 4096));
   function optionLines(options: RuleOption[], width: number, limit: number, more: string) {
     const lines = wrapTextWithAnsi(ruleText(theme, options), width);
     if (lines.length <= limit) return lines;
@@ -307,7 +307,7 @@ export function renderList(list: List): { lines: string[]; height: number; split
     const ruleRows = Math.max(1, spare);
     const width = Math.min(room, 104);
     const rule = current.ruleOptions ? optionLines(current.ruleOptions, width, ruleRows, "… v to read")
-      : wrapTextWithAnsi(current.raw.split("\n").map(terminalSafe).join("\n"), width);
+      : wrapTextWithAnsi(safeLines(current.raw), width);
     if (rule.length > ruleRows) rule.splice(ruleRows - 1, rule.length, accent("… v to read"));
     footer.push(...rule);
   } else if (!split && tab === "Startup" && preview && spare > 2) {
