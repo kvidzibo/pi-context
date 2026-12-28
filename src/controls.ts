@@ -3,7 +3,7 @@ import { type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext 
 import { Text } from "@earendil-works/pi-tui";
 import { terminalSafe } from "./capture.ts";
 import { createFooter } from "./footer.ts";
-import { branches, filterStartup, flatten, exclusionKey, startupContent, type StartupMessage } from "./startup.ts";
+import { branches, filterStartup, flatten, matchKey, startupContent, type StartupMessage } from "./startup.ts";
 import type { Preset } from "./preferences.ts";
 import { launchEnvironment } from "./verify.ts";
 import { fingerprint, registerLauncher } from "./launch.ts";
@@ -314,11 +314,11 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       const action = await ctx.ui.select(`${preset.name}  /  Exclusions · ${disabled.length} disabled`, actions);
       if (!action) return;
       if (!disabled.length) { ctx.ui.notify("No disabled branches.", "info"); return; }
-      const known = new Set(flatten(roots).map((node) => exclusionKey(node.exclusion)));
+      const known = new Set(flatten(roots).map((node) => matchKey(node.exclusion)));
       // The panel may show a remembered replacement rather than the live core tool.
       const registered = new Map([...pi.getAllTools(), ...tools].map(tool => [tool.name, tool]));
       const report = (await analyse(disabled, ctx.getSystemPromptOptions(), [...registered.values()], replacement)).map((item, index) => ({
-        ...item, startupMatch: known.has(exclusionKey(disabled[index])) ? "exact" : "unmatched — source changed or unavailable",
+        ...item, startupMatch: known.has(matchKey(disabled[index])) ? "exact" : "unmatched — source changed or unavailable",
       }));
       if (action === actions[0]) {
         pi.appendEntry("context-analysis", { report: stringify(report, { lineWidth: 0 }) });

@@ -11,7 +11,7 @@ import { parse } from "yaml";
 import { normalize } from "../src/normalize.ts";
 import { stripVTControlCharacters } from "node:util";
 import { Container, deleteKittyImage, getKeybindings, setCapabilities, ScrollView, stripTerminalSequences, TuiAltScreen, TuiMainScreen, visibleWidth, VStack, type Component, type Terminal, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { branches, filterStartup, flatten } from "../src/startup.ts";
+import { branches, filterStartup, flatten, type StartupMessage } from "../src/startup.ts";
 import { launchToolNames, loadPreferences, savePreferences } from "../src/preferences.ts";
 import { currentLoadout } from "../src/reload.ts";
 import { analyse, removalRequest } from "../src/provenance.ts";
@@ -671,6 +671,10 @@ test("startup branches filter only exact source matches and persist across reque
   assert.deepEqual(filterStartup(changed, [exclusion]), changed, "ambiguous occurrence changes do not remove different text");
   const tool = nodes.find((node) => node.source === "tool:read")!;
   assert.deepEqual(filterStartup([system], [tool.exclusion])[0].toolsAdded, []);
+  const replaced: StartupMessage[] = [{ role: "system", toolsAdded: [{ name: "read", description: "Old" }] },
+    { role: "system", toolsAdded: [{ name: "read" }] }, { role: "system", toolsRemoved: [{ name: "read" }] }];
+  assert.deepEqual(filterStartup(replaced, [tool.exclusion])[2].toolsRemoved, [{ name: "read" }],
+    "an excluded update cannot hide the removal of a declared tool");
   assert.ok(branches(messages).every((node) => !node.raw.includes('"role":"user"')));
 
   const startupMessage = { role: "custom", customType: "early", content: "Startup-only text\n", timestamp: 1 };
