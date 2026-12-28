@@ -10,9 +10,11 @@ import { isDeepStrictEqual, parseArgs } from "node:util";
 import { cases, prepare, repo, show, type Case } from "./cases.ts";
 import { incomplete, measure, paired, spent, transcript, type Run } from "./measure.ts";
 
-const models: Record<string, { model: string; thinking: string }> = {
+interface Model { model: string; thinking: string; codemodeOnly?: true }
+const models: Record<string, Model> = {
   astra: { model: "openai-codex/gpt-6.3-astra", thinking: "medium" },
-  opus: { model: "claude-bridge/claude-opus-5-6", thinking: "low" },
+  // With direct tools available, Opus rarely writes scripts, so the limit would go untested.
+  opus: { model: "claude-bridge/claude-opus-5-6", thinking: "low", codemodeOnly: true },
 };
 const system = "Work only in the current project. Do not commit, install, access the network or change settings. " +
   "Dependencies are installed. Use targeted tests, not the full suite. Keep the final answer concise.";
@@ -88,13 +90,13 @@ function fixtures() {
   }
 }
 
-interface Setup { extension: string; pi: string; bridge?: string; model: string; thinking: string; harness: string; limits: number[] }
+interface Setup extends Model { extension: string; pi: string; bridge?: string; harness: string; limits: number[] }
 
 async function session(root: string, extension: string, setup: Setup, limit: number, prompt: string, provider?: object) {
   const work = join(root, "work"), home = join(root, "home"), config = join(home, ".pi/agent");
   mkdirSync(config, { recursive: true });
   // The only difference between sessions of a case is the limit.
-  save(join(config, "context-settings.json"), { version: 1, disabled: [], presets: [
+  save(join(config, "context-settings.json"), { version: 1, disabled: [], ...setup.codemodeOnly && { codemodeOnly: [setup.model] }, presets: [
     { name: "Eval", models: [setup.model], link: { bundle: "minimal", approved: [], overrides: [{ kind: "codemode", value: limit }] } }] });
   if (provider) save(join(config, "models.json"), provider);
   if (setup.bridge) {
@@ -109,7 +111,7 @@ async function session(root: string, extension: string, setup: Setup, limit: num
     "--ro-bind", join(agent, "bin/rg"), "/local/rg", "--ro-bind", join(agent, "install/releases", setup.pi), "/pi",
     "--ro-bind", extension, "/extension", "--ro-bind", deps, "/extension/node_modules",
   ], ["node", "/pi/node_modules/.bin/pi", "--print", "--no-approve", "--no-context-files", "--no-extensions", "-e", "/extension/index.ts",
-    "-e", "builtin:codemode", "--tools", "+codemode", ...setup.bridge ? ["-e", "/bridge/node_modules/pi-claude-bridge"] : [],
+    "-e", setup.codemodeOnly ? "/extension/codemode/index.ts" : "builtin:codemode", "--tools", "+codemode", ...setup.bridge ? ["-e", "/bridge/node_modules/pi-claude-bridge"] : [],
     "--model", setup.model, "--thinking", setup.thinking, "--append-system-prompt", system, prompt]),
   { stdio: ["ignore", "pipe", "pipe"], timeout: 15 * 60_000, killSignal: "SIGKILL" });
   let answer = "", errors = "";
@@ -130,12 +132,12 @@ function currentSetup(ref: string, limits: number[], model = models.astra): Setu
   return { extension: git(repo, "rev-parse", ref + "^{commit}").trim(), pi, ...bridge, ...model, harness: harness.digest("hex"), limits };
 }
 
-function unpackExtension(out: string, commit: string) {
+function unpackExtension(out: string, { extension: commit, codemodeOnly }: Setup) {
   const dir = join(out, "extension");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(join(dir, "node_modules"), { recursive: true });
   execFileSync("tar", ["-xf", "-"], { cwd: dir,
-    input: execFileSync("git", ["archive", commit, "index.ts", "src", "presets", "instructions", "package.json"], { cwd: repo, maxBuffer: 1e8 }) });
+    input: execFileSync("git", ["archive", commit, "index.ts", ...codemodeOnly ? ["codemode"] : [], "src", "presets", "instructions", "package.json"], { cwd: repo, maxBuffer: 1e8 }) });
   return dir;
 }
 
@@ -184,7 +186,7 @@ async function dry(limits: number[], ref?: string) {
   }
 }
 
-async function live(out: string, limits: number[], names: string[], reps: number, cap: number, ref: string | undefined, model: { model: string; thinking: string }, provider?: object) {
+async function live(out: string, limits: number[], names: string[], reps: number, cap: number, ref: string | undefined, model: Model, provider?: object) {
   const file = join(out, "setup.json");
   if (!existsSync(file)) {
     if (readdirSync(out).length) throw new Error(out + " is not empty. Choose another --out.");
@@ -192,7 +194,7 @@ async function live(out: string, limits: number[], names: string[], reps: number
   }
   const setup: Setup = JSON.parse(read(file));
   if (!isDeepStrictEqual(setup, currentSetup(ref ?? setup.extension, limits, model))) throw new Error("Pi, the eval, its model, limits or --ref changed since this run started. Choose another --out.");
-  const extension = unpackExtension(out, setup.extension);
+  const extension = unpackExtension(out, setup);
   const groups = Array.from({ length: reps }, (_, i) => i + 1).flatMap(rep => names.map(name => ({ name, rep })));
   // Read transcripts only once their session has ended: it can still change them.
   let cost = spent(out), ok = true;
