@@ -61,6 +61,9 @@ try {
     const { exportContext } = await loader.import("../src/export-cli.ts");
     const yaml = await exportContext(process.argv.slice(3), builtInExtensions);
     if (yaml) stdout(yaml);
+  } else if (process.argv[2] === "package") {
+    const { packageContext } = await loader.import("../src/package-cli.ts");
+    console.log(await packageContext(process.argv.slice(3)));
   } else {
     const { launch } = await loader.import("../src/cli.ts");
     console.log(JSON.stringify(await launch(process.argv.slice(2))));

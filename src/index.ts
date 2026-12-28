@@ -5,6 +5,7 @@ import { basename, join, resolve } from "node:path";
 import { getAgentDir, SettingsManager, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { extensionsPanel } from "./extensions.ts";
+import { checkPinnedPi } from "./pinned.ts";
 import { namedPreset, presetNames, readCatalog } from "./catalog.ts";
 import { contextSources } from "./sources.ts";
 import { livePanel } from "./live.ts";
@@ -21,6 +22,11 @@ const BAR = "pi-context-capture";
 
 export default function contextInspector(pi: ExtensionAPI) {
   const agentDir = resolve(getAgentDir());
+  try { checkPinnedPi(agentDir); } catch (error) {
+    // Pi only reports a failed extension and continues, which would run the wrong setup.
+    console.error("pi-context:", (error as Error).message);
+    process.exit(1);
+  }
   const settingsPath = join(agentDir, "context-settings.json");
   const controls = startupControls(pi, settingsPath, agentDir);
   let menuOpen = false;
