@@ -1,3 +1,6 @@
+import { globSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { join } from "node:path";
+
 export interface Entry {
   type: string;
   message?: {
@@ -7,7 +10,7 @@ export interface Entry {
   };
 }
 
-const files = (text: string) => new Set(text.match(/(?:[\w.@-]+\/)*[\w-]+\.(?:tsx?|m?js|json|md|log|txt)\b/g)?.map(path => path.split("/").at(-1)!) ?? []);
+const files = (text: string) => new Set(text.match(/(?:[\w.@-]+\/)*[\w.-]+\.(?:tsx?|m?js|json|md|log|txt)\b/g)?.map(path => path.split("/").at(-1)!) ?? []);
 
 /** One session's totals. A reread is a cut result whose files, or saved full output, are used again within two requests. */
 export function measure(entries: Entry[]) {
@@ -40,5 +43,28 @@ export function measure(entries: Entry[]) {
     return next.includes(path) || [...files(code)].some(file => again.has(file));
   }).length;
   const last = messages.findLast(message => message.role === "assistant");
-  return { ...total, finished: last?.stopReason === "stop", failed: !last || last.stopReason === "error" };
+  return { ...total, finished: last?.stopReason === "stop" };
 }
+
+export interface Run { case: string; rep: number; limit: number; status: number | "timeout" | null; seconds: number }
+
+/** The model controls these folders, so skip links and special files. */
+export function transcript(root: string): Entry[] {
+  const base = realpathSync(root);
+  return globSync("home/.pi/agent/sessions/*/*.jsonl", { cwd: base }).map(name => join(base, name)).filter(path => {
+    try { return realpathSync(path) === path && statSync(path).isFile(); } catch { return false; }
+  }).flatMap(path => readFileSync(path, "utf8").trim().split("\n").flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } }));
+}
+
+/** Includes interrupted sessions. */
+export const spent = (out: string) => globSync("runs/*", { cwd: out }).reduce((sum, name) => sum + measure(transcript(join(out, name))).cost, 0);
+
+/** Not the model's fault, such as a rate limit or a killed process: run it again. A timeout counts. */
+export function incomplete(status: Run["status"], entries: Entry[]) {
+  const last = entries.findLast(entry => entry.message?.role === "assistant")?.message;
+  return status !== "timeout" && (status !== 0 || !last || last.stopReason === "error");
+}
+
+/** Sessions whose case and repeat ran with every limit, so limits are compared on the same work. */
+export const paired = <T extends { run: Run }>(runs: T[], limits: number[]) => runs.filter(({ run }) =>
+  limits.every(limit => runs.some(other => other.run.case === run.case && other.run.rep === run.rep && other.run.limit === limit)));

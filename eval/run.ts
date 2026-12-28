@@ -8,7 +8,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { cases, prepare, repo, show, type Case } from "./cases.ts";
-import { measure, type Entry } from "./measure.ts";
+import { incomplete, measure, paired, spent, transcript, type Run } from "./measure.ts";
 
 const astra = { model: "openai-codex/gpt-6.3-astra", thinking: "medium" };
 const system = "Work only in the current project. Do not commit, install, access the network or change settings. " +
@@ -86,12 +86,6 @@ function fixtures() {
 }
 
 interface Setup { extension: string; pi: string; model: string; thinking: string; harness: string; limits: number[] }
-interface Run { case: string; rep: number; limit: number; status: number | null; seconds: number }
-
-function transcript(root: string): Entry[] {
-  return globSync("home/.pi/agent/sessions/*/*.jsonl", { cwd: root }).flatMap(name =>
-    read(join(root, name)).trim().split("\n").flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } }));
-}
 
 async function session(root: string, extension: string, setup: Setup, limit: number, prompt: string, provider?: object) {
   const work = join(root, "work"), home = join(root, "home"), config = join(home, ".pi/agent");
@@ -113,10 +107,10 @@ async function session(root: string, extension: string, setup: Setup, limit: num
   child.stdout.on("data", chunk => { answer += chunk; });
   child.stderr.on("data", chunk => { errors += chunk; });
   const start = Date.now();
-  const status = await new Promise<number | null>((done, fail) => child.on("error", fail).on("close", done));
+  const code = await new Promise<number | null>((done, fail) => child.on("error", fail).on("close", done));
   writeFileSync(join(root, "answer.txt"), answer);
   writeFileSync(join(root, "errors.log"), errors);
-  return { status, seconds: Math.round((Date.now() - start) / 1000) };
+  return { status: child.killed ? "timeout" as const : code, seconds: Math.round((Date.now() - start) / 1000) };
 }
 
 function currentSetup(ref: string, limits: number[]): Setup {
@@ -151,6 +145,7 @@ async function dry(limits: number[], ref: string) {
     await new Promise(ready => server.once("listening", ready));
     const extension = unpackExtension(out, currentSetup(ref, limits).extension);
     const setup = { ...currentSetup(ref, limits), model: "stub/stub", thinking: "off" };
+    const shown = new Set<number>();
     for (const limit of limits) {
       const root = join(out, String(limit));
       prepare(cases.trace, join(root, "work"));
@@ -158,7 +153,8 @@ async function dry(limits: number[], ref: string) {
         baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, models: [{ id: "stub" }] } } });
       const entries = transcript(root), result = entries.find(entry => entry.message?.role === "toolResult")?.message;
       const size = Array.isArray(result?.content) ? result.content.reduce((sum, block) => sum + (block.text?.length ?? 0), 0) / 4 : 0;
-      const ok = measure(entries).cut === 1 && Math.abs(size - limit) < limit * 0.15;
+      const ok = measure(entries).cut === 1 && size >= limit && size < limit + 100 && !shown.has(size);
+      shown.add(size);
       console.log(`${limit}: ${Math.round(size)} tokens shown`, ok ? "ok" : "BROKEN\n" + read(join(root, "errors.log")));
       if (!ok) process.exitCode = 1;
     }
@@ -167,8 +163,6 @@ async function dry(limits: number[], ref: string) {
     rmSync(out, { recursive: true, force: true });
   }
 }
-
-const spent = (out: string) => globSync("runs/*", { cwd: out }).reduce((sum, name) => sum + measure(transcript(join(out, name))).cost, 0);
 
 async function live(out: string, limits: number[], names: string[], reps: number, cap: number, ref: string) {
   const file = join(out, "setup.json");
@@ -196,8 +190,7 @@ async function live(out: string, limits: number[], names: string[], reps: number
         if (existsSync(root)) renameSync(root, `${root}-interrupted-${Date.now()}`);
         prepare(cases[name], join(root, "work"));
         const result = await session(root, extension, setup, limit, cases[name].prompt);
-        // Not the model's fault, such as a rate limit: leave it to be run again. A timeout has no status and counts.
-        if (result.status !== null && (result.status !== 0 || measure(transcript(root)).failed)) {
+        if (incomplete(result.status, transcript(root))) {
           console.log(`${name} ${rep} ${limit} failed, so no more sessions start. See ${root}/errors.log, then rerun to continue.`);
           groups.length = 0;
           process.exitCode = 1;
@@ -215,11 +208,10 @@ function score(out: string) {
   const setup: Setup = JSON.parse(read(join(out, "setup.json")));
   if (setup.harness !== currentSetup(setup.extension, setup.limits).harness) throw new Error("The eval changed since this run. Check out the version that made it.");
   const runs = globSync("runs/*/run.json", { cwd: out }).sort().map(file => ({ root: join(out, file, ".."), run: JSON.parse(read(join(out, file))) as Run }));
-  // Compare limits on the same work only.
-  const paired = runs.filter(({ run }) => runs.filter(other => other.run.case === run.case && other.run.rep === run.rep).length === setup.limits.length);
-  if (paired.length < runs.length) console.log(`Left out ${runs.length - paired.length} sessions whose group is incomplete.`);
-  const rows = paired.map(({ root, run }) => {
-    const c = cases[run.case], entries = transcript(root), { finished, failed: _, ...measured } = measure(entries);
+  const complete = paired(runs, setup.limits);
+  if (complete.length < runs.length) console.log(`Left out ${runs.length - complete.length} sessions whose group is incomplete.`);
+  const rows = complete.map(({ root, run }) => {
+    const c = cases[run.case], entries = transcript(root), { finished, ...measured } = measure(entries);
     // The mounted extension holds later versions of the fixes.
     const peeked = entries.some(entry => entry.message?.role === "assistant" && /\/extension\b/.test(JSON.stringify(entry.message.content)));
     const edited = changed(c, join(root, "work"));
