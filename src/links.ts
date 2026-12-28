@@ -39,7 +39,7 @@ function overrideKey(o: Override) {
   }
 }
 
-function settings(p: Preset) {
+export function settings(p: Preset) {
   const entries = new Map<string, Override>();
   const add = (o: Override) => entries.set(overrideKey(o), o);
   add({ kind: "agents", value: p.agents });

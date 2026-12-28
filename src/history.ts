@@ -1,8 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { link, lstat, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve, sep } from "node:path";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
+import { entryNumbers, entryPath, hash, logDirectory } from "./log-files.ts";
 import type { StartupMessage } from "./startup.ts";
 
 type Messages = Parameters<typeof getCurrentSystemMessage>[0];
@@ -104,21 +105,6 @@ function historyKey({ model, preset, mode, variant }: Origin) {
 
 /** Changes kept per history. The latest is always kept, since the next one is compared with it. */
 export const HISTORY_LIMIT = 100;
-
-const hash = (text: string, length: number) => createHash("sha256").update(text).digest("hex").slice(0, length);
-
-/** Each agent directory has its own log, so pinned setups don't mix with normal use. */
-export function logDirectory(agentDir: string) {
-  const path = resolve(agentDir);
-  const { XDG_STATE_HOME: custom } = process.env;
-  // The XDG specification ignores relative paths.
-  const state = custom && isAbsolute(custom) ? custom : join(homedir(), ".local", "state");
-  return join(state, "pi-context", "context-log", `${basename(path)}-${hash(path, 8)}`);
-}
-
-const entryPath = (folder: string, number: number) => join(folder, `${String(number).padStart(6, "0")}.json`);
-const entryNumbers = async (folder: string) => (await readdir(folder))
-  .filter(name => /^\d{6,}\.json$/.test(name)).map(name => parseInt(name)).sort((a, b) => a - b);
 
 async function prune(folder: string) {
   for (const number of (await entryNumbers(folder)).slice(0, -HISTORY_LIMIT)) await rm(entryPath(folder, number), { force: true });
