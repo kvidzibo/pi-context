@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createEventBus, type ExtensionAPI, type ExtensionCommandContext, type ToolInfo } from "@earendil-works/pi-coding-agent";
+import { createEventBus, SessionManager, type ExtensionAPI, type ExtensionCommandContext, type ToolInfo } from "@earendil-works/pi-coding-agent";
 import { modelPanel, currentProfile, modelRules, provisionalPrompt, replacementSource } from "../src/models.ts";
 import { extensionsPanel } from "../src/extensions.ts";
 import { defaultPreset, type Exclusion } from "../src/preferences.ts";
@@ -35,6 +35,7 @@ test("model rules and replacement preview match injection, preserve project inst
   const prompt = '<tools>\n</tools>\n\n<rules>\n- First\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>\n\n<docs>\n</docs>\n' +
     options.contextFiles.map(file => `<project_instructions path="${file.path}">\n${file.content}\n</project_instructions>`).join("\n");
   const ctx = { model: { provider: "demo", id: "gpt" }, getSystemPrompt: () => prompt,
+    sessionManager: SessionManager.inMemory(dir), ui: { setStatus() {} },
     getSystemPromptOptions: () => options } as unknown as ExtensionCommandContext;
   const p = await currentProfile(ctx, dir, preset);
   const preview = provisionalPrompt(ctx, dir, p);

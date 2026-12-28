@@ -12,17 +12,42 @@ import { flatten, holdsFile, type Branch } from "./startup.ts";
 
 const globalPath = (agentDir: string) => join(agentDir, "AGENTS.md");
 
+// Until the model replies, at the start of a session or after compaction,
+// there is no cached conversation for new rules to invalidate.
+function hasCache(ctx: ExtensionContext) {
+  const branch = ctx.sessionManager.getBranch();
+  const compacted = branch.findLastIndex(entry => entry.type === "compaction");
+  // A request that fails outright leaves an empty reply.
+  return branch.slice(compacted + 1).some(entry =>
+    entry.type === "message" && entry.message.role === "assistant" && entry.message.content.length > 0);
+}
+const promptText = (p: Profile) => JSON.stringify([p.bullets, p.replacement?.content]);
+
+const RULES_STATUS = "pi-context-rules";
 export function modelRules(pi: ExtensionAPI, agentDir: string, active: () => Preset | undefined,
   basePrompt?: (event: BeforeAgentStartEvent) => void) {
   let reported: string | undefined;
+  // A changed system prompt resets the provider's cache, so rule-file edits wait
+  // for a point where it is rebuilt anyway. /reload starts a new instance.
+  let pinned: { key: string; profile: Profile } | undefined;
   pi.on("before_agent_start", async (event, ctx) => {
     basePrompt?.(event);
     const preset = active();
-    if (!preset) return;
+    if (!preset) {
+      pinned = undefined;
+      ctx.ui.setStatus(RULES_STATUS, undefined);
+      return;
+    }
     const options = event.systemPromptOptions;
     const global = options.contextFiles?.find(file => file.path === globalPath(agentDir));
-    const profile = await loadProfile(agentDir, ctx.model, !!global, preset);
-    const issues = errors(profile);
+    const latest = await loadProfile(agentDir, ctx.model, !!global, preset);
+    const key = JSON.stringify([ctx.model?.provider, ctx.model?.id, !!global, preset.rules, preset.agents, preset.bundledRules]);
+    if (pinned?.key !== key || !hasCache(ctx)) pinned = { key, profile: latest };
+    const { profile } = pinned;
+    const pending = promptText(profile) !== promptText(latest);
+    ctx.ui.setStatus(RULES_STATUS, pending ? "⚠ /reload · rule update pending" : undefined);
+    // Warn again when a pending error takes effect.
+    const issues = errors(latest) && (pending ? "Pending rule update: " : "") + errors(latest);
     if (issues && issues !== reported) {
       const warning = "pi-context: " + terminalSafe(issues);
       if (ctx.hasUI) ctx.ui.notify(warning, "warning"); else console.error(warning);
