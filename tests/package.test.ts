@@ -57,6 +57,7 @@ function setup(t: TestContext) {
   write(join(agent, "tool.json"), { path: join(tool, "index.js"), other: join(work, "excluded.js"), sibling: tool + "-other/x" });
   write(join(agent, "unused.json"), {});
   write(join(agent, "auth.json"), {});
+  write(join(agent, "mcp-auth.json"), {});
   write(join(agent, "AGENTS.md"), "Example global instructions.");
   write(join(agent, "models.json"), { providers: { test: { baseUrl: "http://127.0.0.1:1/v1", api: "openai-completions", apiKey: "dummy", models: [{ id: "base" }] } } });
   const preset = (name: string, more = {}) => ({ name, models: [], agents: "original", rules: "auto", disabled: [], disabledExtensions: [], ...more });
@@ -124,6 +125,7 @@ test("a package holds only what its presets need", { skip }, t => {
 
   assert.ok(lstatSync(join(pinned, "auth.json")).isSymbolicLink());
   assert.equal(realpathSync(join(pinned, "auth.json")), join(agent, "auth.json"));
+  assert.match(made.stderr, /MCP logins are shared with your live Pi/);
   assert.ok(existsSync(join(pinned, "unused.json")));
   const config = JSON.parse(readFileSync(join(pinned, "tool.json"), "utf8"));
   assert.deepEqual(config, { path: join(copy, "index.js"), other: join(work, "excluded.js"), sibling: tool + "-other/x" });

@@ -15,6 +15,14 @@ test("inline code in list rows needs only the final Markdown parse", (t) => {
   assert.equal(lex.mock.callCount(), 1);
 });
 
+test("bracket-prefixed log lines need only the final Markdown parse", (t) => {
+  const log = Array.from({ length: 100 }, (_, i) => `[10:00:${i}] INFO request ${i}\n`).join("");
+  const lex = t.mock.method(Lexer, "lex");
+  assert.equal(normalize(log), log);
+  assert.deepEqual(normalize(`- item\n${log}`), [{ items: [`item\n${log.trimEnd()}`] }]);
+  assert.ok(lex.mock.callCount() <= 4, `${lex.mock.callCount()} parses`);
+});
+
 test("inline code keeps embedded tags and JSON in the list but not past its wrapper", () => {
   const source = '<wrapper>\n- Check `a`\n  {"key":"`b`"}\n  <tag>`c`</tag>\n- last `d`\n</wrapper>\n{"out":true}';
   assert.deepEqual(normalize(source), { sections: [
