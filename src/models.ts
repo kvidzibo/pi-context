@@ -17,7 +17,9 @@ const globalPath = (agentDir: string) => join(agentDir, "AGENTS.md");
 function hasCache(ctx: ExtensionContext) {
   const branch = ctx.sessionManager.getBranch();
   const compacted = branch.findLastIndex(entry => entry.type === "compaction");
-  return branch.slice(compacted + 1).some(entry => entry.type === "message" && entry.message.role === "assistant");
+  // A request that fails outright leaves an empty reply.
+  return branch.slice(compacted + 1).some(entry =>
+    entry.type === "message" && entry.message.role === "assistant" && entry.message.content.length > 0);
 }
 const promptText = (p: Profile) => JSON.stringify([p.bullets, p.replacement?.content]);
 
@@ -44,9 +46,10 @@ export function modelRules(pi: ExtensionAPI, agentDir: string, active: () => Pre
     const { profile } = pinned;
     const pending = promptText(profile) !== promptText(latest);
     ctx.ui.setStatus(RULES_STATUS, pending ? "⚠ /reload · rule update pending" : undefined);
-    const issues = errors(latest);
+    // Warn again when a pending error takes effect.
+    const issues = errors(latest) && (pending ? "Pending rule update: " : "") + errors(latest);
     if (issues && issues !== reported) {
-      const warning = "pi-context: " + (pending ? "Pending rule update: " : "") + terminalSafe(issues);
+      const warning = "pi-context: " + terminalSafe(issues);
       if (ctx.hasUI) ctx.ui.notify(warning, "warning"); else console.error(warning);
     }
     reported = issues;

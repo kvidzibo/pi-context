@@ -44,7 +44,7 @@ test("rule-file edits keep an open session's prompt until reload, compaction or 
       setStatus: (key: string, text?: string) => { statuses.set(key, text); },
       notify: (text: string) => { notices.push(text); },
     } as unknown as ExtensionUIContext });
-    let sent: Record<string, string> = {};
+    let sent: Record<string, string> = {}, fail = false;
     session.agent.streamFunction = (current, context) => {
       sent = {};
       for (const message of context.messages) {
@@ -54,10 +54,12 @@ test("rule-file edits keep an open session's prompt until reload, compaction or 
       const message: AssistantMessage = { role: "assistant", api: current.api, model: current.id, provider: current.provider, timestamp: Date.now(),
         content: [{ type: "text", text: "Done" }], stopReason: "stop", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
-      stream.push({ type: "done", reason: "stop", message });
+      if (fail) stream.push({ type: "error", reason: "error", error: { ...message, content: [], stopReason: "error", errorMessage: "Unauthorized" } });
+      else stream.push({ type: "done", reason: "stop", message });
       return stream;
     };
-    return { session, notices, pending: () => statuses.get("pi-context-rules"), async prompt() {
+    return { session, notices, pending: () => statuses.get("pi-context-rules"), async prompt(failing = false) {
+      fail = failing;
       await session.prompt("Offline rule test");
       return structuredClone(sent);
     } };
@@ -69,8 +71,11 @@ test("rule-file edits keep an open session's prompt until reload, compaction or 
   };
   const edit = async (version: string) => { await rule("- Rule " + version); await agents("Global " + version); };
 
-  await edit("v0");
+  // A failed first request caches nothing, so a retry uses the edited files.
+  await edit("failed");
   const app = await open();
+  shows(await app.prompt(true), "failed");
+  await edit("v0");
   let current = await app.prompt();
   shows(current, "v0");
   assert.equal(app.pending(), undefined);
@@ -106,4 +111,8 @@ test("rule-file edits keep an open session's prompt until reload, compaction or 
   assert.deepEqual(await app.prompt(), current);
   assert.equal(app.pending(), status);
   assert.match(app.notices.at(-1)!, /Pending rule update: Rule files not applied/);
+  await app.session.compact();
+  assert.doesNotMatch((await app.prompt()).rules, /- Rule/);
+  assert.equal(app.pending(), undefined);
+  assert.match(app.notices.at(-1)!, /^pi-context: Rule files not applied/);
 });
