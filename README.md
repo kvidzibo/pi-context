@@ -74,9 +74,9 @@ Every Pi process that inherits `PI_CODING_AGENT_DIR` uses the copies. Stdout is 
 
 | Part | In the package |
 | --- | --- |
-| Extensions | Pi Context and the user extensions each preset allows, with installed dependencies. Git checkouts include uncommitted files, but not ignored ones, except built entry points |
+| Extensions | Pi Context and the user extensions each preset allows, with installed dependencies. Git checkouts include uncommitted files, but not ignored ones, except build folders the entry points use |
 | Instructions | Presets, rule files, global `AGENTS.md` and its replacements, skills, prompts and themes |
-| Settings | Pi's own, plus files in Pi's settings directory that the extensions' code names, such as `review.json`. The command lists what it copied and skipped |
+| Settings | Pi's own, plus files other than databases and logs in Pi's settings directory that the extensions' code names, such as `review.json`. The command lists what it copied and skipped |
 | Logins | Linked to the originals, so token refreshes keep working |
 | `pi-context-package.json` | Pi version, presets, warnings, and the version, commit, uncommitted state and SHA-256 of each source |
 
