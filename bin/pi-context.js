@@ -42,18 +42,20 @@ function sdkHost() {
 }
 
 async function run() {
-  const { help, helpFor } = await createJiti(import.meta.url).import("../src/help.ts");
+  // Status promises to change no files, including the transpile cache.
+  const fsCache = process.argv[2] !== "status";
+  const { help, helpFor } = await createJiti(import.meta.url, { fsCache }).import("../src/help.ts");
   const text = helpFor(process.argv.slice(2));
   if (text) return console.log(text);
-  if (!["export", "launch", "package"].includes(process.argv[2])) throw new Error(help);
+  if (!["export", "launch", "package", "status"].includes(process.argv[2])) throw new Error(help);
   // Resolve both peers from the same Pi installation, never from the project.
-  const host = createJiti(sdkHost());
+  const host = createJiti(sdkHost(), { fsCache });
   const sdk = host.esmResolve(sdkName);
   const alias = {
     [sdkName]: fileURLToPath(sdk),
     [tuiName]: fileURLToPath(host.esmResolve(tuiName)),
   };
-  const loader = createJiti(import.meta.url, { alias });
+  const loader = createJiti(import.meta.url, { alias, fsCache });
   if (process.argv[2] === "export") {
     // Never install packages during inspection. Keep extension startup logs out of the YAML.
     process.env.PI_OFFLINE = "1";
@@ -68,6 +70,9 @@ async function run() {
   } else if (process.argv[2] === "package") {
     const { packageContext } = await loader.import("../src/package-cli.ts");
     console.log(await packageContext(process.argv.slice(3)));
+  } else if (process.argv[2] === "status") {
+    const { status } = await loader.import("../src/status.ts");
+    console.log(await status(process.argv.slice(3)));
   } else {
     const { launch } = await loader.import("../src/cli.ts");
     console.log(JSON.stringify(await launch(process.argv.slice(3))));

@@ -3,6 +3,7 @@ export const usage = {
   export: "Usage: pi-context export [--preset NAME] [--model PROVIDER/ID] [--output FILE]",
   launch: "Usage: pi-context launch --preset NAME [--model PROVIDER/ID] [--provider-extension PROVIDER=PATH]",
   package: "Usage: pi-context package --preset NAME [--preset NAME] --output NEW_DIRECTORY [--include FILE]",
+  status: "Usage: pi-context status [--json]",
 };
 
 const commands = {
@@ -29,6 +30,12 @@ Copy the Pi setup your presets use into a new folder.
   --preset NAME           Saved preset, or Default for the full setup. Repeatable.
   --output NEW_DIRECTORY  Folder to create.
   --include FILE          Another file to copy. Repeatable.`,
+  status: `${usage.status}
+
+Print saved presets, model assignments, overrides, bundles and the last logged
+context size. Changes no files and leaves out instruction text.
+
+  --json   Print JSON instead of text.`,
 };
 
 export const help = `Usage: pi-context COMMAND [OPTIONS]
@@ -36,6 +43,7 @@ export const help = `Usage: pi-context COMMAND [OPTIONS]
   export    Print a preset's startup context as YAML
   launch    Print the Pi arguments and environment for a preset
   package   Copy a Pi setup for evals and long runs
+  status    Print presets, assignments, overrides and the last logged size
 
 Run pi-context COMMAND --help for options.`;
 

@@ -4,7 +4,8 @@ import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } fro
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { branches, filterStartup, flatten, type StartupMessage } from "../src/startup.ts";
-import { contextHistory as history, contextParts, HISTORY_LIMIT, logChange, logDirectory, type Origin } from "../src/history.ts";
+import { contextHistory as history, contextParts, HISTORY_LIMIT, logChange, type Origin } from "../src/history.ts";
+import { logDirectory } from "../src/log-files.ts";
 
 type Messages = Parameters<typeof contextParts>[0];
 const system = (sections: Record<string, string | null>, tools: string[] = []) => ({

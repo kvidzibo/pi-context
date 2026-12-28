@@ -36,7 +36,7 @@ In **Presets**, edit a saved copy and open **Startup → Launch tools**. Enter d
 
 ## Launch CLI
 
-Run `pi-context --help`, or add `--help` after `export`, `launch` or `package`, to list the options.
+Run `pi-context --help`, or add `--help` after `export`, `launch`, `package` or `status`, to list the options.
 
 To inspect a launch without a running parent, run `pi-context launch --preset "My worker" --model provider/id` in the worker directory. If the executable isn’t on PATH, use `node /absolute/path/to/pi-context/bin/pi-context.js` instead of `pi-context`. The usual npm package directory is `~/.pi/agent/npm/node_modules/@kvidzibo/pi-context`.
 

@@ -45,6 +45,7 @@ Startup token counts are estimates at about four characters per token, not bille
 | [Agent presets and launch CLI](docs/agent-presets.md) | Presets for pi-child and pi-review, launch tools, `pi-context launch` |
 | [Live context and extension attribution](docs/live.md) | First request, largest entries, the `context:sources-v1` event |
 | [Export startup context as YAML](docs/export.md) | `pi-context export` and `/pi-context export` |
+| [Show saved setup](docs/status.md) | `pi-context status`: presets, assignments, overrides and last logged size |
 | [Freeze a setup](docs/freeze.md) | `pi-context package` for evals and long runs |
 | [Request capture and context log](docs/capture.md) | Recording, output formats, history of context changes |
 | [Integrate an extension or launcher](docs/integration.md) | Prompt preview and launch events |
