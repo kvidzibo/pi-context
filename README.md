@@ -27,10 +27,10 @@ Run **`/pi-context`** to open Presets. **Tab** and **Shift+Tab** switch sections
 - **Trim startup context:** press **Enter** on **Bundled · Minimal** to make a linked copy, or choose **+ New preset**. Save with **Ctrl+S**, then assign it under **Model assignments**. The footer shows the estimated change from Default.
 - **See what fills the context:** run `/pi-context live` to rank the current session’s messages and tool results.
 - **Export a preset’s startup context:** run `pi-context export --preset Default --output context.yml` in the project directory, or `/pi-context export` in Pi.
-- **Save actual provider requests:** open **Capture** and choose **Start recording**.
+- **Record provider requests:** open **Capture** and choose **Start recording**. Providers that expose no request, such as SDK bridges, get [Pi’s transcript](docs/capture.md#request-capture) instead.
 - **Pin a setup for evals:** run `pi-context package --preset NAME --output DIR` (Linux and macOS).
 
-Token counts are estimates at about four characters per token, not billed usage. Exports, captures and logs are **unredacted** and may contain secrets. Exclusions are not a security boundary. See [Privacy and limitations](docs/privacy.md).
+Startup token counts are estimates at about four characters per token, not billed usage. **First request** shows the input Pi recorded. Exports, captures and logs are **unredacted** and may contain secrets. Exclusions are not a security boundary. See [Privacy and limitations](docs/privacy.md).
 
 ## Topics
 
@@ -41,7 +41,7 @@ Token counts are estimates at about four characters per token, not billed usage.
 | [Bundled presets and export](docs/bundled-presets.md) | Minimal, Worker, Light Worker, Manager and Reviewer, linked copies, updates, sharing a preset |
 | [Startup preview, exclusions and tool descriptions](docs/startup.md) | Leave out sections or tools, rewrite descriptions |
 | [Instructions](docs/instructions.md) | Bundled rules, `model-rules/`, `model-agents/`, global AGENTS.md, rule-file updates |
-| [Extensions](docs/extensions.md) | Denylists, allowlists, applying them globally |
+| [Extensions](docs/extensions.md) | Denylists (per preset or global) and per-preset allowlists |
 | [Agent presets and launch CLI](docs/agent-presets.md) | Presets for pi-child and pi-review, launch tools, `pi-context launch` |
 | [Live context and extension attribution](docs/live.md) | First request, largest entries, the `context:sources-v1` event |
 | [Export startup context as YAML](docs/export.md) | `pi-context export` and `/pi-context export` |

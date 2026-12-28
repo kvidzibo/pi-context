@@ -854,7 +854,7 @@ test("enabling Git uses conservative choices; only automatic variants require co
 });
 
 // Saved presets reference these instructions by ID. Treat changes to their
-// policies as intentional updates: review the text and document deviations in README.
+// policies as intentional updates: review the text and document deviations in docs/instructions.md.
 test("bundled global profiles match the reviewed policy snapshots", async () => {
   for (const [file, blob] of [
     ["delegation.md", "fd7c82024dc00b3f994988314bbd573dc1dc72d4"],
