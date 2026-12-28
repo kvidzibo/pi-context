@@ -1844,7 +1844,7 @@ test("only clicks on the rendered context meters dispatch the Live tab", async t
 
 // Every status ends with the compaction count, zero in tests about the other fields.
 function otherFields(status = "") {
-  return status.replace(/ ?\u2064?\u2062󰡍 0\u2064?$/, "") || undefined;
+  return status.replace(/ ?\u2061{0,2}󰡍 0\u2061?$/, "") || undefined;
 }
 
 test("clicking the Press icon switches auto-compaction in Pi and dims the icon", async t => {
@@ -1874,6 +1874,7 @@ test("clicking the Press icon switches auto-compaction in Pi and dims the icon",
   const status = () => app.statuses.get("pi-context")!;
   const width = visibleWidth(status());
   assert.equal(footerText(status()), "󰡍 0");
+  assert.doesNotMatch(status(), /[\u2062\u2064]/, "Pi Child and Pi Job claim clicks after these markers");
   assert.ok(!status().includes("[2m") && native.render(80)[1].includes("(auto)"));
   assert.equal(click(width), undefined);
   assert.equal(click(0, "right"), undefined);
@@ -1887,7 +1888,7 @@ test("clicking the Press icon switches auto-compaction in Pi and dims the icon",
   assert.ok(!status().includes("[2m") && native.render(80)[1].includes("(auto)"));
   assert.deepEqual([app.notices, app.requests], [[], []]);
   app.statuses.delete("pi-context");
-  app.statuses.set("aaa", "A\u2064B");
+  app.statuses.set("aaa", "A\u2061B");
   await app.emit("session_tree");
   assert.equal(click(1), undefined, "another status can contain the marker");
   assert.equal(pi.getCompactionEnabled(), true);
@@ -1898,7 +1899,7 @@ test("clicking the Press icon switches auto-compaction in Pi and dims the icon",
 });
 
 function footerText(text: string) {
-  return stripVTControlCharacters(text).replaceAll("\u00a0", " ").replaceAll("\u2060", "").replace(/[\u2062\u2064]/g, "");
+  return stripVTControlCharacters(text).replaceAll("\u00a0", " ").replaceAll("\u2060", "").replaceAll("\u2061", "");
 }
 
 test("Pi keeps whole-k token counts aligned through digit changes and compaction", t => {
