@@ -12,6 +12,7 @@ import { namedPreset, presetNames, readCatalog } from "./catalog.ts";
 import { startupContext } from "./projection.ts";
 import { isContext } from "./cli.ts";
 import { userExtensionPaths } from "./launch.ts";
+import { requirePackaged } from "./pinned.ts";
 import { extensionAllowed } from "./reload.ts";
 
 // In print mode Pi's built-in /mcp status command waits for background tool
@@ -76,6 +77,7 @@ export async function exportContext(args: string[], extensionFactories: InlineEx
   const name = requested ?? await choosePreset(presetNames(presets));
   if (name === undefined) return;
   const preset = namedPreset(presets, name);
+  requirePackaged(agentDir, name);
 
   // Explicit paths bypass trust. Resolve only enabled user resources, and omit disabled
   // extensions before any factory can register hooks. Never persist session settings.
