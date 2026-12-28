@@ -64,6 +64,8 @@
     "development/consider-generic-solutions",
     "development/prefer-existing-patterns",
     "development/remove-unnecessary-code",
+    "development/useful-logging",
+    "development/log-location",
     "reasoning/compare-alternatives",
     "reasoning/challenge-assumptions",
     "reasoning/weigh-feedback",
