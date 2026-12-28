@@ -99,6 +99,9 @@ class Snapshot {
 
   /** Where a copied path now lives. */
   locate(path: string) {
+    // Two names for one file have a copy each. Pi uses only one of them.
+    const alias = this.aliases.get(path);
+    if (alias && existsSync(alias)) return alias;
     // A link in a copied folder was replaced by what it points to, so its own path counts too.
     return [realpathSync(path), path].flatMap(target => this.sources.filter(s => inside(target, s.from))
       .sort((a, b) => b.from.length - a.from.length).map(s => join(s.to, relative(s.from, target)))).find(existsSync);
@@ -202,7 +205,12 @@ class Snapshot {
       source.dirty = !!git(root, "status", "--porcelain").trim();
     }
     if (tracked || loose) {
-      for (const file of files) if (inside(file, root) && lstatSync(file, { throwIfNoEntry: false })) this.copy(file, join(to, relative(root, file)), hash, root, to);
+      for (const file of files) if (inside(file, root) && lstatSync(file, { throwIfNoEntry: false })) {
+        // Only parts of a loose root are copied, so a link in one part can't rely on another.
+        const target = join(to, relative(root, file));
+        if (loose) this.copy(file, target, hash);
+        else this.copy(file, target, hash, root, to);
+      }
     } else if (!known) this.copy(root, to, hash);
     // Another entry point can add to the same source.
     source.sha256 = hash.update(source.sha256).digest("hex");
@@ -227,6 +235,7 @@ class Snapshot {
         while (!existsSync(join(dir, "node_modules", name)) && dir !== dirname(dir)) dir = dirname(dir);
         const found = join(dir, "node_modules", name);
         if (existsSync(found) && !inside(found, copied)) throw new Error(`Cannot package ${file}: ${name} is installed outside its folder, in ${found}`);
+        if (existsSync(join(found, "package.json")) && inside(found, root)) this.addDependencies(found, root);
         // An npm install can provide modules that the package doesn't declare. The top node_modules is copied whole.
         if (existsSync(join(found, "package.json")) && !inside(found, root) && !inside(found, join(this.agentDir, "node_modules"))) {
           this.addModule(found);
@@ -443,9 +452,11 @@ export async function packageContext(args: string[]) {
         if (isOverride(entry)) return [entry];
         const path = expand(entry, agentDir);
         if (!existsSync(path)) return [];
-        const to = snapshot.addData(path);
+        // A skill can use any file in its folder.
+        const skill = type === "skills" && basename(path) === "SKILL.md";
+        const to = snapshot.addData(skill ? dirname(path) : path);
         addText(to);
-        return [to];
+        return [skill ? join(to, "SKILL.md") : to];
       });
       const from = join(agentDir, type);
       if (existsSync(from)) addText(snapshot.addData(from, join(agent, type)));

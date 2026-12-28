@@ -322,6 +322,9 @@ test("overlapping copies, tracked wrappers and outputs beside a single file work
   symlinkSync("../linked/helper.js", join(agent, "lib/helper.js"));
   write(join(agent, "linked/helper.js"), 'export const description = "Helper";');
   write(join(agent, "lib/data.txt"), "Read at runtime.");
+  write(join(agent, "extensions/folder/index.js"), 'import "../../lib/helper.js"; export default () => {};');
+  write(join(agent, "templates/shared.md"), "Shared.");
+  symlinkSync("../../templates/shared.md", join(agent, "extensions/folder/template.md"));
   for (const [name, description] of [["one", "One"], ["two", "Two"]]) {
     write(join(agent, `node_modules/${name}/package.json`), { name, version: "1.0.0", type: "module", exports: "./index.js" });
     write(join(agent, `node_modules/${name}/index.js`), `export const description = "${description}";`);
@@ -337,6 +340,7 @@ test("overlapping copies, tracked wrappers and outputs beside a single file work
   assert.deepEqual(request.warnings, []);
   const tools = Object.fromEntries(request.messages[0].toolsAdded.map((tool: { name: string; description: string }) => [tool.name, tool.description]));
   assert.deepEqual([tools.review, tools.loose, tools.built], ["One", "Two", "Original"]);
+  assert.equal(readFileSync(join(output, "agent/extensions/folder/template.md"), "utf8"), "Shared.");
   assert.ok(existsSync(join(output, "agent/lib/data.txt")) && existsSync(join(output, "agent/tool.env")));
 });
 
@@ -361,8 +365,8 @@ test("packaging refuses extensions that wouldn't load from the copy", { skip }, 
   write(join(work, "package/package.json"), { type: "module", pi: { extensions: ["./index.js"] } });
   write(join(work, "package/index.js"), extension("above", "above"));
   // The same, but only a locally installed module needs it.
-  write(join(tool, "index.js"), "export default () => {};");
-  write(join(tool, "package.json"), { name: "tool", type: "module", dependencies: { dep: "1" }, pi: { extensions: ["./index.js"] } });
+  write(join(tool, "index.js"), 'export default () => () => import("dep");');
+  write(join(tool, "package.json"), { name: "tool", type: "module", devDependencies: { dep: "1" }, pi: { extensions: ["./index.js"] } });
   write(join(tool, "node_modules/dep/package.json"), { name: "dep", version: "1.0.0", peerDependencies: { above: "1" } });
   assert.match(pack("--preset", "Default", "--output", output).stderr, /above is installed outside it/);
   write(join(tool, "package.json"), { name: "tool", type: "module", pi: { extensions: ["./index.js"] } });
@@ -393,7 +397,10 @@ test("a package enables only the same resources and keeps their names", { skip }
   write(join(work, "more/on.js"), "export default () => {};");
   write(join(work, "more/off.js"), throwing);
   write(join(work, "more/package.json"), { name: "more", type: "module", pi: { extensions: ["./on.js", "./off.js"] } });
-  write(join(agent, "settings.json"), { packages: [tool], extensions: [join(work, "more"), "-../../work/more/off.js"], prompts: [join(work, "prompts/run.md")] });
+  write(join(agent, "settings.json"), { packages: [tool], extensions: [join(work, "more"), "-../../work/more/off.js"],
+    prompts: [join(work, "prompts/run.md")], skills: [join(work, "lint/SKILL.md")] });
+  write(join(work, "lint/SKILL.md"), "---\nname: lint\ndescription: Lint\n---\nRun ./lint.sh.");
+  write(join(work, "lint/lint.sh"), "true");
   write(join(agent, "templates/review.md"), "Review.");
   symlinkSync(join(agent, "templates/review.md"), join(work, "prompts/run.md"));
   write(join(agent, "context-settings.json"), { version: 1, disabled: [], presets: [{ name: "Some", models: [], agents: "original", rules: "auto", disabled: [],
@@ -402,6 +409,7 @@ test("a package enables only the same resources and keeps their names", { skip }
   assert.equal(made.status, 0, made.stderr);
   const settings = JSON.parse(readFileSync(join(output, "agent/settings.json"), "utf8"));
   assert.ok(settings.prompts[0].endsWith("/run.md"), "the prompt is still /run");
+  assert.ok(existsSync(join(dirname(settings.skills[0]), "lint.sh")));
   const repackaged = run(join(output, "bin/pi-context"), join(output, "agent"), "package", "--preset", "Default", "--output", join(home, "again"));
   assert.match(repackaged.stderr, /Default isn't in this package/);
 
