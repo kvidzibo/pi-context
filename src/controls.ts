@@ -48,8 +48,8 @@ const FOOTER = "pi-context-footer";
 export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir: string) {
   // Like the codemode extension, keep the list this session loaded with.
   const codemodeOnly = readCodemodeOnly(settingsPath);
-  let restoreCompaction: (() => void) | undefined;
-  const footer = createFooter(settingsPath, () => pi.getSettings(), () => restoreCompaction && active?.compactAt);
+  let compaction: ReturnType<typeof overrideCompaction>;
+  const footer = createFooter(settingsPath, () => pi.getSettings(), () => compaction?.limit());
   pi.on("turn_end", footer.refreshUsage);
   // Boundary hooks can persist compaction drafts without emitting session_compact.
   pi.on("agent_settled", footer.refreshBranch);
@@ -58,8 +58,8 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   pi.on("session_shutdown", (_event, ctx) => {
     recountVersion++;
     footer.shutdown();
-    restoreCompaction?.();
-    restoreCompaction = undefined;
+    compaction?.restore();
+    compaction = undefined;
     if (ctx.mode === "tui") ctx.ui.setWidget(FOOTER, undefined);
   });
   let showSnapshot = false;
@@ -151,7 +151,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       // Never retain a stale fingerprint or fall back to the model for a deleted name.
       warn(ctx, error);
     }
-    if (active?.compactAt && !restoreCompaction) warn(ctx, `${active.name}: this Pi version doesn’t support Compact at. Pi’s own compaction setting applies.`);
+    if (active?.compactAt && !compaction) warn(ctx, `${active.name}: this Pi version doesn’t support Compact at. Pi’s own compaction setting applies.`);
     if (launched && active && launched === fingerprint(active)) {
       loadout = { allowed: active.allowedExtensions, disabled: active.disabledExtensions, unavailable: [], omitted: [] };
     }
@@ -164,8 +164,8 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   let table: { id: string | null; data: Breakdown | (() => Breakdown) } | undefined;
   pi.on("session_start", async (event, ctx) => {
     footer.start();
-    restoreCompaction?.();
-    restoreCompaction = overrideCompaction(pi, () => active?.compactAt);
+    compaction?.restore();
+    compaction = overrideCompaction(pi, () => active?.compactAt);
     if (ctx.mode === "tui") {
       ctx.ui.setWidget(FOOTER, tui => footer.clicks(tui, () => {
         // Only dispatch a registered command: never submit a prompt on a missing or ambiguous name.

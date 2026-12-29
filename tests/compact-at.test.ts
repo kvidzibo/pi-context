@@ -55,7 +55,7 @@ test("a preset limit replaces Pi's compaction threshold for its session only", (
   const manager = SettingsManager.inMemory({ compaction }), other = SettingsManager.inMemory({ compaction });
   const model = (contextWindow: number) => ({ provider: "test", id: "model", contextWindow }) as Parameters<typeof manager.getCompactionSettings>[0];
   let limit: number | undefined = 200_000;
-  const restore = overrideCompaction({ getSettings: () => manager.getSettings() } as ExtensionAPI, () => limit)!;
+  const session = overrideCompaction({ getSettings: () => manager.getSettings() } as ExtensionAPI, () => limit)!;
   assert.deepEqual(manager.getCompactionSettings(model(1_000_000)), { enabled: true, reserveTokens: 800_000, keepRecentTokens: 20_000 });
   assert.deepEqual(manager.getCompactionSettings(model(200_000)), compaction);
   assert.deepEqual(other.getCompactionSettings(model(1_000_000)), compaction);
@@ -66,11 +66,13 @@ test("a preset limit replaces Pi's compaction threshold for its session only", (
   assert.deepEqual(manager.getCompactionSettings(model(1_000_000)), compaction);
   limit = 200_000;
   // Sessions sharing a manager can't be told apart, and can close in any order.
-  const restoreOther = overrideCompaction({ getSettings: () => manager.getSettings() } as ExtensionAPI, () => undefined)!;
+  const sharing = overrideCompaction({ getSettings: () => manager.getSettings() } as ExtensionAPI, () => undefined)!;
   assert.deepEqual(manager.getCompactionSettings(model(1_000_000)), compaction);
-  restoreOther();
+  assert.equal(session.limit(), undefined);
+  sharing.restore();
+  assert.equal(session.limit(), 200_000);
   assert.equal(manager.getCompactionSettings(model(1_000_000)).reserveTokens, 800_000);
-  restore();
+  session.restore();
   assert.deepEqual(manager.getCompactionSettings(model(1_000_000)), compaction);
   const sealed = Object.seal(SettingsManager.inMemory({ compaction }));
   assert.equal(overrideCompaction({ getSettings: () => sealed.getSettings() } as ExtensionAPI, () => limit), undefined);

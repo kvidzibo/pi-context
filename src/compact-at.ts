@@ -43,16 +43,19 @@ export function overrideCompaction(pi: ExtensionAPI, limit: Limit) {
     if (typeof manager?.getCompactionSettings !== "function") return;
     let limits = manager[limitsKey];
     if (!limits) {
-      const open = limits = new Set<Limit>();
+      const open = limits = manager[limitsKey] = new Set<Limit>();
       const original = manager.getCompactionSettings;
       // Pi passes the full model, but types only its key.
-      manager.getCompactionSettings = (model?: { provider: string; id: string; contextWindow?: number }) =>
+      const override = (model?: { provider: string; id: string; contextWindow?: number }) =>
         limited(original.call(manager, model), model?.contextWindow, open.size === 1 ? [...open][0]() : undefined);
-      manager[limitsKey] = limits;
+      try { manager.getCompactionSettings = override; } catch (error) {
+        delete manager[limitsKey];
+        throw error;
+      }
     }
     // The wrapper stays for later sessions and holds nothing once they close.
     const open = limits.add(limit);
-    return () => { open.delete(limit); };
+    return { limit: () => open.size === 1 ? limit() : undefined, restore: () => { open.delete(limit); } };
   } catch {
     // A read-only manager must not stop the rest of the preset from loading.
   }
