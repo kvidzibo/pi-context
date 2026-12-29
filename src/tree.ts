@@ -37,14 +37,14 @@ function restoreMatches(disabled: Exclusion[], value: Exclusion) {
 
 // Exact exclusions stop matching when their source changes. Pair each one with
 // the branch it used to cover, but only where identity is certain: a tool, or a
-// tagged section or file that occurs once. Headings and lines can be unrelated.
+// whole section or file that occurs once. Anything inside them can be unrelated.
 function changedExclusions(roots: Branch[], disabled: Exclusion[], shipped?: Set<string>) {
   const nodes = flatten(roots);
   const live = new Set(nodes.map(node => matchKey(node.exclusion)));
   const identity = ({ source, text, count }: Exclusion) => {
     if (source.startsWith("tool:")) return source;
-    const tag = count === 1 && /^<\w[^\n]*>(?=\n)/.exec(text);
-    return tag ? source + "\n" + tag[0] : undefined;
+    const name = source.startsWith("section:") ? source.slice(8) : source.startsWith("file:") ? "project_instructions" : undefined;
+    return name && count === 1 && [" ", ">"].some(end => text.startsWith("<" + name + end)) ? source : undefined;
   };
   const changed = new Map<Branch, Exclusion[]>();
   for (const entry of disabled) {
@@ -52,8 +52,8 @@ function changedExclusions(roots: Branch[], disabled: Exclusion[], shipped?: Set
     // Bundled presets deliberately list text for other models and tool sets.
     const id = identity(entry);
     if (!id || live.has(key) || shipped?.has(key)) continue;
-    const node = nodes.find(node => identity(node.exclusion) === id);
-    if (node) changed.set(node, [...changed.get(node) ?? [], entry]);
+    const [node, ...others] = nodes.filter(node => identity(node.exclusion) === id);
+    if (node && !others.length) changed.set(node, [...changed.get(node) ?? [], entry]);
   }
   return changed;
 }
@@ -72,7 +72,9 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
   }
   const off = new Set(disabled?.map(matchKey));
   const changed = changedExclusions(roots, disabled ?? [], shipped);
-  const sentAgain: Item[] = [];
+  const sentAgain: { label: string; chars: number }[] = [];
+  // Rows moved to their extension still return with the text around them.
+  const moved = new Map<Item, number>();
   function restore(disabled: Exclusion[], node: Branch) {
     if (!restoreMatches(disabled, node.exclusion)) return false;
     // Otherwise an older version of this exclusion would warn about a deliberate restore.
@@ -99,12 +101,14 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
       id: node.id, label: title(node), source: node.source, raw: node.raw, chars, children: visible, inherited,
       state: excluded ? "off" : mixed ? "mixed" : "on", spaceLabel: excluded ? "restore" : "exclude",
     };
+    moved.set(item, children.reduce((sum, child, i) =>
+      sum + moved.get(child)! + (owners.has(node.children[i]) ? child.chars! : 0), 0));
     // Excluding every child by hand also covers the changed text.
     if (!excluded && changed.has(node) && !(children.length && children.every(child => child.state === "off"))) {
       item.changed = true;
       item.spaceLabel = "exclude again";
       // A parent's cost already includes its children.
-      sentAgain.splice(before, sentAgain.length, item);
+      sentAgain.splice(before, sentAgain.length, { label: item.label, chars: chars + moved.get(item)! });
     }
     if (replacement && node.source === "file:" + replacement.original) {
       item.source = "file:" + replacement.path;
@@ -193,7 +197,7 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
     title: captured ? "Captured snapshot" : "Default  ·  Read-only baseline",
     summary: "≈ " + tokens(remaining) + " tokens",
     warning: sentAgain.length ? `${many ? sentAgain.length + " exclusions no longer apply" : "Exclusion no longer applies"}: ` +
-      `${sentAgain.map(item => item.label).join(", ")} changed, ≈ ${tokens(sentAgain.reduce((sum, item) => sum + item.chars!, 0))} tokens sent again` : undefined,
+      `${sentAgain.map(item => item.label).join(", ")} changed, ≈ ${tokens(sentAgain.reduce((sum, item) => sum + item.chars, 0))} tokens sent again` : undefined,
     startupChars: remaining,
     items, expanded, onExpand: () => save(false),
   };

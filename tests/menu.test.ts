@@ -1782,13 +1782,13 @@ test("a preset can be used from its row, and later saves offer one reload per ex
   app.previewKeys("\x1b[H", down, "u", "\t", "\x1b[F", "\r", "\x13", "\x1b");
   app.ctx.ui.input = async () => "read";
   await app.command();
-  assert.match(app.menus.join("\n"), /› +Lean[^]*u use for model/);
+  assert.match(app.menus.join("\n"), /› +Lean[^]*u use for test\/model/);
   const [saved] = (await loadPreferences(path)).presets!;
   assert.ok("agents" in saved);
   assert.deepEqual(saved.models, ["test/model"]);
   assert.deepEqual(saved.launchTools, ["read"]);
   assert.deepEqual(prompts.filter(prompt => prompt.startsWith("Reload")),
-    ["Reload to apply extension changes from Lean?\nTurns off: probe\nCapture resets in this session. Your conversation stays."]);
+    ["Reload to apply extension changes from Lean?\nNewly excluded: probe\nCapture resets in this session. Your conversation stays."]);
   assert.match(app.menus.at(-1)!, /Apply extension changes +Reload required/);
 });
 
