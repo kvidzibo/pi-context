@@ -1,4 +1,5 @@
-import { SettingsManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
+import { estimateTokens, SettingsManager, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { minCompactAt, validCompactAt, type Preset } from "./preferences.ts";
 import type { Item } from "./preview.ts";
 
@@ -10,6 +11,31 @@ export function limited(settings: Resolved, window: number | undefined, limit: n
   // Retaining more than the limit allows would trigger compaction again right away.
   const keepRecentTokens = Math.min(settings.keepRecentTokens, Math.floor(limit / 2));
   return { enabled: true, reserveTokens: window - limit, keepRecentTokens };
+}
+
+/**
+ * Pi subtracts the reserve from the window of the physical model that answered or is routed to next,
+ * which isn't known here. Derive the reserve from the current context instead, so that Pi's check
+ * gives the same result as `limited` for any window.
+ */
+function limitedVirtual(settings: Resolved, limit: number, tokens: number): Resolved {
+  const reserve = settings.enabled ? settings.reserveTokens : 0;
+  return {
+    enabled: true,
+    reserveTokens: tokens > limit ? Number.MAX_SAFE_INTEGER : Math.min(reserve, limit - tokens + 1),
+    keepRecentTokens: Math.min(settings.keepRecentTokens, Math.floor(limit / 2)),
+  };
+}
+
+/** The context size Pi compares with its threshold. */
+function contextTokens(ctx: Pick<ExtensionContext, "getContextUsage" | "sessionManager">) {
+  const used = ctx.getContextUsage()?.tokens;
+  if (used != null) return used;
+  // Unknown right after compaction, and before the first response without a declared window.
+  const { messages } = ctx.sessionManager.buildSessionProjection();
+  const system = getCurrentSystemMessage(messages);
+  return [...system ? [system] : [], ...messages.filter(message => message.role !== "system")]
+    .reduce((sum, message) => sum + estimateTokens(message), 0);
 }
 
 // Extensions only get a copy of the settings. Observe which manager serves the copy.
@@ -25,10 +51,11 @@ function settingsManager(pi: ExtensionAPI) {
   return manager;
 }
 
-type Limit = () => number | undefined;
+type Session = { limit: () => number | undefined; tokens: () => number };
 // Each session loads its own copy of this module, so keep shared state on the manager.
-const limitsKey = Symbol.for("pi-context:compact-at");
-type Shared = SettingsManager & { [limitsKey]?: Set<Limit> };
+// Change the key with the wrapper, so /reload replaces the one from an earlier version.
+const sessionsKey = Symbol.for("pi-context:compact-at-2");
+type Shared = SettingsManager & { [sessionsKey]?: Set<Session> };
 
 /**
  * Pi has no extension API for its compaction threshold. Adjust this session's resolved
@@ -37,25 +64,30 @@ type Shared = SettingsManager & { [limitsKey]?: Set<Limit> };
  * sessions can't be told apart, so Pi's settings apply while several with pi-context are open.
  * Returns undefined if this Pi version or manager doesn't allow it.
  */
-export function overrideCompaction(pi: ExtensionAPI, limit: Limit) {
+export function overrideCompaction(pi: ExtensionAPI, ctx: Parameters<typeof contextTokens>[0], limit: Session["limit"]) {
   try {
     const manager: Shared | undefined = settingsManager(pi);
     if (typeof manager?.getCompactionSettings !== "function") return;
-    let limits = manager[limitsKey];
-    if (!limits) {
-      const open = limits = manager[limitsKey] = new Set<Limit>();
+    let sessions = manager[sessionsKey];
+    if (!sessions) {
+      const open = sessions = manager[sessionsKey] = new Set<Session>();
       const original = manager.getCompactionSettings;
       // Pi passes the full model, but types only its key.
-      const override = (model?: { provider: string; id: string; contextWindow?: number }) =>
-        limited(original.call(manager, model), model?.contextWindow, open.size === 1 ? [...open][0]() : undefined);
+      const override = (model?: { provider: string; id: string; api?: string; contextWindow?: number }) => {
+        const settings = original.call(manager, model);
+        const session = open.size === 1 ? [...open][0] : undefined, limit = session?.limit();
+        if (session && limit && model?.api === "pi-virtual") return limitedVirtual(settings, limit, session.tokens());
+        return limited(settings, model?.contextWindow, limit);
+      };
       try { manager.getCompactionSettings = override; } catch (error) {
-        delete manager[limitsKey];
+        delete manager[sessionsKey];
         throw error;
       }
     }
     // The wrapper stays for later sessions and holds nothing once they close.
-    const open = limits.add(limit);
-    return { limit: () => open.size === 1 ? limit() : undefined, restore: () => { open.delete(limit); } };
+    const session: Session = { limit, tokens: () => contextTokens(ctx) };
+    const open = sessions.add(session);
+    return { limit: () => open.size === 1 ? limit() : undefined, restore: () => { open.delete(session); } };
   } catch {
     // A read-only manager must not stop the rest of the preset from loading.
   }

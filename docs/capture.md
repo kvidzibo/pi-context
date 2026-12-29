@@ -12,7 +12,7 @@ While capture is on, a bar below the editor shows `● capture`, the number of f
 
 **Editor command** is a shell command run in Pi's shell (bash where available; the `shellPath` setting applies), from the session's working directory, with the output directory as its last argument, for example `code` or `code -n`. It runs detached without a terminal, so use a graphical editor or a command that opens its own window. It is saved in `context-settings.json` alongside named presets and applies to all sessions; a failure to start or a non-zero exit is reported.
 
-Some providers, such as SDK bridges, expose no request payload. For those, capture saves a `transcript` file instead of a `request` file: Pi's own transcript (system prompt, tool declarations and messages) before provider conversion, with `source: context_with_system`. It is not the provider's request body, and can include entries Pi never sends to the model, such as `!!` shell output.
+Some providers, such as SDK bridges, expose no request payload. For those, capture saves a `transcript` file instead of a `request` file: Pi's own transcript (system prompt, tool declarations and messages) before provider conversion, with `source: context_with_system`. Tools that codemode only hides are left out, and a prompt forced by another extension replaces Pi’s, as in the request. Message changes made by extensions loaded after pi-context are not included. It is not the provider's request body, and can include entries Pi never sends to the model, such as `!!` shell output.
 
 At each turn's end, a display-only transcript entry lists saved paths. These entries never enter model context. Write errors are reported without blocking requests or claiming success.
 

@@ -12,6 +12,7 @@ import { normalize } from "../src/normalize.ts";
 import { stripVTControlCharacters } from "node:util";
 import { Container, deleteKittyImage, getKeybindings, setCapabilities, ScrollView, stripTerminalSequences, TuiAltScreen, TuiMainScreen, visibleWidth, VStack, type Component, type Terminal, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { branches, filterStartup, flatten, type StartupMessage } from "../src/startup.ts";
+import { readCatalog, saveCatalog } from "../src/catalog.ts";
 import { launchToolNames, loadPreferences, savePreferences } from "../src/preferences.ts";
 import { currentLoadout } from "../src/reload.ts";
 import { analyse, removalRequest } from "../src/provenance.ts";
@@ -3069,12 +3070,38 @@ test("every tab shows the unsaved draft and Esc returns to Presets", async t => 
   assert.match(app.menus.at(-1)!, /\[Live\][\s\S]*Esc close/);
 });
 
+test("presets from a newer version are named and kept while the others stay usable", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-newer-preset-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const good = { name: "Good", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  for (const newer of [
+    { name: "Newer", models: ["test/newer"], link: { bundle: "minimal", approved: [], overrides: [{ kind: "futureKind", value: 1 }] } },
+    { ...good, name: "Newer", models: ["test/newer"], bundledRules: ["future/rule"] },
+  ]) {
+    const text = JSON.stringify({ version: 1, disabled: [], presets: [newer, good] });
+    await writeFile(path, text);
+    const app = setup(dir);
+    await app.emit("session_start");
+    assert.equal(app.notices[0], `Unsupported or invalid preset "Newer" in ${path}. Run /reload or update pi-context. Until then, their models use Default and presets can't be saved.`);
+    await app.command();
+    assert.match(app.lastView("Presets"), /Good +✓ Active/);
+    assert.ok(await app.launch("Good"));
+    assert.ok(await app.launch("Default"));
+    for (const [name, model] of [["Newer"], ["Default", "test/newer"]]) await assert.rejects(app.launch(name, model), /"Newer".*Run \/reload/);
+    const catalog = await readCatalog(path, dir, () => {});
+    await assert.rejects(saveCatalog(path, catalog, catalog.presets), /"Newer".*Run \/reload/);
+    await assert.rejects(savePreferences(path, [], undefined, { previous: [good as any], next: [] }), /"Newer".*Run \/reload/);
+    assert.equal(await readFile(path, "utf8"), text);
+  }
+});
+
 test("invalid preset warnings name the entry and leave the Error: prefix to Pi", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-invalid-preset-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const good = { name: "Good", models: [], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
   for (const [bad, expected] of [
-    [{ ...good, name: "Broken", rules: 1 }, 'Invalid preset "Broken" (#2)'],
+    [{ ...good, name: "Broken", models: 1 }, 'Invalid preset "Broken" (#2)'],
     [{ ...good, name: "good" }, 'Invalid preset "good" (#2)'],
     [null, "Invalid preset (#2)"],
   ] as const) {

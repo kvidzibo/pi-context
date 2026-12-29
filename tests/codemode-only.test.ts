@@ -2,11 +2,14 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
-import { createAgentSession, createCodemodeExtension, createEventBus, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager,
+import { createAgentSession, createCodemodeExtension, createEventBus, DefaultResourceLoader, initTheme, ModelRuntime, SessionManager, SettingsManager,
   type ExtensionAPI, type ExtensionCommandContext, type InlineExtension } from "@earendil-works/pi-coding-agent";
+import { getKeybindings } from "@earendil-works/pi-tui";
+import { parse } from "yaml";
+import { requestText } from "../src/capture.ts";
 import { codemodeOnlyItem, hiddenTools, readCodemodeOnly } from "../src/codemode-only.ts";
 import { extensionsPanel } from "../src/extensions.ts";
 import { defaultPreset, type Preset } from "../src/preferences.ts";
@@ -113,6 +116,49 @@ test("listed models get codemode only with the preset's short descriptions, and 
       assert.equal(section(projected.prompt), system.sections.codemode && section(system.sections.codemode));
       assert.equal(projected.prompt.includes("- Use read to examine files"), true);
       assert.equal(projected.prompt.split("- Use read to examine files").length, 2);
+    }
+  }
+});
+
+test("a captured transcript has the tools and prompt that were sent", async t => {
+  initTheme("dark");
+  const { models: [listed, other], path, key, open } = await offline(t);
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], codemodeOnly: [key(listed)], presets: [] }));
+  const force = { name: "force", factory: (pi: ExtensionAPI) => { pi.on("before_agent_start", () => ({ systemPrompt: "Forced prompt" })); } };
+  for (const [model, extension] of [[listed, undefined], [other, force], [listed, force]] as const) {
+    const { session, send } = await open(model, "on", ["read", "bash", "edit", "write", "codemode"], extension);
+    const capture = async (choices: number[]) => {
+      const keys = [..."\x1b[Z,\x1b[Z,\x1b[Z".split(","), ...choices.flatMap(choice => ["\x1b[H", ...Array(choice).fill("\x1b[B"), "\r"])];
+      const base = session.extensionRunner.createCommandContext();
+      const theme = { fg: (_: string, text: string) => text, bg: (_: string, text: string) => text, bold: (text: string) => text };
+      const ctx = Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(base), mode: { value: "tui" }, ui: { value: { ...base.ui, theme,
+        setWidget() {}, custom: async (factory: any) => {
+          let closed = false, result: unknown;
+          const menu = factory({ requestRender() {}, terminal: { rows: 40, columns: 160 } }, theme, getKeybindings(), (value: unknown) => { closed = true; result = value; });
+          while (!closed) { menu.render(160); menu.handleInput(keys.shift() ?? "\x1b"); }
+          return result;
+        } } } });
+      await session.extensionRunner.getCommand("pi-context")!.handler("", ctx as ExtensionCommandContext);
+    };
+    for (const [choices, read] of [[[0], undefined], [[1], (text: string) => parse(text)], [[1], (text: string) => JSON.parse(text)]] as const) {
+      await capture([...choices]);
+      const messages = await send();
+      const saved = session.sessionManager.getEntries().flatMap(e => e.type === "custom" && e.customType === "context-saved" ? (e.data as { paths: string[] }).paths : []);
+      const text = await readFile(saved.at(-1)!, "utf8");
+      t.after(() => rm(dirname(saved.at(-1)!), { recursive: true, force: true }));
+      const sent = messages.filter(m => m.role === "system");
+      const expected = sent.map(m => ({ content: m.content, sections: m.sections, tools: m.toolsAdded?.map((tool: any) => tool.name) }));
+      if (read) {
+        assert.deepEqual(read(text).messages.filter((m: any) => m.role === "system")
+          .map((m: any) => ({ content: m.content, sections: m.sections, tools: m.toolsAdded?.map((tool: any) => tool.name) })), expected);
+      } else {
+        // The reading view transforms text but keeps tool names.
+        const shown = requestText({ messages: sent }, "Normalized YAML");
+        const system = (value: any) => value.request.messages.filter((m: any) => m.role === "system");
+        assert.deepEqual(JSON.parse(JSON.stringify(system(parse(text)))), JSON.parse(JSON.stringify(system(parse(shown)))));
+      }
+      if (extension) assert.deepEqual(expected.map(m => m.content), ["Forced prompt"]);
+      if (model === listed) assert.deepEqual(expected.flatMap(m => m.tools ?? []), ["codemode"]);
     }
   }
 });
