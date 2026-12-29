@@ -25,25 +25,35 @@ function settingsManager(pi: ExtensionAPI) {
   return manager;
 }
 
+type Limit = () => number | undefined;
+// Each session loads its own copy of this module, so keep shared state on the manager.
+const limitsKey = Symbol.for("pi-context:compact-at");
+type Shared = SettingsManager & { [limitsKey]?: Set<Limit> };
+
 /**
  * Pi has no extension API for its compaction threshold. Adjust this session's resolved
  * settings, so Pi's own checks, summaries, cancellation and events stay in charge.
- * Returns undefined if this Pi version doesn't expose them.
+ * SDK sessions sharing a manager can't be told apart, so Pi's settings apply while several are open.
+ * Returns undefined if this Pi version or manager doesn't allow it.
  */
-export function overrideCompaction(pi: ExtensionAPI, limit: () => number | undefined) {
-  const manager = settingsManager(pi);
-  if (typeof manager?.getCompactionSettings !== "function") return;
-  const original = manager.getCompactionSettings;
-  let disposed = false;
-  // Pi passes the full model, but types only its key.
-  const override: typeof original = (model?: { provider: string; id: string; contextWindow?: number }) =>
-    limited(original.call(manager, model), model?.contextWindow, disposed ? undefined : limit());
-  manager.getCompactionSettings = override;
-  return () => {
-    // A later wrapper on a shared manager may still call this one.
-    disposed = true;
-    if (manager.getCompactionSettings === override) manager.getCompactionSettings = original;
-  };
+export function overrideCompaction(pi: ExtensionAPI, limit: Limit) {
+  try {
+    const manager: Shared | undefined = settingsManager(pi);
+    if (typeof manager?.getCompactionSettings !== "function") return;
+    let limits = manager[limitsKey];
+    if (!limits) {
+      const open = limits = manager[limitsKey] = new Set<Limit>();
+      const original = manager.getCompactionSettings;
+      // Pi passes the full model, but types only its key.
+      manager.getCompactionSettings = (model?: { provider: string; id: string; contextWindow?: number }) =>
+        limited(original.call(manager, model), model?.contextWindow, open.size === 1 ? [...open][0]() : undefined);
+    }
+    // The wrapper stays for later sessions and holds nothing once they close.
+    const open = limits.add(limit);
+    return () => { open.delete(limit); };
+  } catch {
+    // A read-only manager must not stop the rest of the preset from loading.
+  }
 }
 
 export const compactAtValue = (limit?: number | null) => limit ? limit.toLocaleString("en-US") + " tokens" : "Pi default";

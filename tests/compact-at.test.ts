@@ -65,11 +65,15 @@ test("a preset limit replaces Pi's compaction threshold for its session only", (
   limit = undefined;
   assert.deepEqual(manager.getCompactionSettings(model(1_000_000)), compaction);
   limit = 200_000;
-  // Sessions sharing a manager can close in any order.
-  const restoreLater = overrideCompaction({ getSettings: () => manager.getSettings() } as ExtensionAPI, () => undefined)!;
-  restore();
-  restoreLater();
+  // Sessions sharing a manager can't be told apart, and can close in any order.
+  const restoreOther = overrideCompaction({ getSettings: () => manager.getSettings() } as ExtensionAPI, () => undefined)!;
   assert.deepEqual(manager.getCompactionSettings(model(1_000_000)), compaction);
+  restoreOther();
+  assert.equal(manager.getCompactionSettings(model(1_000_000)).reserveTokens, 800_000);
+  restore();
+  assert.deepEqual(manager.getCompactionSettings(model(1_000_000)), compaction);
+  const sealed = Object.seal(SettingsManager.inMemory({ compaction }));
+  assert.equal(overrideCompaction({ getSettings: () => sealed.getSettings() } as ExtensionAPI, () => limit), undefined);
 });
 
 test("Compact at accepts token counts and k, and clears when blank", async () => {
