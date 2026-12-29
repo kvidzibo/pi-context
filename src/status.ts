@@ -4,6 +4,7 @@ import { isDeepStrictEqual, parseArgs } from "node:util";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { terminalSafe } from "./capture.ts";
 import { localPresets, readCatalog } from "./catalog.ts";
+import { charsPerToken, toTokens } from "./estimate.ts";
 import { overrideLabel, settings } from "./links.ts";
 import { entryNumbers, entryPath, logDirectory } from "./log-files.ts";
 import { defaultPreset, type Override, type Preset } from "./preferences.ts";
@@ -80,7 +81,7 @@ async function lastLogged(agentDir: string, warnings: string[]) {
       if (![model, preset, mode, ...texts].every(value => typeof value === "string") || new Date(time).toISOString() !== time) throw new Error();
       const characters = (texts as string[]).reduce((sum, text) => sum + text.length, 0);
       entries.push({ time: time as string, model: model as string, preset: preset as string, mode: mode as string,
-        ...(typeof variant === "string" && { variant }), characters, tokens: Math.ceil(characters / 4) });
+        ...(typeof variant === "string" && { variant }), characters, tokens: toTokens(characters, charsPerToken(model)) });
     } catch {
       // Parse errors can quote the file, which holds instruction text.
       warnings.push(`Unreadable context log in ${folder}`);

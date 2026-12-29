@@ -13,12 +13,14 @@ export const modelKey = (model: ExtensionContext["model"]) => model ? model.prov
 
 type Registry = Pick<ExtensionAPI, "getActiveTools" | "getAllTools" | "getCommands" | "events"> &
   Partial<Pick<ExtensionAPI, "getPendingNamespaces" | "getSettings">>;
-interface SessionSources {
+export interface SessionSources {
   base?: string;
   forced?: boolean;
   snapshot?: StartupMessage[];
   omitted?: ToolInfo[];
   codemodeOnly?: string[];
+  /** Project a launch with only these tools instead of the session's. */
+  launchTools?: string[];
 }
 
 function startupMessages(ctx: ExtensionContext, snapshot?: StartupMessage[]): StartupMessage[] {
@@ -162,14 +164,39 @@ function previewPrompt(pi: Registry, base: string, selectedTools: string[], cust
   return { prompt, preview: sections.length || guidelines.size ? preview : undefined };
 }
 
+// Pi writes this rule itself, only for a shell without search tools.
+const shellRule = /^- Use (?:bash|PowerShell|bash or PowerShell) for file operations like /;
+
+/** Rewrite Pi's generated tool and rule lists for other tools, in Pi's order so that saved exclusions still match. */
+function relist(text: string, tools: ToolInfo[], previous: ToolInfo[], kept: string[], snippets: Record<string, string> = {}) {
+  const rules = (list: ToolInfo[]) => list.flatMap(t => t.promptGuidelines ?? []).map(rule => "- " + rule.trim());
+  const names = tools.map(t => t.name);
+  const [bash, powershell] = ["bash", "powershell"].map(name => names.includes(name));
+  const shell = (bash || powershell) && !["grep", "find", "ls"].some(name => names.includes(name))
+    ? [bash && !powershell ? "- Use bash for file operations like ls, rg, find"
+      : `- Use ${bash ? "bash or " : ""}PowerShell for file operations like listing, searching, and finding files`] : [];
+  const next = [...new Set([...shell, ...rules(tools)])];
+  const removed = new Set(rules(previous));
+  for (const rule of kept) removed.delete("- " + rule.trim());
+  return text.replace(/<tools>\n([\s\S]*?)\n<\/tools>\n\n<rules>\n([\s\S]*?)\n<\/rules>(?=\n\n<docs>)/, (_, list: string, body: string) => {
+    const tail = list.lastIndexOf("\n\n");
+    const lines = list.slice(0, tail < 0 ? undefined : tail).split("\n");
+    const summaries = names.flatMap(name => lines.find(line => line.startsWith(`- ${name}: `)) ?? (snippets[name] ? `- ${name}: ${snippets[name]}` : []));
+    const rest = body.split("\n").filter(line => !removed.has(line) && !next.includes(line) && !shellRule.test(line));
+    return `<tools>\n${summaries.join("\n") || "(none)"}${tail < 0 ? "" : list.slice(tail)}\n</tools>\n\n<rules>\n${[...next, ...rest].join("\n")}\n</rules>`;
+  });
+}
+
 export function projectedStartup(pi: Registry, ctx: PromptContext, agentDir: string, profile: Profile,
-  preset: Preset | undefined, { base, forced, snapshot, omitted = [], codemodeOnly }: SessionSources) {
-  const names = new Set(pi.getActiveTools());
+  preset: Preset | undefined, { base, forced, snapshot, omitted = [], codemodeOnly, launchTools }: SessionSources) {
+  const session = new Set(pi.getActiveTools());
+  const names = new Set(launchTools ?? session);
   const allowed = preset?.allowedExtensions || preset?.disabledExtensions.length ? extensionAllowed(preset) : undefined;
   // Pi registers by name: an enabled extension replaces the core definition.
   // Prefer live metadata to remembered declarations at the same priority.
   const effective = new Map<string, ToolInfo>();
-  for (const tool of [...pi.getAllTools().filter(t => names.has(t.name)), ...omitted]) {
+  for (const tool of [...pi.getAllTools().filter(t => names.has(t.name)),
+    ...launchTools ? omitted.filter(t => names.has(t.name)) : omitted]) {
     const core = coreTool(tool.name, tool.sourceInfo);
     // A shadowed core definition is only a fallback for an active name.
     if (core && !names.has(tool.name)) continue;
@@ -192,14 +219,19 @@ export function projectedStartup(pi: Registry, ctx: PromptContext, agentDir: str
   const text = forced && base !== undefined ? base : provisionalPrompt(ctx, agentDir, profile, base, options);
   const custom = customPrompt(text, options);
   // A custom prompt has no generated lists, only examples that can look like them.
-  const visible = custom ? text : text.replace(/<tools>\n[\s\S]*?\n<\/tools>(?=\n\n<rules>)/, block =>
-    block.split("\n").filter(line => ![...hidden].some(t => line.startsWith(`- ${t.name}: `))).join("\n"));
+  const visible = custom ? text : launchTools
+    ? relist(text, selectedTools.map(name => effective.get(name)!), pi.getAllTools().filter(t => session.has(t.name)),
+      [...profile.bullets, ...(options?.promptGuidelines ?? [])], options?.toolSnippets)
+    : text.replace(/<tools>\n[\s\S]*?\n<\/tools>(?=\n\n<rules>)/, block =>
+      block.split("\n").filter(line => ![...hidden].some(t => line.startsWith(`- ${t.name}: `))).join("\n"));
   // A forced prompt is opaque and can already include unwrapped guidance.
   const { prompt, preview } = forced || options?.forceSystemPrompt !== undefined
     ? { prompt: text, preview: undefined }
     : previewPrompt(pi, visible, selectedTools, custom,
       [...profile.bullets, ...(options?.promptGuidelines ?? []), ...selected.filter(t => !hidden.has(t)).flatMap(t => t.promptGuidelines ?? [])], allowed, options?.customPrompt,
-      codemode && section !== undefined ? { path: codemode.sourceInfo.path, section: "codemode", content: section } : undefined, custom ? [] : [...hidden]);
+      codemode && section !== undefined ? { path: codemode.sourceInfo.path, section: "codemode", content: section }
+        // The rendered prompt can hold the session's section.
+        : launchTools && !codemode ? { path: "", section: "codemode", content: "" } : undefined, custom ? [] : [...hidden]);
   const tools = selected.filter(t => t.exposure !== "hidden" && !hidden.has(t));
   const messages: StartupMessage[] = [{ role: "system", content: prompt,
     toolsAdded: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) }, ...startupMessages(ctx, snapshot)];

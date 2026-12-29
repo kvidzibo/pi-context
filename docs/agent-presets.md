@@ -34,6 +34,8 @@ Use the provider ID before the first `/` in `provider/model` and the absolute pa
 
 In **Presets**, edit a saved copy and open **Startup → Launch tools**. Enter distinct core names separated by commas (e.g. `read,bash`), or leave blank to use Pi defaults. Save with **Ctrl+S**. The [launch CLI](#launch-cli) passes this selection as Pi’s `--tools` on the next launch. This replaces the normal tool selection and can also hide extension tools; it does not unload extensions, disable MCP or sandbox Bash. It doesn't change the current session or ordinary `pi` startup. Other launchers can keep their own tool policy.
 
+**Presets** and the preset’s **Startup** tab estimate and list only the selected tools. The bottom bar, startup table and exports keep describing the current session.
+
 ## Launch CLI
 
 Run `pi-context --help`, or add `--help` after `export`, `launch`, `package` or `status`, to list the options.

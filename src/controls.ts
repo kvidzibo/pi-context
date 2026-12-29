@@ -8,11 +8,12 @@ import type { Preset } from "./preferences.ts";
 import { launchEnvironment } from "./verify.ts";
 import { fingerprint, registerLauncher } from "./launch.ts";
 import { launchPreset, localPresets, readCatalog, saveCatalog, type Catalog } from "./catalog.ts";
-import { readCodemodeOnly } from "./codemode-only.ts";
+import { hiddenTools, readCodemodeOnly } from "./codemode-only.ts";
+import { estimateFor, toTokens } from "./estimate.ts";
 import { isPiCodemode, withOutputLimit } from "./codemode.ts";
 import { real, currentLoadout } from "./reload.ts";
 import { loadToggles } from "./toggle.ts";
-import { modelKey, projectedStartup, projectionBase, startupContext } from "./projection.ts";
+import { modelKey, projectedStartup, projectionBase, startupContext, type SessionSources } from "./projection.ts";
 import { modelRules, currentProfile, replacementSource } from "./models.ts";
 import { reason, type Profile } from "./profile.ts";
 import { renderBreakdown, startupCosts, type Breakdown } from "./breakdown.ts";
@@ -25,8 +26,8 @@ import { contextHistory, type Source } from "./history.ts";
 
 // Round each projection before comparing, just as the Presets rows do.
 export function startupDelta(chars: number, defaultChars: number) {
-  const baseline = Math.ceil(defaultChars / 4);
-  const difference = Math.ceil(chars / 4) - baseline;
+  const baseline = toTokens(defaultChars);
+  const difference = toTokens(chars) - baseline;
   return { difference, percent: baseline ? Math.round(100 * difference / baseline) : undefined };
 }
 
@@ -136,6 +137,8 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       next.some(path => !loadout.disabled.includes(path) && !loadout.unavailable.includes(path));
   }
   async function select(ctx: ExtensionContext) {
+    // A process shows one terminal UI, but can run other sessions beside it.
+    if (ctx.mode === "tui") estimateFor(modelKey(ctx.model));
     const locals = localPresets(catalog);
     active = undefined;
     try {
@@ -186,8 +189,8 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     const profile = await currentProfile(ctx, agentDir, active, base);
     pi.appendEntry(BREAKDOWN);
     table = { id: ctx.sessionManager.getLeafId(), data: () => {
-      const { extensions, prompt } = costs(ctx, profile, active);
-      return { preset: active?.name ?? "Default", extensions, prompt, pending: pending() };
+      const { extensions, prompt, ratio } = costs(ctx, profile, active);
+      return { preset: active?.name ?? "Default", extensions, prompt, ratio, pending: pending() };
     } };
   });
   pi.on("session_tree", async (_event, ctx) => restore(ctx));
@@ -206,14 +209,15 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     if (!pi.getAllTools().some(isPiCodemode)) return;
     event.input.code = withOutputLimit(event.input.code, limit);
   });
-  pi.on("before_agent_start", (event) => {
+  pi.on("before_agent_start", (event, ctx) => {
     // Pi reapplies forced prompts after context_with_system, so filter the override too.
     forcedOriginal = event.systemPromptOptions.forceSystemPrompt;
     if (forcedOriginal !== undefined && active?.disabled.length) {
       event.systemPromptOptions.forceSystemPrompt = filterStartup([{ role: "system", content: forcedOriginal }], active.disabled)[0].content;
     }
     const { contextFiles, forceSystemPrompt } = event.systemPromptOptions;
-    historySource = { files: contextFiles ?? [], forced: forceSystemPrompt, filter: applyPreset };
+    historySource = { files: contextFiles ?? [], forced: forceSystemPrompt, filter: applyPreset,
+      hidden: hiddenTools(pi, ctx.model, codemodeOnly) };
   });
   function applyPreset<T extends StartupMessage>(input: T[]) {
     const filtered = filterStartup(input, active?.disabled ?? [], snapshot);
@@ -249,24 +253,26 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     new Text(theme.fg("dim", (entry.data?.report ?? "").split("\n").map(terminalSafe).join("\n")), 1, 0));
 
   const sources = () => ({ base, forced: forcedOriginal !== undefined, snapshot, omitted: loadout.omitted, codemodeOnly });
-  // All alternatives use the same live project, prompt and tool inventory.
+  // The menu shows a preset with launch tools as its launches see it. The footer, table and exports describe this session.
+  const launchSources = (preset?: Preset) => ({ ...sources(), launchTools: preset?.launchTools });
+  // All alternatives use the same live project and prompt.
   // Never compare an old session snapshot against a new preset projection.
   async function project(ctx: ExtensionContext, preset?: Preset) {
-    return projection(ctx, await currentProfile(ctx, agentDir, preset, base), preset);
+    return projection(ctx, await currentProfile(ctx, agentDir, preset, base), preset, launchSources(preset));
   }
-  function projection(ctx: ExtensionContext, profile: Profile, preset?: Preset) {
-    const { messages, tools, preview } = projectedStartup(pi, ctx, agentDir, profile, preset, sources());
+  function projection(ctx: ExtensionContext, profile: Profile, preset?: Preset, from: SessionSources = sources()) {
+    const { messages, tools, preview } = projectedStartup(pi, ctx, agentDir, profile, preset, from);
     const roots = branches(messages, declarationOverride(tools, preset), preview);
     return { profile, roots, tools };
   }
-  function costs(ctx: ExtensionContext, profile: Profile, preset?: Preset) {
-    const { roots, tools } = projection(ctx, profile, preset);
+  function costs(ctx: ExtensionContext, profile: Profile, preset?: Preset, from?: SessionSources) {
+    const { roots, tools } = projection(ctx, profile, preset, from);
     return startupCosts(roots, tools, preset?.disabled ?? [], agentDir, profile.replacement?.path, contextSources(pi.events),
       profile.active.flatMap(entry => entry.rules));
   }
   async function estimate(ctx: ExtensionContext, preset?: Preset) {
     const profile = await currentProfile(ctx, agentDir, preset, base);
-    return { ...costs(ctx, profile, preset), error: profile.rulesError || profile.agentsError };
+    return { ...costs(ctx, profile, preset, launchSources(preset)), error: profile.rulesError || profile.agentsError };
   }
   async function recount(ctx: ExtensionContext) {
     const version = ++recountVersion;

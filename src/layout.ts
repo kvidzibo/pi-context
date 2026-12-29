@@ -3,9 +3,10 @@ import { sep } from "node:path";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { safeLines, terminalSafe } from "./capture.ts";
+import { toTokens } from "./estimate.ts";
 import type { Navigation, Panel, Row, RuleOption, Tab } from "./preview.ts";
 
-export const tokens = (chars: number) => Math.ceil(chars / 4).toLocaleString("en-US");
+export const tokens = (chars: number) => toTokens(chars).toLocaleString("en-US");
 export function overrideBadge(theme: Pick<Theme, "fg">, delta: number | undefined, room: number) {
   const label = delta ? "Override " + (delta < 0 ? "−" : "+") + Math.abs(delta).toLocaleString("en-US") : "Override";
   return theme.fg(delta && delta > 0 ? "warning" : "success", label.length <= room ? label : "Override");
@@ -149,11 +150,14 @@ export function renderList(list: List): { lines: string[]; height: number; split
 
   function presetLabel(item: Row["item"], name: string, room: number) {
     const preset = item.preset;
+    const launch = item.launchTools ? muted(" · " + item.launchTools) : "";
     if (preset === "template") {
       const purpose = muted("  " + terminalSafe(item.purpose ?? ""));
       const size = visibleWidth(name);
-      if (size + visibleWidth(purpose) > room) return name;
-      return name + spaces(Math.min(room - visibleWidth(purpose), 22) - size) + purpose;
+      const extra = visibleWidth(purpose + launch);
+      // The hint repeats the purpose. Nothing else in the row explains its estimate.
+      if (size + extra > room) return size + visibleWidth(launch) <= room ? name + launch : name;
+      return name + spaces(Math.min(room - extra, 22) - size) + purpose + launch;
     }
     if (!preset) return name;
     const tight = left < 64;
@@ -169,8 +173,10 @@ export function renderList(list: List): { lines: string[]; height: number; split
       if (visibleWidth(updates + active) + reserve > available) updates = warn(" ⚠ " + count);
       if (active && visibleWidth(updates + active) + reserve > available) active = good(" ✓");
     }
-    let note = muted(" · " + preset.note);
-    if (visibleWidth(note + updates + active) + reserve > available) note = "";
+    // The tools explain the row's estimate, so they outlast the override count.
+    const fits = (note: string) => visibleWidth(note + updates + active) + reserve <= available;
+    const full = launch + muted(" · " + preset.note);
+    const note = fits(full) ? full : fits(launch) ? launch : "";
     const suffix = note + updates + active;
     return branch + fit(name, available - visibleWidth(suffix)) + suffix;
   }
@@ -224,7 +230,7 @@ export function renderList(list: List): { lines: string[]; height: number; split
         // Leave room for a linked name, compact update count and active check.
         const pending = item.preset !== "template" && item.preset.updates;
         const budget = width - (pending ? 16 : 11);
-        let badge = left >= 94 ? "Tool override  " : "Tool edit ";
+        let badge = left >= 94 && !item.launchTools ? "Tool override  " : "Tool edit ";
         if (item.chars !== undefined && visibleWidth(badge + value) > budget) value = tokens(item.chars);
         if (pending && visibleWidth(badge + value) > budget) badge = "Tool ";
         value = good(badge) + value;

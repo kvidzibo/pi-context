@@ -30,7 +30,7 @@ Run **`/pi-context`** to open Presets. **Tab** and **Shift+Tab** switch sections
 - **Record provider requests:** open **Capture** and choose **Start recording**. Providers that expose no request, such as SDK bridges, get [Pi’s transcript](docs/capture.md#request-capture) instead.
 - **Pin a setup for evals:** run `pi-context package --preset NAME --output DIR` (Linux and macOS).
 
-Startup token counts are estimates at about four characters per token, not billed usage. **First request** shows the input Pi recorded. Exports, captures and logs are **unredacted** and may contain secrets. Exclusions are not a security boundary. See [Privacy and limitations](docs/privacy.md).
+Startup token counts are [estimates](docs/startup.md#how-tokens-are-estimated), not billed usage. **First request** shows the input Pi recorded. Exports, captures and logs are **unredacted** and may contain secrets. Exclusions are not a security boundary. See [Privacy and limitations](docs/privacy.md).
 
 ## Topics
 

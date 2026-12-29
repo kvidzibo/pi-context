@@ -960,8 +960,8 @@ test("legacy Minimal assignments use a distinct linked copy and migrate only on 
   assert.match(rows[start + 3], /Bundled · Worker +Delegated coding/);
   assert.match(rows[start + 4], /Bundled · Reviewer +Code reviews/);
   assert.match(rows[start + 5], /└─ reviewer · 0 overrides/);
-  assert.match(rows[start + 6], /Bundled · Light Worker +Research and tests/);
-  assert.match(rows[start + 7], /Bundled · Manager +Queue and merge PRs/);
+  assert.match(rows[start + 6], /Bundled · Light Worker +(Research and tests )?· read, bash/);
+  assert.match(rows[start + 7], /Bundled · Manager +Queue and merge PRs · read, bash/);
   assert.doesNotMatch(app.menus[0], /pi-helper|pi-review|\/agent\//);
   assert.equal(await readFile(path, "utf8"), original);
   const resumed = setup(dir);

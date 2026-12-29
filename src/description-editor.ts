@@ -2,6 +2,7 @@ import { DynamicBorder, type ExtensionCommandContext } from "@earendil-works/pi-
 import { Editor, matchesKey, ScrollView, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { safeLines, terminalSafe } from "./capture.ts";
 import { descriptionFor, setDescription } from "./descriptions.ts";
+import { toTokens } from "./estimate.ts";
 import { menuHeader, tokens } from "./layout.ts";
 import { validDescription } from "./preferences.ts";
 import type { Item, Panel, Tab } from "./preview.ts";
@@ -43,7 +44,7 @@ export async function editDescription(ctx: ExtensionCommandContext, item: Item, 
         const edges = border.render(width);
         const value = editor.getExpandedText();
         const chars = fixed + size(value === original ? tool.description : value);
-        const delta = Math.ceil(chars / 4) - Math.ceil(item.raw.length / 4);
+        const delta = toTokens(chars) - toTokens(item.raw.length);
         const total = panel.startupChars! - item.chars! + chars;
         const status = !validDescription(value) && value !== original ? warn("Enter a description or restore the original.")
           : delta < 0 ? theme.fg("success", `${-delta} saved`) : delta > 0 ? warn(`${delta} added`) : muted("Same size");

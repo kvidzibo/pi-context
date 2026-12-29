@@ -2,11 +2,24 @@
 
 Use the **Startup** tab of `/pi-context` to choose what a preset leaves out or rewrites.
 
+## How tokens are estimated
+
+Estimates divide the character count by a ratio for the model:
+
+| Models | Characters per token |
+| --- | --- |
+| Claude 5 and newer | 2.5 |
+| All others | 4 |
+
+The ratios come from the input that providers reported for text added between requests. Claude 5 models measured 2.3–2.5 and GPT 5.6–6.3 models 3.7–4.0. Older Claude models were not measured.
+
+Startup text differs from that mix, and providers add their own instructions. In recorded first requests, GPT estimates were about 20% too high and Claude estimates about 15% too low. Code, JSON and non-English text use more tokens than prose. Compare presets with the estimate, and use [First request](live.md#live-context) for the real size.
+
 ## Preview and exclusions
 
 Default shows no savings in the footer. To exclude content, create or edit a named preset, save it and assign it to the model.
 
-The total estimates remaining text and serialized declarations at roughly four characters per token, not billed usage. Each bar is relative to the largest top-level source. Parent totals include descendants and markup. Tool declarations are grouped by their current registered source (matched by name, not historical provenance). Space on a tool group changes exact exclusions for the listed declarations, **not** whether the extension loads.
+The total estimates remaining text and serialized declarations with the [ratio for the current model](#how-tokens-are-estimated), not billed usage. Each bar is relative to the largest top-level source. Parent totals include descendants and markup. Tool declarations are grouped by their current registered source (matched by name, not historical provenance). Space on a tool group changes exact exclusions for the listed declarations, **not** whether the extension loads.
 
 The source/section tree shows initial system instructions, tool declarations, and extension-message text before the first user message—not conversation history. An unmarked branch is included. **Partial** means some descendants are excluded. **Excluded** marks an explicit exclusion; **Inherited** means a parent is excluded. Parent exclusions cover descendants; enable the parent before changing an inherited exclusion. Tool declarations are selectable only as whole tools; their schemas are read-only. Fenced code blocks, including those opened on a list marker line, and indented examples do not create heading or source boundaries. If an unterminated fence contains source tags, or a fence crosses file-closing/opening tags, the range is labeled **Unsplit context (ambiguous source delimiters)**: it can be read or excluded as a whole, but granular exclusions are not applied to guessed file boundaries.
 

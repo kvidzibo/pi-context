@@ -1,12 +1,14 @@
 import { getCurrentSystemMessage, getSystemMessageText } from "@earendil-works/pi-ai";
 import { convertToLlm, estimateTokens, type ContextUsage, type SessionContext, type SessionEntry, type ToolInfo } from "@earendil-works/pi-coding-agent";
 import { ruleSource, type Owner, type Sources } from "./sources.ts";
+import { toTokens } from "./estimate.ts";
 import type { Item, Navigation, Panel } from "./preview.ts";
 
 const format = (n: number) => n.toLocaleString("en-US");
 const firstLine = (text: string) => text.trimStart().slice(0, 120).split("\n", 1)[0];
 interface Part { owner: Owner; label: string; raw: string; chars: number }
 type LiveItem = Item & { liveTokens: number };
+const IMAGE_TOKENS = 1200;
 const bySize = (a: LiveItem, b: LiveItem) => b.liveTokens - a.liveTokens;
 
 // Compaction can remove the first reply from the live projection. The branch
@@ -26,8 +28,15 @@ export function firstRequestUsage(branch: SessionEntry[]) {
   }
 }
 
+// Pi assumes four characters per token and a fixed size per image. Only text depends on the model.
+function messageTokens(message: Parameters<typeof estimateTokens>[0]) {
+  const images = "content" in message && Array.isArray(message.content) ? message.content.filter(block => block.type === "image").length : 0;
+  const fixed = images * IMAGE_TOKENS;
+  return fixed + toTokens((estimateTokens(message) - fixed) * 4);
+}
+
 // Use only the active, edited projection. No transcript copy is kept between menu visits.
-export function liveSources(messages: SessionContext["messages"], sources?: Sources, tools: ToolInfo[] = []) {
+export function liveSources(messages: SessionContext["messages"], sources?: Sources, tools: ToolInfo[] = [], hidden = new Set<string>()) {
   const groups = new Map<string, { name: string; children: LiveItem[] }>();
   const calls = new Map<string, string>();
   let turn = 0, index = 0;
@@ -45,10 +54,10 @@ export function liveSources(messages: SessionContext["messages"], sources?: Sour
     let used = 0;
     for (const [i, part] of parts.entries()) {
       const next = !rest && i === parts.length - 1 ? total : used + part.chars;
-      add(part.owner.name, part.label, part.raw, Math.ceil(next / 4) - Math.ceil(used / 4), part.owner);
+      add(part.owner.name, part.label, part.raw, toTokens(next) - toTokens(used), part.owner);
       used = next;
     }
-    if (rest) add("Startup", label, rest, Math.ceil(total / 4) - Math.ceil(used / 4));
+    if (rest) add("Startup", label, rest, toTokens(total) - toTokens(used));
   }
 
   // Pi stores later prompt sections and tool changes as patches, not additional copies.
@@ -74,15 +83,16 @@ export function liveSources(messages: SessionContext["messages"], sources?: Sour
       }
       split(prompt.length, "System instructions", getSystemMessageText({ ...system, sections }), parts);
     }
-    if (system.toolsAdded?.length) {
+    const declared = system.toolsAdded?.filter(tool => !hidden.has(tool.name));
+    if (declared?.length) {
       const byName = new Map(tools.map(tool => [tool.name, tool.sourceInfo.path]));
       const parts: Part[] = [];
-      const rest = system.toolsAdded.filter(tool => {
+      const rest = declared.filter(tool => {
         const owner = sources?.paths.get(byName.get(tool.name) ?? "");
         if (owner) parts.push({ owner, label: tool.name, raw: JSON.stringify(tool, null, 2), chars: JSON.stringify(tool).length });
         return !owner;
       });
-      split(JSON.stringify(system.toolsAdded).length, "Tool declarations", rest.length ? JSON.stringify(rest, null, 2) : "", parts);
+      split(JSON.stringify(declared).length, "Tool declarations", rest.length ? JSON.stringify(rest, null, 2) : "", parts);
     }
   }
   for (const original of messages) {
@@ -103,7 +113,7 @@ export function liveSources(messages: SessionContext["messages"], sources?: Sour
         }
       }
     }).join("\n");
-    const tokens = estimateTokens(message);
+    const tokens = messageTokens(message);
     const label = firstLine(raw) || "(empty)";
     switch (original.role) {
       case "assistant": {
@@ -139,8 +149,8 @@ export function liveSources(messages: SessionContext["messages"], sources?: Sour
 }
 
 export function livePanel(messages: SessionContext["messages"], usage: ContextUsage | undefined, nav: Navigation,
-  sources?: Sources, tools?: ToolInfo[]): Panel {
-  const groups = liveSources(messages, sources, tools);
+  sources?: Sources, tools?: ToolInfo[], hidden?: Set<string>): Panel {
+  const groups = liveSources(messages, sources, tools, hidden);
   const total = groups.reduce((sum, group) => sum + group.liveTokens, 0);
   const state = nav.live ??= { split: true, flat: false, expanded: new Set<string>() };
   const items: Item[] = state.flat ? groups.flatMap(group => group.children.map(child => ({

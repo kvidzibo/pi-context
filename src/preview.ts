@@ -30,6 +30,8 @@ export interface Item {
   /** One line on what a template is for. */
   purpose?: string;
   preset?: "template" | { branch?: "├" | "└"; note: string; updates?: number };
+  /** Named when the estimate uses these tools instead of the session's. */
+  launchTools?: string;
   enterLabel?: string;
   hint?: string;
   preview?: string;

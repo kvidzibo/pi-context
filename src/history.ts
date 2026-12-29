@@ -13,6 +13,8 @@ export interface Origin { model: string; preset: string; mode: string; variant?:
 export interface Source {
   files: { path: string; content: string }[];
   forced?: string;
+  /** Tools Pi leaves out of the request after this message list is final. */
+  hidden?: Set<string>;
   filter<T extends StartupMessage>(messages: T[]): T[];
 }
 export interface Change { part: string; added: string[]; removed: string[] }
@@ -44,7 +46,7 @@ function globalInstructions(section: string, files: Source["files"], agentDir: s
 }
 
 /** Effective system sections and tools, without text that varies by project or launch. */
-export function contextParts(messages: Messages, agentDir: string, { files, forced, filter }: Source): Parts | undefined {
+export function contextParts(messages: Messages, agentDir: string, { files, forced, hidden, filter }: Source): Parts | undefined {
   const system = getCurrentSystemMessage(filter(messages as StartupMessage[]) as Messages);
   if (!system) return;
   const sections = { ...system.sections };
@@ -71,7 +73,7 @@ export function contextParts(messages: Messages, agentDir: string, { files, forc
     if (text && name !== "cwd") add(name, text);
   }
   for (const { name, description, parameters } of system.toolsAdded ?? []) {
-    add(`tool:${name}`, `${description}\n${JSON.stringify(parameters, null, 2)}`);
+    if (!hidden?.has(name)) add(`tool:${name}`, `${description}\n${JSON.stringify(parameters, null, 2)}`);
   }
   return Object.fromEntries(parts);
 }
