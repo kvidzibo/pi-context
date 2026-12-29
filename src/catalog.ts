@@ -61,8 +61,8 @@ export async function readCatalog(settingsPath: string, agentDir: string,
       if ("agents" in p) { resolved.push(p); continue; }
       const base = shipped.find(b => b.id === p.link.bundle);
       if (!base) {
-        saveError = `Missing bundle for ${p.name}. Check your pi-context version before saving presets.`;
-        report(saveError);
+        saveError = `Missing bundle for ${p.name}. Run /reload or update pi-context before saving presets.`;
+        report(saveError, [p]);
         continue;
       }
       const linked = restoreToolRows(p, base.preset);
@@ -71,7 +71,7 @@ export async function readCatalog(settingsPath: string, agentDir: string,
       if (pending.length) notify?.(p.name, pending);
       resolved.push(preset);
     }
-    if (config.invalidPresets === undefined && config.bundledModels) {
+    if ((config.invalidPresets === undefined || config.unsupportedPresets) && config.bundledModels) {
       // Existing assignments already run today's automation. Pin that approval
       // on the copy, and compare against the pre-migration file on first save.
       const names = new Set(custom.map(p => p.name.toLowerCase()));

@@ -3078,20 +3078,22 @@ test("presets from a newer version are named and kept while the others stay usab
   for (const newer of [
     { name: "Newer", models: ["test/newer"], link: { bundle: "minimal", approved: [], overrides: [{ kind: "futureKind", value: 1 }] } },
     { ...good, name: "Newer", models: ["test/newer"], bundledRules: ["future/rule"] },
+    { name: "Newer", models: ["test/newer"], link: { bundle: "future", approved: [], overrides: [] } },
   ]) {
-    const text = JSON.stringify({ version: 1, disabled: [], presets: [newer, good] });
+    const text = JSON.stringify({ version: 1, disabled: [], presets: [newer, good], bundledModels: { worker: ["test/legacy"] } });
     await writeFile(path, text);
     const app = setup(dir);
     await app.emit("session_start");
-    assert.equal(app.notices[0], `Unsupported or invalid preset "Newer" in ${path}. Run /reload or update pi-context. Until then, their models use Default and presets can't be saved.`);
+    assert.match(app.notices[0], newer.link?.bundle === "future" ? /^Missing bundle for Newer\. Run \/reload or update/ : /^Unsupported or invalid preset "Newer" in .*Run \/reload or update/);
     await app.command();
     assert.match(app.lastView("Presets"), /Good +✓ Active/);
     assert.ok(await app.launch("Good"));
     assert.ok(await app.launch("Default"));
-    for (const [name, model] of [["Newer"], ["Default", "test/newer"]]) await assert.rejects(app.launch(name, model), /"Newer".*Run \/reload/);
+    assert.ok(await app.launch("Default", "test/legacy"), "assignments from before linked copies still apply");
+    for (const [name, model] of [["Newer"], ["Default", "test/newer"]]) await assert.rejects(app.launch(name, model), /Newer.*Run \/reload/);
     const catalog = await readCatalog(path, dir, () => {});
-    await assert.rejects(saveCatalog(path, catalog, catalog.presets), /"Newer".*Run \/reload/);
-    await assert.rejects(savePreferences(path, [], undefined, { previous: [good as any], next: [] }), /"Newer".*Run \/reload/);
+    await assert.rejects(saveCatalog(path, catalog, catalog.presets), /Newer.*Run \/reload/);
+    await assert.rejects(savePreferences(path, [], undefined, { previous: [good as any], next: [] }), /"Newer".*Run \/reload|changed in another session/);
     assert.equal(await readFile(path, "utf8"), text);
   }
 });

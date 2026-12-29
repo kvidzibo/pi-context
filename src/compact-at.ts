@@ -18,7 +18,9 @@ export function limited(settings: Resolved, window: number | undefined, limit: n
  * which isn't known here. Derive the reserve from the current context instead, so that Pi's check
  * gives the same result as `limited` for any window.
  */
-function limitedVirtual(settings: Resolved, limit: number, tokens: number): Resolved {
+function limitedVirtual(settings: Resolved, limit: number, { tokens, window }: Usage): Resolved {
+  // The latest window is a good guess for keeping Pi's overflow recovery off. Nothing needs compacting yet.
+  if (!settings.enabled && window && window <= limit && tokens <= limit) return settings;
   const reserve = settings.enabled ? settings.reserveTokens : 0;
   return {
     enabled: true,
@@ -27,15 +29,17 @@ function limitedVirtual(settings: Resolved, limit: number, tokens: number): Reso
   };
 }
 
-/** The context size Pi compares with its threshold. */
-function contextTokens(ctx: Pick<ExtensionContext, "getContextUsage" | "sessionManager">) {
-  const used = ctx.getContextUsage()?.tokens;
-  if (used != null) return used;
+type Usage = { tokens: number; window?: number };
+/** The context size Pi compares with its threshold, and the window of the latest physical model or, before a response, the declared one. */
+function contextUsage(ctx: Pick<ExtensionContext, "getContextUsage" | "sessionManager">): Usage {
+  const usage = ctx.getContextUsage(), window = usage?.contextWindow;
+  if (usage?.tokens != null) return { tokens: usage.tokens, window };
   // Unknown right after compaction, and before the first response without a declared window.
   const { messages } = ctx.sessionManager.buildSessionProjection();
   const system = getCurrentSystemMessage(messages);
-  return [...system ? [system] : [], ...messages.filter(message => message.role !== "system")]
+  const tokens = [...system ? [system] : [], ...messages.filter(message => message.role !== "system")]
     .reduce((sum, message) => sum + estimateTokens(message), 0);
+  return { tokens, window };
 }
 
 // Extensions only get a copy of the settings. Observe which manager serves the copy.
@@ -51,7 +55,7 @@ function settingsManager(pi: ExtensionAPI) {
   return manager;
 }
 
-type Session = { limit: () => number | undefined; tokens: () => number };
+type Session = { limit: () => number | undefined; usage: () => Usage };
 // Each session loads its own copy of this module, so keep shared state on the manager.
 // Change the key with the wrapper, so /reload replaces the one from an earlier version.
 const sessionsKey = Symbol.for("pi-context:compact-at-2");
@@ -64,7 +68,7 @@ type Shared = SettingsManager & { [sessionsKey]?: Set<Session> };
  * sessions can't be told apart, so Pi's settings apply while several with pi-context are open.
  * Returns undefined if this Pi version or manager doesn't allow it.
  */
-export function overrideCompaction(pi: ExtensionAPI, ctx: Parameters<typeof contextTokens>[0], limit: Session["limit"]) {
+export function overrideCompaction(pi: ExtensionAPI, ctx: Parameters<typeof contextUsage>[0], limit: Session["limit"]) {
   try {
     const manager: Shared | undefined = settingsManager(pi);
     if (typeof manager?.getCompactionSettings !== "function") return;
@@ -76,7 +80,7 @@ export function overrideCompaction(pi: ExtensionAPI, ctx: Parameters<typeof cont
       const override = (model?: { provider: string; id: string; api?: string; contextWindow?: number }) => {
         const settings = original.call(manager, model);
         const session = open.size === 1 ? [...open][0] : undefined, limit = session?.limit();
-        if (session && limit && model?.api === "pi-virtual") return limitedVirtual(settings, limit, session.tokens());
+        if (session && limit && model?.api === "pi-virtual") return limitedVirtual(settings, limit, session.usage());
         return limited(settings, model?.contextWindow, limit);
       };
       try { manager.getCompactionSettings = override; } catch (error) {
@@ -85,7 +89,7 @@ export function overrideCompaction(pi: ExtensionAPI, ctx: Parameters<typeof cont
       }
     }
     // The wrapper stays for later sessions and holds nothing once they close.
-    const session: Session = { limit, tokens: () => contextTokens(ctx) };
+    const session: Session = { limit, usage: () => contextUsage(ctx) };
     const open = sessions.add(session);
     return { limit: () => open.size === 1 ? limit() : undefined, restore: () => { open.delete(session); } };
   } catch {

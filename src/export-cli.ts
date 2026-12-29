@@ -8,7 +8,7 @@ import {
   type ExtensionCommandContext, type InlineExtension, type LoadExtensionsResult,
 } from "@earendil-works/pi-coding-agent";
 import { requestText } from "./capture.ts";
-import { namedPreset, presetNames, readCatalog } from "./catalog.ts";
+import { namedPreset, presetNames, readCatalog, unlessUnused } from "./catalog.ts";
 import { readCodemodeOnly } from "./codemode-only.ts";
 import { startupContext } from "./projection.ts";
 import { isContext } from "./cli.ts";
@@ -74,7 +74,7 @@ export async function exportContext(args: string[], extensionFactories: InlineEx
   const ref = model === undefined ? undefined : /^([^/\s]+)\/(\S+)$/.exec(model);
   if (ref === null) throw new Error("Expected a provider/id model.");
   const cwd = process.cwd(), agentDir = resolve(getAgentDir());
-  const { presets } = await readCatalog(join(agentDir, "context-settings.json"), agentDir);
+  const { presets } = await readCatalog(join(agentDir, "context-settings.json"), agentDir, unlessUnused(requested));
   const name = requested ?? await choosePreset(presetNames(presets));
   if (name === undefined) return;
   const preset = namedPreset(presets, name);

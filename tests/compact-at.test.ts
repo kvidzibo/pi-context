@@ -74,11 +74,14 @@ test("a virtual model compacts at the limit whatever its declared and routed win
       assert.deepEqual(await prompt(121_000), ["threshold"], label);
     }
   }
-  // A window no larger than the limit keeps Pi's reserve of 16,384 tokens.
-  const smaller = await open(t, 200_000, { keepRecentTokens: 1 }, { contextWindow: 1_000_000 });
-  smaller.state.physical = smaller.modelRuntime.getModels().find(m => m.provider === "openai" && m.contextWindow === 128_000)!;
-  assert.deepEqual(await smaller.prompt(110_000), []);
-  assert.deepEqual(await smaller.prompt(113_000), ["threshold"]);
+  // A window no larger than the limit keeps Pi's settings, with a reserve of 16,384 tokens.
+  for (const enabled of [true, false]) {
+    const { modelRuntime, state, prompt } = await open(t, 200_000, { enabled, keepRecentTokens: 1 }, { contextWindow: 1_000_000 });
+    state.physical = modelRuntime.getModels().find(m => m.provider === "openai" && m.contextWindow === 128_000)!;
+    assert.deepEqual(await prompt(110_000), []);
+    assert.deepEqual(await prompt(113_000), enabled ? ["threshold"] : []);
+    if (!enabled) assert.deepEqual([...await prompt(130_000), ...await prompt(130_000)], []);
+  }
   // Nothing has reported usage yet, so the first request is measured by its text.
   const { prompt } = await open(t, 10_000, { keepRecentTokens: 1 }, {});
   assert.deepEqual(await prompt(9000, "word ".repeat(1000)), []);
