@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
+import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { compactAtItem, overrideCompaction } from "../src/compact-at.ts";
+import { startupControls } from "../src/controls.ts";
+import { defaultPreset } from "../src/preferences.ts";
+import { withLaunchEnv } from "./launch-env.ts";
+
+test("Pi compacts automatically above the preset limit while Auto-compact is off", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-compact-at-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const modelRuntime = await ModelRuntime.create({ authPath: join(dir, "auth.json"), modelsPath: null, modelsStorePath: join(dir, "models-store.json") });
+  const model = modelRuntime.getModels().find(m => m.provider === "openai" && m.contextWindow >= 100_000)!;
+  await modelRuntime.setRuntimeApiKey(model.provider, "offline-test");
+  const path = join(dir, "context-settings.json");
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [{ ...defaultPreset(), name: "Limit",
+    models: [model.provider + "/" + model.id], compactAt: 50_000 }] }));
+  const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false, keepRecentTokens: 1 } });
+  const reasons: string[] = [];
+  const resourceLoader = new DefaultResourceLoader({ cwd: dir, agentDir: dir, settingsManager, noExtensions: true, noSkills: true,
+    extensionFactories: [pi => {
+      withLaunchEnv({ XDG_STATE_HOME: join(dir, "state") }, () => { startupControls(pi, path, dir); });
+      pi.on("session_before_compact", ({ preparation: { firstKeptEntryId, tokensBefore } }) =>
+        ({ compaction: { summary: "Summary", firstKeptEntryId, tokensBefore } }));
+      pi.on("session_compact", ({ reason }) => { reasons.push(reason); });
+    }] });
+  await resourceLoader.reload();
+  const { session } = await createAgentSession({ cwd: dir, agentDir: dir, settingsManager, modelRuntime, model, resourceLoader,
+    sessionManager: SessionManager.inMemory(dir) });
+  t.after(() => session.dispose());
+  await session.bindExtensions({ mode: "rpc" });
+  let input = 0;
+  session.agent.streamFunction = current => {
+    const stream = createAssistantMessageEventStream();
+    const message: AssistantMessage = { role: "assistant", api: current.api, model: current.id, provider: current.provider, timestamp: Date.now(),
+      content: [{ type: "text", text: "Done" }], stopReason: "stop", usage: { input, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: input + 1,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+    stream.push({ type: "done", reason: "stop", message });
+    return stream;
+  };
+  input = 40_000;
+  await session.prompt("Below the limit");
+  assert.deepEqual(reasons, []);
+  input = 60_000;
+  await session.prompt("Above the limit");
+  assert.deepEqual(reasons, ["threshold"]);
+});
+
+test("a preset limit replaces Pi's compaction threshold for its session only", () => {
+  const compaction = { enabled: false, reserveTokens: 8000, keepRecentTokens: 20_000 };
+  const manager = SettingsManager.inMemory({ compaction }), other = SettingsManager.inMemory({ compaction });
+  const model = (contextWindow: number) => ({ provider: "test", id: "model", contextWindow }) as Parameters<typeof manager.getCompactionSettings>[0];
+  let limit: number | undefined = 200_000;
+  const session = overrideCompaction({ getSettings: () => manager.getSettings() } as ExtensionAPI, () => limit)!;
+  assert.deepEqual(manager.getCompactionSettings(model(1_000_000)), { enabled: true, reserveTokens: 800_000, keepRecentTokens: 20_000 });
+  assert.deepEqual(manager.getCompactionSettings(model(200_000)), compaction);
+  assert.deepEqual(other.getCompactionSettings(model(1_000_000)), compaction);
+  assert.equal(manager.getCompactionEnabled(), false);
+  limit = 10_000;
+  assert.equal(manager.getCompactionSettings(model(1_000_000)).keepRecentTokens, 5000);
+  limit = undefined;
+  assert.deepEqual(manager.getCompactionSettings(model(1_000_000)), compaction);
+  limit = 200_000;
+  // Sessions sharing a manager can't be told apart, and can close in any order.
+  const sharing = overrideCompaction({ getSettings: () => manager.getSettings() } as ExtensionAPI, () => undefined)!;
+  assert.deepEqual(manager.getCompactionSettings(model(1_000_000)), compaction);
+  assert.equal(session.limit(), undefined);
+  sharing.restore();
+  assert.equal(session.limit(), 200_000);
+  assert.equal(manager.getCompactionSettings(model(1_000_000)).reserveTokens, 800_000);
+  session.restore();
+  assert.deepEqual(manager.getCompactionSettings(model(1_000_000)), compaction);
+  const sealed = Object.seal(SettingsManager.inMemory({ compaction }));
+  assert.equal(overrideCompaction({ getSettings: () => sealed.getSettings() } as ExtensionAPI, () => limit), undefined);
+});
+
+test("Compact at accepts token counts and k, and clears when blank", async () => {
+  const preset = defaultPreset();
+  const enter = (input?: string) => compactAtItem({ ui: { input: async () => input } } as unknown as ExtensionCommandContext, preset).enter!();
+  for (const [input, expected] of [["200k", 200_000], ["150,000", 150_000], [undefined, 150_000]] as const) {
+    await enter(input);
+    assert.equal(preset.compactAt, expected);
+  }
+  for (const input of ["9999", "1.5k", "12,5k", "lots"]) await assert.rejects(async () => enter(input), /at least 10,000/);
+  await enter(" ");
+  assert.ok(!Object.hasOwn(preset, "compactAt"));
+});

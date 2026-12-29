@@ -27,6 +27,7 @@ export type Override =
   | { kind: "rules"; value: Preset["rules"] }
   | { kind: "codemode"; value: number | null }
   | { kind: "compactParameters"; value: boolean }
+  | { kind: "compactAt"; value: number | null }
   | { kind: "rule"; id: string; value: string | null }
   | { kind: "launchTools"; value: string[] | null }
   | { kind: "allowedExtensions"; value: string[] | null }
@@ -50,6 +51,8 @@ export interface Preset {
   descriptions?: DescriptionOverride[];
   codemode?: { maxOutputTokens: number };
   compactParameters?: true;
+  /** Context tokens above which Pi compacts. Absent keeps Pi's own setting. */
+  compactAt?: number;
   bundledRules?: string[];
   /** IDs that no longer show as New, including rules toggled back off. Absent on legacy presets. */
   knownBundledRules?: string[];
@@ -106,6 +109,11 @@ export function validLaunchTools(value: unknown): value is string[] {
     value.every(name => launchToolNames.includes(name));
 }
 
+export const minCompactAt = 10_000;
+export function validCompactAt(value: unknown): value is number {
+  return Number.isSafeInteger(value) && value as number >= minCompactAt;
+}
+
 export const builtin = /^builtin:[\w.-]+$/;
 function validAllowlist(value: unknown) {
   return Array.isArray(value) && new Set(value).size === value.length &&
@@ -122,6 +130,7 @@ export function validPresets(value: unknown): value is Preset[] {
     (p.descriptions === undefined || validOverrides(p.descriptions)) &&
     (p.codemode === undefined || (Number.isSafeInteger(p.codemode?.maxOutputTokens) && p.codemode.maxOutputTokens > 0)) &&
     (p.compactParameters === undefined || p.compactParameters === true) &&
+    (p.compactAt === undefined || validCompactAt(p.compactAt)) &&
     (p.bundledRules === undefined || validBundledRules(p.bundledRules)) &&
     (p.knownBundledRules === undefined || (Array.isArray(p.knownBundledRules) && p.knownBundledRules.every(isEditor))) &&
     (p.launchTools === undefined || validLaunchTools(p.launchTools)) &&
@@ -153,6 +162,7 @@ function validOverride(o: Override): boolean {
     case "rules": return validFiles(o.value);
     case "codemode": return o.value === null || (Number.isSafeInteger(o.value) && o.value > 0);
     case "compactParameters": return typeof o.value === "boolean";
+    case "compactAt": return o.value === null || validCompactAt(o.value);
     // Retired rules stay dormant and resettable, without invalidating unrelated presets.
     case "rule": return isEditor(o.id) && /^[a-z0-9-]+\/[a-z0-9-]+$/.test(o.id) &&
       (o.value === null || o.value === o.id || (isEditor(o.value) && o.value.startsWith(o.id + "/") &&
@@ -173,7 +183,7 @@ function validStored(value: unknown): value is StoredPreset[] {
     if (p?.link === undefined) { locals.push(p); continue; }
     const { name, models, knownBundledRules, link } = p;
     const seen = new Set<string>();
-    if ("agents" in p || "launchTools" in p || "allowedExtensions" in p || "compactParameters" in p ||
+    if ("agents" in p || "launchTools" in p || "allowedExtensions" in p || "compactParameters" in p || "compactAt" in p ||
         !isEditor(link?.bundle) || !Array.isArray(link.approved) || !link.approved.every(isEditor) ||
         !Array.isArray(link.overrides) || !link.overrides.every((o: Override) => validOverride(o) && unique(seen, storedOverrideKey(o)))) return false;
     locals.push({ ...defaultPreset(), name, models, knownBundledRules });

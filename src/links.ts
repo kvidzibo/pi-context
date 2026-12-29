@@ -46,6 +46,7 @@ export function settings(p: Preset) {
   add({ kind: "rules", value: p.rules });
   add({ kind: "codemode", value: p.codemode?.maxOutputTokens ?? null });
   add({ kind: "compactParameters", value: p.compactParameters === true });
+  add({ kind: "compactAt", value: p.compactAt ?? null });
   const selected = selectedRules(p.bundledRules);
   for (const { id } of instructionLibrary().rules) add({ kind: "rule", id, value: selected.get(id)?.id ?? null });
   add({ kind: "launchTools", value: p.launchTools?.slice() ?? null });
@@ -97,6 +98,9 @@ function applyOverrides(local: LinkedPreset, base: Preset) {
         break;
       case "compactParameters":
         if (o.value) p.compactParameters = true; else delete p.compactParameters;
+        break;
+      case "compactAt":
+        if (o.value === null) delete p.compactAt; else p.compactAt = o.value;
         break;
       case "rule": {
         const choice = o.value && selectedRules([o.value]).get(o.id);
@@ -176,6 +180,7 @@ export function overrideLabel(o: Override) {
     case "rules": return "Additional rule files";
     case "codemode": return "Codemode output limit";
     case "compactParameters": return "Compact tool parameters";
+    case "compactAt": return "Compact at";
     case "rule": return "Rule · " + (instructionLibrary().rules.find(r => r.id === o.id)?.label ?? o.id);
     case "launchTools": return "Launch tools";
     case "allowedExtensions": return "Extension allowlist";

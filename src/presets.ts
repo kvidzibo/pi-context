@@ -5,6 +5,7 @@ import { localPresets, presetNames, type Catalog } from "./catalog.ts";
 import { exportPreset, uniqueName } from "./bundles.ts";
 import { automation, customize, editedLink, linkedSettings, overrideLabel, resolveLink } from "./links.ts";
 import { startupDelta, type startupControls } from "./controls.ts";
+import { compactAtItem, compactAtValue } from "./compact-at.ts";
 import { chooseModel } from "./model-picker.ts";
 import { modelKey } from "./projection.ts";
 import { firstRequestUsage } from "./live.ts";
@@ -400,6 +401,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         overridden.size && "Override: " + [...overridden.keys()].join(", "),
         p.descriptions?.length && "Saved description overrides: " + p.descriptions.length,
         p.compactParameters && "Compact tool parameters: on",
+        p.compactAt && "Compact at: " + compactAtValue(p.compactAt),
         p.codemode && "Codemode output limit: " + p.codemode.maxOutputTokens.toLocaleString("en-US") + " tokens",
         p.launchExtensions === "providers" && "Worker launches: pi-context and provider only",
         i > 0 && "Launch tools: " + launchToolsValue(p),
@@ -500,7 +502,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         }
         panel.items.forEach(readOnly);
       } else if (draft || nav.tab === "Startup") {
-        if (draft && nav.tab === "Startup") panel.items.push(compactParametersItem(draft), launchToolsItem(ctx, draft));
+        if (draft && nav.tab === "Startup") panel.items.push(compactAtItem(ctx, draft), compactParametersItem(draft), launchToolsItem(ctx, draft));
         panel.save = save;
         if (history.length) panel.undo = undo;
       }

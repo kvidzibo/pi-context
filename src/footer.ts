@@ -1,6 +1,7 @@
 import { stripVTControlCharacters } from "node:util";
 import { FooterComponent, SettingsManager, type AgentSession, type CompactionSettings, type ContextUsage, type ExtensionAPI, type ExtensionContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { allocateImageId, Container, getCapabilities, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
+import { limited } from "./compact-at.ts";
 import type { startupDelta } from "./controls.ts";
 import { footerIconsPng } from "./footer-icons.ts";
 import { footerDefaults, footerKeys, saveFooter, type FooterSettings } from "./preferences.ts";
@@ -22,10 +23,11 @@ const signed = (n: number) => (n < 0 ? "−" : n > 0 ? "+" : "") + Math.abs(n).t
 const wholeK = (n: number) => n < 1000 ? String(n) : Math.round(n / 1000) + "k";
 const pair = (a: string, b: string) => a && b ? `${a} (${b})` : a || b;
 
-function contextLimit(window: number, model: ExtensionContext["model"], compaction?: CompactionSettings) {
+function contextLimit(window: number, model: ExtensionContext["model"], compaction?: CompactionSettings, compactAt?: number) {
   try {
     // Let Pi resolve its defaults and the active model's overrides.
-    const { enabled, reserveTokens } = SettingsManager.inMemory({ compaction }).getCompactionSettings(model);
+    const { enabled, reserveTokens } = limited(
+      SettingsManager.inMemory({ compaction }).getCompactionSettings(model), window, compactAt);
     return enabled && reserveTokens < window ? window - reserveTokens : window;
   } catch {
     // Invalid compaction settings must not break the footer.
@@ -51,7 +53,8 @@ const pressGlyph = pressMarker + "󰡍";
 // Reserve two cells without advancing twice. The word joiner protects them from trim().
 const iconCells = "\u00a0\u00a0\u2060";
 
-export function createFooter(settingsPath: string, getSettings: ExtensionAPI["getSettings"]) {
+export function createFooter(settingsPath: string, getSettings: ExtensionAPI["getSettings"],
+  compactAt: () => number | undefined = () => undefined) {
   let show = footerDefaults;
   let preset: PresetStatus | undefined;
   let icons: ReturnType<typeof kittyIcons> | undefined;
@@ -128,7 +131,7 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     const context = renderedUsage;
     renderedAutoCompact = compaction?.enabled;
     const auto = compaction?.enabled ?? true;
-    const limit = context && tracksLimit() ? contextLimit(context.contextWindow, ctx.model, compaction) : undefined;
+    const limit = context && tracksLimit() ? contextLimit(context.contextWindow, ctx.model, compaction, compactAt()) : undefined;
     const v = values(context, limit);
     // Usage can cross the threshold before Pi compacts. Allow for the whole window.
     const countWidth = context ? Math.max(4, wholeK(context.contextWindow).length) : 4;
@@ -303,7 +306,7 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     },
     panel(ctx: ExtensionContext): Panel {
       const usage = ctx.getContextUsage();
-      const current = values(usage, usage && contextLimit(usage.contextWindow, ctx.model, getSettings().compaction));
+      const current = values(usage, usage && contextLimit(usage.contextWindow, ctx.model, getSettings().compaction, compactAt()));
       async function save(patch: Partial<FooterSettings> | null) {
         show = await saveFooter(settingsPath, patch);
         render(ctx);
