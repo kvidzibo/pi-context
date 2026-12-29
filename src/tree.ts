@@ -3,7 +3,7 @@ import type { ToolInfo } from "@earendil-works/pi-coding-agent";
 import type { Exclusion, Preset } from "./preferences.ts";
 import { tokens, type Item, type Panel } from "./preview.ts";
 import { coreTool, startupSources, type Owner, type Sources } from "./sources.ts";
-import { emptyToolSummary, matchKey, overrideCost, type Branch } from "./startup.ts";
+import { emptyToolSummary, flatten, matchKey, overrideCost, type Branch } from "./startup.ts";
 
 export function extensionName(path: string) {
   const file = basename(path);
@@ -35,10 +35,37 @@ function restoreMatches(disabled: Exclusion[], value: Exclusion) {
   return disabled.splice(0, disabled.length, ...kept).length > kept.length;
 }
 
+// Exact exclusions stop matching when their source changes. Pair each one with
+// the branch it used to cover, but only where identity is certain: a tool, or a
+// whole section or file that occurs once. Anything inside them can be unrelated.
+function changedExclusions(roots: Branch[], disabled: Exclusion[], ignored: (key: string) => boolean) {
+  const nodes = flatten(roots);
+  const live = new Set(nodes.map(node => matchKey(node.exclusion)));
+  const identity = ({ source, text, count }: Exclusion) => {
+    if (source.startsWith("tool:")) return source;
+    const name = source.startsWith("section:") ? source.slice(8) : source.startsWith("file:") ? "project_instructions" : undefined;
+    return name && count === 1 && [" ", ">"].some(end => text.startsWith("<" + name + end)) ? source : undefined;
+  };
+  const changed = new Map<Branch, Exclusion[]>();
+  for (const entry of disabled) {
+    const key = matchKey(entry);
+    const id = identity(entry);
+    if (!id || live.has(key) || ignored(key)) continue;
+    const [node, ...others] = nodes.filter(node => identity(node.exclusion) === id);
+    if (node && !others.length) changed.set(node, [...changed.get(node) ?? [], entry]);
+  }
+  return changed;
+}
+
 // Costs are computed on the same matches as filtering. A parent includes
 // its children plus its own wrapper; a disabled subtree is subtracted only once.
 export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclusion[] | undefined, expanded: Set<string>,
-  save: (changed: boolean) => void, captured: boolean, replacement?: { original: string; path: string }, preset?: Preset, sources?: Sources): Panel {
+  save: (changed: boolean) => void, captured: boolean, replacement?: { original: string; path: string }, preset?: Preset, sources?: Sources,
+  shipped?: Set<string>): Panel {
+  // Bundled presets deliberately list text for other models and tool sets.
+  // A deliberate restore is remembered with the draft's folds, never by deleting
+  // the older exclusion: it may belong to another project or tool provider.
+  const restored = (key: string) => "restored:" + key;
   const owners = startupSources(roots, sources);
   const contributions = new Map<Owner, Item[]>();
   function collect(owner: Owner, item: Item) {
@@ -47,11 +74,23 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
     contributions.set(owner, entries);
   }
   const off = new Set(disabled?.map(matchKey));
+  const changed = changedExclusions(roots, disabled ?? [], key => !!shipped?.has(key) || expanded.has(restored(key)));
+  const sentAgain: { label: string; chars: number }[] = [];
+  // Rows moved to their extension still return with the text around them.
+  const moved = new Map<Item, number>();
+  function restore(disabled: Exclusion[], node: Branch) {
+    if (!restoreMatches(disabled, node.exclusion)) return false;
+    for (const entry of changed.get(node) ?? []) expanded.add(restored(matchKey(entry)));
+    return true;
+  }
   const byName = new Map(tools.map(tool => [tool.name, tool]));
   function visit(node: Branch, inherited = false): Item {
     const key = matchKey(node.exclusion);
     const excluded = inherited || off.has(key);
+    const before = sentAgain.length;
     const children = node.children.map(child => visit(child, excluded));
+    // Editing text changes its parents' IDs, which would fold them and hide the marked row.
+    if (sentAgain.length > before) expanded.add(node.id);
     const mixed = children.some(child => child.state !== "on");
     // Keep rows editable even when their empty wrapper costs nothing.
     const chars = excluded || emptyToolSummary(node, off) ? 0 :
@@ -64,12 +103,21 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
       id: node.id, label: title(node), source: node.source, raw: node.raw, chars, children: visible, inherited,
       state: excluded ? "off" : mixed ? "mixed" : "on", spaceLabel: excluded ? "restore" : "exclude",
     };
+    moved.set(item, children.reduce((sum, child, i) =>
+      sum + moved.get(child)! + (owners.has(node.children[i]) ? child.chars! : 0), 0));
+    // Excluding every child by hand also covers the changed text.
+    if (!excluded && changed.has(node) && !(children.length && children.every(child => child.state === "off"))) {
+      item.changed = true;
+      item.spaceLabel = "exclude again";
+      // A parent's cost already includes its children.
+      sentAgain.splice(before, sentAgain.length, { label: item.label, chars: chars + moved.get(item)! });
+    }
     if (replacement && node.source === "file:" + replacement.original) {
       item.source = "file:" + replacement.path;
       if (node.label.startsWith("file:")) item.label = "Global " + basename(replacement.original) + " → " + basename(replacement.path);
     }
     if (disabled && !inherited) item.space = () => {
-      if (!restoreMatches(disabled, node.exclusion)) disabled.push(node.exclusion);
+      if (!restore(disabled, node)) disabled.push(node.exclusion);
       save(true);
     };
     const claim = owners.get(node);
@@ -84,11 +132,9 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
   // declaration text to attach owner metadata.
   const items: Item[] = [];
   const groups = new Map<string, Item[]>();
-  const declarations = new Map<Item, Exclusion>();
-  let original = 0;
+  const declarations = new Map<Item, Branch>();
   for (const root of roots) {
     const item = visit(root);
-    original += root.raw.length;
     if (owners.has(root)) continue;
     const tool = root.source.startsWith("tool:") ? byName.get(root.source.slice(5)) : undefined;
     if (!tool) { items.push(item); continue; }
@@ -104,14 +150,14 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
         item.hint = "Tool override. v reads the original.";
       }
     }
-    declarations.set(item, root.exclusion);
+    declarations.set(item, root);
     if (!groups.has(group)) groups.set(group, []);
     groups.get(group)!.push(item);
   }
   for (const [path, children] of groups) {
     const core = path === "builtin:";
     const included = children.filter(child => child.state !== "off");
-    const restore = !included.length;
+    const excluded = !included.length;
     const chars = included.reduce((sum, child) => sum + child.chars!, 0);
     const overrides = included.filter(child => child.override);
     // Compare the same included tools, rounding only after grouping.
@@ -121,16 +167,16 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
       id: "tools:" + path, label: core ? "Core tools" : owner ? "Tool declarations" : extensionName(path),
       source: core ? "Built-in Pi tool declarations" : path,
       raw: children.map(child => child.raw).join("\n"), children,
-      chars, state: restore ? "off" : included.length < children.length ? "mixed" : "on",
+      chars, state: excluded ? "off" : included.length < children.length ? "mixed" : "on",
       override: overrides.length ? overrideCost(chars, originalChars) : undefined,
       preview: overrides.length ? overrides.map(child => child.label + " · " + child.preview).join("\n\n") : undefined,
       hint: overrides.length ? "Tool overrides. Expand to inspect tools. v reads the originals." : undefined,
-      spaceLabel: restore ? "restore tools" : "exclude tools",
+      spaceLabel: excluded ? "restore tools" : "exclude tools",
       space: disabled && (() => {
         for (const child of children) {
-          const value = declarations.get(child)!;
-          if (restore) restoreMatches(disabled, value);
-          else if (!disabled.some(entry => matchKey(entry) === matchKey(value))) disabled.push(value);
+          const node = declarations.get(child)!;
+          if (excluded) restore(disabled, node);
+          else if (!off.has(matchKey(node.exclusion))) disabled.push(node.exclusion);
         }
         save(true);
       }),
@@ -148,11 +194,12 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
   }
   if (items.length) items[0].section = [captured ? "Captured snapshot" : "Provisional startup", "≈ Tokens"];
   const remaining = items.reduce((sum, item) => sum + item.chars!, 0);
-  const saved = original - remaining;
+  const many = sentAgain.length > 1;
   return {
     title: captured ? "Captured snapshot" : "Default  ·  Read-only baseline",
-    savings: saved > 0 ? tokens(saved) + " saved" : undefined,
-    summary: (saved < 0 ? tokens(-saved) + " added   " : "") + "≈ " + tokens(remaining) + " tokens",
+    summary: "≈ " + tokens(remaining) + " tokens",
+    warning: sentAgain.length ? `${many ? sentAgain.length + " exclusions no longer apply" : "Exclusion no longer applies"}: ` +
+      `${sentAgain.map(item => item.label).join(", ")} changed, ≈ ${tokens(sentAgain.reduce((sum, item) => sum + item.chars, 0))} tokens sent again` : undefined,
     startupChars: remaining,
     items, expanded, onExpand: () => save(false),
   };

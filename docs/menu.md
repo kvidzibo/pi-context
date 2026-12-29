@@ -16,13 +16,15 @@ Run **`/pi-context`** to open Presets. **Tab** and **Shift+Tab** switch sections
 
 | Tab | Controls |
 | --- | --- |
-| Presets | Compare startup costs. **Enter** on a bundle creates a linked draft, on a local preset opens it, and on a model assigns a preset. **a** opens preset actions. |
+| Presets | Compare startup costs. **Enter** on a bundle creates a linked draft, on a local preset opens it, and on a model assigns a preset. **u** assigns the selected preset to the current model. **a** opens preset actions. |
 | Startup | Expand sources with Enter. On local presets, **e** edits a tool description, Space excludes or restores a branch and **a** opens exclusion actions. Default and bundled presets are read-only. |
 | Instructions | Toggle bundled rules, select rule files and choose how to handle the global AGENTS.md. Default shows the original global file and shared folder settings. |
 | Extensions | Enter expands tool definitions. Space toggles user extensions for a preset, or asks to change Pi settings on Default. |
 | Capture | Enter toggles recording, cycles the format, edits the output directory or editor command, or opens the directory. |
 | Live | Inspect the current session. Enter expands a source or reads an entry. **s** switches between groups and the largest individual entries. |
 | Settings | Choose what pi-context shows in the bottom bar. **Space** or **Enter** toggles a field. **r** restores defaults. |
+
+While you edit a preset, **z** undoes the last change made in Startup, Instructions or Extensions. Opening, saving or discarding a draft clears the undo history.
 
 **Migrating from pi-model-rules and pi-extension-manager:** The standalone packages aren't required. Existing rule folders, `pi-model-rules.json`, Pi extension filters and `context-settings.json` are reused without importing or rewriting them. Disable the old packages and run `/reload`: pi-context doesn't detect them, so running both can apply rules twice and show duplicate startup tables or footers. Installing pi-context does not disable them automatically.
 

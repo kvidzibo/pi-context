@@ -47,7 +47,7 @@ export async function editDescription(ctx: ExtensionCommandContext, item: Item, 
         const delta = toTokens(chars) - toTokens(item.raw.length);
         const total = panel.startupChars! - item.chars! + chars;
         const status = !validDescription(value) && value !== original ? warn("Enter a description or restore the original.")
-          : delta < 0 ? theme.fg("success", `${-delta} saved`) : delta > 0 ? warn(`${delta} added`) : muted("Same size");
+          : delta < 0 ? theme.fg("success", `−${-delta} tokens`) : delta > 0 ? warn(`+${delta} tokens`) : muted("Same size");
         const compact = width < 96 || tui.terminal.rows < 22;
         const lines = [menuHeader(theme, tabs, "Startup", width),
           `Editing preset  ${preset.name}` + (panel.unsaved || current !== value ? warn("  ● Unsaved") : ""),

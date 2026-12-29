@@ -126,16 +126,23 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     }
     await select(ctx);
   }
-  function pending() {
+  // Extensions a reload would turn off or on in this session. Both lists are
+  // empty when switching between an allowlist and a denylist.
+  function reloadChanges(): { off: string[]; on: string[] } | undefined {
     const allowed = active?.allowedExtensions;
     if (allowed || loadout.allowed) {
       const applied = loadout.allowed;
-      return !allowed || !applied || allowed.length !== applied.length || allowed.some(path => !applied.includes(path));
+      if (!allowed || !applied) return { off: [], on: [] };
+      const off = applied.filter(path => !allowed.includes(path));
+      const on = allowed.filter(path => !applied.includes(path));
+      return off.length || on.length ? { off, on } : undefined;
     }
     const next = active?.disabledExtensions ?? [];
-    return loadout.disabled.some(path => !next.includes(path)) ||
-      next.some(path => !loadout.disabled.includes(path) && !loadout.unavailable.includes(path));
+    const off = next.filter(path => !loadout.disabled.includes(path) && !loadout.unavailable.includes(path));
+    const on = loadout.disabled.filter(path => !next.includes(path));
+    return off.length || on.length ? { off, on } : undefined;
   }
+  const pending = () => !!reloadChanges();
   async function select(ctx: ExtensionContext) {
     // A process shows one terminal UI, but can run other sessions beside it.
     if (ctx.mode === "tui") estimateFor(modelKey(ctx.model));
@@ -306,7 +313,8 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     }
     const result = startupPanel(roots, tools, preset?.disabled, layout, () => {
       if (!preset) persist();
-    }, !!captured, replacement, preset, contextSources(pi.events));
+    }, !!captured, replacement, preset, contextSources(pi.events),
+    new Set(catalog.presets.filter(p => catalog.bundles.has(p.name)).flatMap(p => p.disabled.map(matchKey))));
     if (!preset) {
       result.note = captured ? "Session snapshot, not the Default baseline."
         : "Read-only baseline. Save a named copy to customize it.";
@@ -314,6 +322,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       if (snapshot) result.actions = () => { showSnapshot = !showSnapshot; };
       return result;
     }
+    result.delta = startupDelta(result.startupChars!, (await estimate(ctx)).chars).difference;
     result.actionsLabel = "exclusions";
     const disabled = preset.disabled;
     result.actions = async () => {
@@ -338,7 +347,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     return result;
   }
   return {
-    codemodeOnly, panel, settings: footer.panel, estimate, pending, applyPreset, agentDir,
+    codemodeOnly, panel, settings: footer.panel, estimate, pending, reloadChanges, applyPreset, agentDir,
     startupContext: (ctx: ExtensionCommandContext, preset?: Preset) => startupContext(pi, ctx, agentDir, preset, sources()),
     get showingSnapshot() { return showSnapshot && !!snapshot; },
     hideSnapshot() { showSnapshot = false; },
