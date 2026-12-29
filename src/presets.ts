@@ -318,7 +318,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
           note: info?.overrides ?? "Independent", updates: info?.pending.length,
         },
         launchTools: p.launchTools?.join(", "), override: overridden.size ? {} : undefined, enterLabel: bundled ? "create linked copy" : i ? "edit preset" : "open startup",
-        hint: bundled ? "Read-only template. Your copy follows updates except for settings you override."
+        hint: p.launchTools && !info?.pending.length ? `Estimated with this preset's launch tools: ${launchToolsValue(p)}.` : bundled ? "Read-only template. Your copy follows updates except for settings you override."
           : info?.pending.length ? "Instruction updates held back. Press a → Review updates."
           : info?.local.link.overrides.length ? "Press a → Reset to inherited to remove an override." : !i ? "Default applies to models without a preset assignment." : p.models.length ? "Assigned to: " + p.models.join(", ") : "No model assignments.",
         chars, value: (i ? (delta > 0 ? "+" : "") + delta + (percent === undefined ? " tok" : "%") : "base") + (error ? " ⚠" : ""),

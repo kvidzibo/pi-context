@@ -150,13 +150,14 @@ export function renderList(list: List): { lines: string[]; height: number; split
 
   function presetLabel(item: Row["item"], name: string, room: number) {
     const preset = item.preset;
-    const launch = item.launchTools ? muted(" · tools: " + item.launchTools) : "";
+    const launch = item.launchTools ? muted(" · " + item.launchTools) : "";
     if (preset === "template") {
       const action = "  + Create copy";
       const size = visibleWidth(name);
-      if (size + action.length > room) return name;
-      const line = name + spaces(Math.min(room - action.length, 20) - size) + accent(action);
-      return visibleWidth(line + launch) <= room ? line + launch : line;
+      const extra = visibleWidth(launch);
+      // Enter still offers the copy. Nothing else in the row explains its estimate.
+      if (size + action.length + extra > room) return size + extra <= room ? name + launch : name;
+      return name + spaces(Math.min(room - action.length - extra, 20) - size) + accent(action) + launch;
     }
     if (!preset) return name;
     const tight = left < 64;
@@ -229,7 +230,7 @@ export function renderList(list: List): { lines: string[]; height: number; split
         // Leave room for a linked name, compact update count and active check.
         const pending = item.preset !== "template" && item.preset.updates;
         const budget = width - (pending ? 16 : 11);
-        let badge = left >= 94 ? "Tool override  " : "Tool edit ";
+        let badge = left >= 94 && !item.launchTools ? "Tool override  " : "Tool edit ";
         if (item.chars !== undefined && visibleWidth(badge + value) > budget) value = tokens(item.chars);
         if (pending && visibleWidth(badge + value) > budget) badge = "Tool ";
         value = good(badge) + value;
