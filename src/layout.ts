@@ -160,8 +160,8 @@ export function renderList(list: List): { lines: string[]; height: number; split
   if (!compact) header.push("");
 
   function presetName(item: Row["item"], name: string, room: number) {
-    const preset = item.preset;
-    if (!preset || preset === "template") return fit(name, room);
+    const preset = item.preset!;
+    if (preset === "template") return fit(name, room);
     const branch = preset.branch ? muted((left < 64 ? "" : "  ") + preset.branch + "─ ") : "";
     const available = room - visibleWidth(branch);
     const count = preset.updates;
@@ -175,7 +175,7 @@ export function renderList(list: List): { lines: string[]; height: number; split
   }
 
   const pad = (s: string, width: number) => s + spaces(width - visibleWidth(s));
-  const purposeOf = ({ preset, purpose }: Row["item"]) => terminalSafe((preset === "template" ? purpose : preset?.note) ?? "");
+  const purposeOf = ({ preset, purpose }: Row["item"]) => terminalSafe((preset === "template" ? purpose : preset!.note) ?? "");
   const presets = tab === "Presets" ? rows.map(row => row.item).filter(item => item.preset) : [];
   const widest = (values: string[]) => Math.max(0, ...values.map(visibleWidth));
   // Every row shares these widths, so purposes and launch tools line up.
@@ -297,7 +297,7 @@ export function renderList(list: List): { lines: string[]; height: number; split
   }
   const enter = current?.children?.length ? expanded.has(current.id) ? "collapse" : "expand"
     : current?.enter ? current.enterLabel ?? "change" : current ? "read" : undefined;
-  const back = panel.back ? panel.backLabel ?? "presets" : "close";
+  const back = panel.back ? "presets" : "close";
   if (panel.reset) {
     shortcuts(["↑↓", "move"], ["Space", "toggle"], ["r", "restore defaults"], ["Ctrl+S", panel.save && "save preset"], ["Tab", "section"], ["Esc", back]);
   } else {

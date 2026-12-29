@@ -461,8 +461,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         if (key) await assign(key);
       } });
     items[firstModel].section = ["Model assignments", "Preset"];
-    return { title: "Active preset  " + active, summary: current || "This project", items, actions: id => manage(catalog, id),
-      save: dirty() ? save : undefined };
+    return { title: "Active preset  " + active, summary: current || "This project", items, actions: id => manage(catalog, id) };
   }
   return {
     overview, discard, folds,
@@ -475,21 +474,15 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       if (nav.tab === "Presets" || nav.tab === "Live" || (nav.tab === "Startup" && controls.showingSnapshot && !draft)) {
         panel.banner = [panel.banner, firstRequestUsage(ctx.sessionManager.getBranch())].filter(Boolean).join("\n");
       }
-      if (nav.tab === "Presets") return;
-      const back = () => { nav.tab = "Presets"; };
-      if (isUtility(nav.tab)) {
+      if (nav.tab !== "Presets") panel.back = () => { nav.tab = "Presets"; };
+      if (nav.tab === "Presets" || isUtility(nav.tab)) {
         if (dirty()) {
           panel.draft = draft!.name;
           panel.save = save;
         }
-        panel.back = back;
         return;
       }
-      if (nav.tab === "Startup" && controls.showingSnapshot && !draft) {
-        panel.back = controls.hideSnapshot;
-        panel.backLabel = "Default";
-        return;
-      }
+      if (nav.tab === "Startup" && controls.showingSnapshot && !draft) return;
       if (draft) {
         panel.title = "Editing preset  " + draft.name;
         panel.unsaved = dirty();
@@ -532,7 +525,6 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         if (history.length) panel.undo = undo;
       }
       if (!draft && nav.tab === "Startup") panel.saveLabel = "save as preset";
-      panel.back = back;
     },
   };
 }

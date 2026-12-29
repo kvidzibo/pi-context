@@ -617,7 +617,7 @@ test("Default startup stays read-only across legacy sessions, snapshots, forced 
   assert.match(screens, /a snapshot/);
   const snapshot = app.menus.find(menu => menu.includes("Captured snapshot"))!;
   assert.match(snapshot, /a Default/);
-  assert.match(snapshot, /Esc Default/);
+  assert.match(snapshot, /Esc presets/);
   assert.doesNotMatch(snapshot, /Ctrl\+S/);
   assert.doesNotMatch(screens, /Space exclude|Save exclusions|Excluded/);
   assert.deepEqual((await loadPreferences(join(dir, "context-settings.json"))).presets, [
@@ -3041,7 +3041,7 @@ test("every tab shows the unsaved draft and Esc returns to Presets", async t => 
   app.previewKeys(...newPresetKeys, escape, back, escape, back, back, escape, back, back, back, escape);
   await app.command();
   for (const tab of ["Settings", "Live", "Capture"]) {
-    const view = app.menus.find((menu, i) => menu.includes(`[${tab}]`) && /\[Presets\][\s\S]*Save draft · Mine[\s\S]*Esc close/.test(app.menus[i + 1] ?? ""));
+    const view = app.menus.find((menu, i) => menu.includes(`[${tab}]`) && /\[Presets\][\s\S]*● Mine unsaved[\s\S]*Save draft · Mine[\s\S]*Esc close/.test(app.menus[i + 1] ?? ""));
     assert.match(view ?? "", /● Mine unsaved[\s\S]*Ctrl\+S save preset[\s\S]*Esc presets/, tab);
   }
 

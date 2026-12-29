@@ -76,7 +76,6 @@ export interface Panel {
   draft?: string;
   actionsLabel?: string;
   saveLabel?: string;
-  backLabel?: string;
   expanded?: Set<string>;
   onExpand?: () => void;
   actions?: (id?: string) => void | Promise<void>;
