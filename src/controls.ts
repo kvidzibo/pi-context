@@ -15,7 +15,7 @@ import { real, currentLoadout } from "./reload.ts";
 import { loadToggles } from "./toggle.ts";
 import { modelKey, projectedStartup, projectionBase, startupContext, type SessionSources } from "./projection.ts";
 import { modelRules, currentProfile, replacementSource } from "./models.ts";
-import type { Profile } from "./profile.ts";
+import { reason, type Profile } from "./profile.ts";
 import { renderBreakdown, startupCosts, type Breakdown } from "./breakdown.ts";
 import { contextSources } from "./sources.ts";
 import { startupPanel } from "./tree.ts";
@@ -73,7 +73,8 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   let forcedOriginal: string | undefined;
   let historySource: Source | undefined;
   const persist = () => pi.appendEntry(STATE, { expanded: [...expanded] });
-  const warn = (ctx: ExtensionContext, error: unknown) => ctx.ui.notify(terminalSafe(String(error)), "error");
+  // Pi adds its own "Error: " prefix.
+  const warn = (ctx: ExtensionContext, error: unknown) => ctx.ui.notify(terminalSafe(reason(error)), "error");
 
   const notified = new Set<string>();
   async function readSettings(ctx: ExtensionContext) {

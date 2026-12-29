@@ -12,6 +12,7 @@ import { hiddenTools } from "./codemode-only.ts";
 import { livePanel } from "./live.ts";
 import { presetEditor } from "./presets.ts";
 import { modelPanel } from "./models.ts";
+import { reason } from "./profile.ts";
 import { preview, type Navigation, type Panel } from "./preview.ts";
 import { captureBar } from "./bar.ts";
 import { openDirectory } from "./open-directory.ts";
@@ -74,7 +75,7 @@ export default function contextInspector(pi: ExtensionAPI) {
       const settings = SettingsManager.create(ctx.cwd, getAgentDir(), { projectTrusted: ctx.isProjectTrusted() });
       return openDirectory(editor, directory, ctx.cwd, settings.getShellPath());
     }).catch((error: unknown) => {
-      if (current === session) ctx.ui.notify(terminalSafe(`Could not open the output directory: ${error instanceof Error ? error.message : error}`), "error");
+      if (current === session) ctx.ui.notify(terminalSafe(`Could not open the output directory: ${reason(error)}`), "error");
     });
   }
   async function prepareDirectory(path: string, cwd: string) {
@@ -93,7 +94,7 @@ export default function contextInspector(pi: ExtensionAPI) {
       counter.saved++;
       redrawBar?.();
     } catch (error) {
-      ctx.ui.notify(terminalSafe(`Could not save ${output} context request: ${error instanceof Error ? error.message : error}`), "error");
+      ctx.ui.notify(terminalSafe(`Could not save ${output} context request: ${reason(error)}`), "error");
     }
   }
   // Providers that expose no request payload never fire before_provider_request.
@@ -213,10 +214,10 @@ export default function contextInspector(pi: ExtensionAPI) {
       try {
         if (exporting) {
           try { await exportStartup(ctx, exporting[1]); }
-          catch (error) { ctx.ui.notify(terminalSafe("Could not export context: " + error), "error"); }
+          catch (error) { ctx.ui.notify(terminalSafe("Could not export context: " + reason(error)), "error"); }
           return;
         }
-        try { await controls.refresh(ctx); } catch (error) { ctx.ui.notify(terminalSafe(String(error)), "error"); }
+        try { await controls.refresh(ctx); } catch (error) { ctx.ui.notify(terminalSafe(reason(error)), "error"); }
         const nav: Navigation = { tab: target ? "Live" : "Presets", selected: {} };
         const expanded = new Set<string>();
         const instructionFolds = new Set<string>();
@@ -237,7 +238,7 @@ export default function contextInspector(pi: ExtensionAPI) {
             const action = await preview(ctx, nav, panel);
             if (!action) { if (await editor.discard()) return; continue; }
             try { await action(); }
-            catch (error) { ctx.ui.notify(terminalSafe(String(error)), "error"); }
+            catch (error) { ctx.ui.notify(terminalSafe(reason(error)), "error"); }
           } finally {
             refreshCapture = undefined;
           }

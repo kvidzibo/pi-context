@@ -95,7 +95,15 @@ function loadGroup(label: string) {
   return { id, label, path, rules: parseBundledRules(readFileSync(path, "utf8"), id, path) };
 }
 
-export const bundleIds = ["minimal", "worker", "reviewer", "light-worker", "manager"];
+/** Purposes by bundle ID, in menu order. Keep them short enough to fit beside the name. */
+export const bundlePurposes: Record<string, string> = {
+  minimal: "Coding and auto PRs",
+  worker: "Delegated coding",
+  reviewer: "Code reviews",
+  "light-worker": "Research and tests",
+  manager: "Queue and merge PRs",
+};
+export const bundleIds = Object.keys(bundlePurposes);
 
 // A package update can add a rule and enable it in a preset. Snapshot both
 // together, even if a local preset needs the rule library before the catalog.

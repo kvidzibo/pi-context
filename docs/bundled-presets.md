@@ -31,7 +31,7 @@ Use a dedicated named copy on launch and resume, not a model assignment shared w
 
 After updating Pi Context, run `/reload` to pick up bundled presets and their rules together in the current session. Saved assignments and updated bundled presets and rules take effect on the next agent launch without a reload. If the session’s loaded code can’t read the updated files, the launch stops before starting a child and asks for `/reload`. A child whose resolved preset still differs is rejected; reload the parent and retry. To keep a rule off across wording changes, disable it in **Instructions** rather than excluding its exact text in **Startup**.
 
-Bundles are read-only templates, not assignable presets. **Enter** on **+ Create copy** starts a linked draft. Review the instructions before confirming. Press **a** for these actions:
+Bundles are read-only templates, not assignable presets. The list shows what each one is for. **Enter** on a bundle starts a linked draft. Review the instructions before confirming. Press **a** for these actions:
 
 - **View** opens the template without creating a copy.
 - **Customize** starts the same linked draft as **Enter**. Name it, edit it, press **Ctrl+S** and assign it to a model. For example, changing the Codemode limit and disabling one rule leaves all other settings, including new rules, linked to Minimal.

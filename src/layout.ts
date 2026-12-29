@@ -152,12 +152,12 @@ export function renderList(list: List): { lines: string[]; height: number; split
     const preset = item.preset;
     const launch = item.launchTools ? muted(" · " + item.launchTools) : "";
     if (preset === "template") {
-      const action = "  + Create copy";
+      const purpose = muted("  " + terminalSafe(item.purpose ?? ""));
       const size = visibleWidth(name);
-      const extra = visibleWidth(launch);
-      // Enter still offers the copy. Nothing else in the row explains its estimate.
-      if (size + action.length + extra > room) return size + extra <= room ? name + launch : name;
-      return name + spaces(Math.min(room - action.length - extra, 20) - size) + accent(action) + launch;
+      const extra = visibleWidth(purpose + launch);
+      // The hint repeats the purpose. Nothing else in the row explains its estimate.
+      if (size + extra > room) return size + visibleWidth(launch) <= room ? name + launch : name;
+      return name + spaces(Math.min(room - extra, 22) - size) + purpose + launch;
     }
     if (!preset) return name;
     const tight = left < 64;

@@ -954,14 +954,14 @@ test("legacy Minimal assignments use a distinct linked copy and migrate only on 
   const start = rows.findIndex(line => line.includes("Bundled · Minimal"));
   assert.match(rows[start - 2], /Default.*base/);
   assert.match(rows[start - 1], /minimal +· Independent/);
-  assert.match(rows[start], /Bundled · Minimal +\+ Create copy/);
+  assert.match(rows[start], /Bundled · Minimal +Coding and auto PRs/);
   assert.match(rows[start + 1], /├─ alt · 0 overrides/);
   assert.match(rows[start + 2], /└─ minimal \(2\) · 0 overrides +✓ Active/);
-  assert.match(rows[start + 3], /Bundled · Worker +\+ Create copy/);
-  assert.match(rows[start + 4], /Bundled · Reviewer +\+ Create copy/);
+  assert.match(rows[start + 3], /Bundled · Worker +Delegated coding/);
+  assert.match(rows[start + 4], /Bundled · Reviewer +Code reviews/);
   assert.match(rows[start + 5], /└─ reviewer · 0 overrides/);
-  assert.match(rows[start + 6], /Bundled · Light Worker +\+ Create copy · read, bash/);
-  assert.match(rows[start + 7], /Bundled · Manager +\+ Create copy/);
+  assert.match(rows[start + 6], /Bundled · Light Worker +(Research and tests )?· read, bash/);
+  assert.match(rows[start + 7], /Bundled · Manager +Queue and merge PRs · read, bash/);
   assert.doesNotMatch(app.menus[0], /pi-helper|pi-review|\/agent\//);
   assert.equal(await readFile(path, "utf8"), original);
   const resumed = setup(dir);
@@ -2883,4 +2883,67 @@ test("the capture bar stops capture or opens the directory with the saved editor
   const settings = join(agentDir, "context-settings.json");
   await writeFile(settings, JSON.stringify({ version: 1, disabled: [{ source: "s", text: "t", occurrence: 0, count: 1 }], editor: "" }));
   assert.deepEqual(await loadPreferences(settings), { version: 1, disabled: [{ source: "s", text: "t", occurrence: 0, count: 1 }] }, "an unusable editor does not discard exclusions");
+});
+
+test("copies suggest a free name, start without New rules, still confirm automation and offer the current model", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-copy-flow-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const app = setup(dir);
+  await app.emit("session_start");
+  const prompts: string[] = [], titles: string[] = [];
+  let answer = "Assign";
+  app.ctx.ui.input = async title => { titles.push(title); return ""; };
+  app.ctx.ui.select = async (prompt, choices) => {
+    prompts.push(prompt);
+    if (choices.includes("Assign")) return answer;
+    return choices.includes("Enable automation") ? "Cancel" : "Customize";
+  };
+  const down = "\x1b[B", save = "\x13";
+  app.previewKeys(down, "\r", "\t", save);
+  await app.command();
+  assert.match(titles[0], /Leave blank for Minimal$/);
+  assert.match(prompts.at(-1)!, /^Assign Minimal to test\/model\?\nCurrent: Default/);
+  const editing = app.menus.filter(menu => menu.includes("[Instructions]"));
+  assert.ok(editing.length);
+  assert.doesNotMatch(editing.join("\n"), /\d new\b/);
+  assert.deepEqual((await loadPreferences(path)).presets!.map(p => [p.name, p.models]), [["Minimal", ["test/model"]]]);
+  assert.equal(app.notices.at(-1), "Assigned Minimal to test/model.");
+
+  // Worker has no Git automation, so turning a known rule on must still ask.
+  answer = "Not now";
+  const copy = setup(dir);
+  await copy.emit("session_start");
+  copy.ctx.ui.input = async title => { titles.push(title); return ""; };
+  copy.ctx.ui.select = app.ctx.ui.select;
+  const { groups } = instructionLibrary();
+  const git = groups.findIndex(group => group.id === "git");
+  const versioning = groups[git].rules.findIndex(rule => rule.id === "git/versioning");
+  // The active Minimal copy starts selected; the Worker template is the next row.
+  copy.previewKeys(down, "\r", "\t", ...Array(git).fill(down), "\r", ...Array(versioning + 1).fill(down), " ", " ", " ", save);
+  await copy.command();
+  assert.ok(prompts.some(prompt => prompt.startsWith("Enable automatic Git actions in Worker?")));
+  const [, worker] = (await loadPreferences(path)).presets!;
+  assert.deepEqual([worker.name, worker.models], ["Worker", []]);
+
+  copy.ctx.ui.select = async (_, choices) => choices.includes("Duplicate") ? "Duplicate" : "Discard changes";
+  copy.previewKeys("a");
+  await copy.command();
+  assert.match(titles.at(-1)!, /Leave blank for Minimal \(2\)$/);
+});
+
+test("invalid preset warnings name the entry and leave the Error: prefix to Pi", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-invalid-preset-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const good = { name: "Good", models: [], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  for (const [bad, expected] of [
+    [{ ...good, name: "Broken", rules: 1 }, 'Invalid preset "Broken" (#2)'],
+    [{ ...good, name: "good" }, 'Invalid preset "good" (#2)'],
+    [null, "Invalid preset (#2)"],
+  ] as const) {
+    await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [good, bad] }));
+    const app = setup(dir);
+    await app.emit("session_start");
+    assert.equal(app.notices[0], expected + " in " + join(dir, "context-settings.json") + ". Using Default until repaired.");
+  }
 });

@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { globalProfile, selectedRules } from "./instructions.ts";
+import { bundlePurposes, globalProfile, instructionLibrary, selectedRules } from "./instructions.ts";
 import { localPresets, presetNames, type Catalog } from "./catalog.ts";
-import { exportPreset } from "./bundles.ts";
+import { exportPreset, uniqueName } from "./bundles.ts";
 import { automation, customize, editedLink, linkedSettings, overrideLabel, resolveLink } from "./links.ts";
 import { startupDelta, type startupControls } from "./controls.ts";
 import { chooseModel } from "./model-picker.ts";
@@ -67,16 +67,20 @@ function assignmentName(presets: Preset[], key: string) {
   return presets.find(p => p.models.includes(key))?.name ?? "Default";
 }
 
-async function pickAssignment(ctx: ExtensionCommandContext, key: string, catalog: Catalog) {
-  const { presets } = catalog;
-  const assigned = assignmentName(presets, key);
-  const choices = presetNames(localPresets(catalog));
-  const name = await ctx.ui.select(`Assign preset to ${terminalSafe(key)}\nCurrent: ${terminalSafe(assigned)}   ·   Create copies in /pi-context → Presets`,
-    [assigned, ...choices.filter(option => option !== assigned)]);
-  if (!name || name === assigned) return;
-  if (!choices.includes(name)) throw new Error("Unknown preset selection.");
+function assigned(presets: Preset[], name: string, key: string) {
   return presets.map(p => ({ ...p, models: p.name === name ?
     [...new Set([...p.models, key])] : p.models.filter(m => m !== key) }));
+}
+
+async function pickAssignment(ctx: ExtensionCommandContext, key: string, catalog: Catalog) {
+  const { presets } = catalog;
+  const previous = assignmentName(presets, key);
+  const choices = presetNames(localPresets(catalog));
+  const name = await ctx.ui.select(`Assign preset to ${terminalSafe(key)}\nCurrent: ${terminalSafe(previous)}   ·   Create copies in /pi-context → Presets`,
+    [previous, ...choices.filter(option => option !== previous)]);
+  if (!name || name === previous) return;
+  if (!choices.includes(name)) throw new Error("Unknown preset selection.");
+  return assigned(presets, name, key);
 }
 
 export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, controls: Controls, nav: Navigation, finish: () => void) {
@@ -96,9 +100,13 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
   const resume = (catalog: Catalog, p?: Preset) => p?.name === draft?.name && (catalog === draftCatalog || dirty());
   const discard = async () => !dirty() || await confirmAction(ctx,
     `Discard changes to ${draft!.name}?\nThe saved settings will not change.`, "Discard changes", "Keep editing");
-  async function askName(catalog: Catalog, title: string) {
-    const name = (await ctx.ui.input(title + "\nChoose a unique name other than Default."))?.trim();
-    if (name === undefined) return;
+  async function askName(catalog: Catalog, title: string, source?: Preset) {
+    const suggestion = source && uniqueName(source.name.replace(/^Bundled · /, "").replace(/\s+\(\d+\)$/, ""),
+      new Set(["default", ...catalog.presets.map(p => p.name.toLowerCase())]));
+    const input = await ctx.ui.input(title + "\nChoose a unique name other than Default." +
+      (suggestion ? `\nLeave blank for ${suggestion}` : ""));
+    if (input === undefined) return;
+    const name = input.trim() || suggestion;
     if (!validName(name) || catalog.presets.some(p => p.name.toLowerCase() === name.toLowerCase())) {
       throw new Error("Enter a unique name other than Default.");
     }
@@ -109,13 +117,17 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     if (copy && preset && catalog.bundles.has(preset.name) && !await confirmBundle(ctx, preset, copy)) return;
     if (!copy && resume(catalog, preset)) { nav.tab = "Startup"; return; }
     const name = copy ? await askName(catalog, preset ? `${copy} ${preset.name} · ${linked ? "name your linked copy" : "assignments stay with the original"}`
-      : "New preset · start from Default") : undefined;
+      : "New preset · start from Default", preset) : undefined;
     if ((copy && !name) || !await discard()) return;
     if (name && linked && preset) draft = customize(preset, catalog.bundles.get(preset.name)!, name);
     else if (name) {
       draft = { ...structuredClone(preset ?? defaultPreset()), name, models: [] };
       delete draft.link;
     } else draft = structuredClone(preset);
+    // The copy's author sees today's rules, so only later additions are New.
+    if (copy && preset && draft) {
+      draft.knownBundledRules = [...new Set([...draft.knownBundledRules ?? [], ...instructionLibrary().rules.map(rule => rule.id)])];
+    }
     draftCatalog = catalog;
     folds.clear();
     nav.tab = "Startup";
@@ -137,7 +149,15 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     draft = structuredClone(next);
     nav.tab = "Presets";
     nav.selected.Presets = "preset:" + name;
-    ctx.ui.notify("Saved " + name + (next.models.length ? "." : ". Assign it to a model or select it in a launcher."), "info");
+    const offer = !previous && current;
+    ctx.ui.notify("Saved " + name + (next.models.length || offer ? "." : ". Assign it to a model or select it in a launcher."), "info");
+    if (!offer) return;
+    const catalog = draftCatalog;
+    if (!await confirmAction(ctx, `Assign ${name} to ${terminalSafe(current)}?\nCurrent: ${terminalSafe(assignmentName(catalog.presets, current))}\n` +
+      "You can also do this later under Model assignments or select the preset in a launcher.", "Assign", "Not now")) return;
+    draftCatalog = await controls.commit(ctx, assigned(catalog.presets, name, current), catalog);
+    draft = structuredClone(saved());
+    ctx.ui.notify(`Assigned ${name} to ${terminalSafe(current)}.`, "info");
   }
   async function assign(key: string) {
     if (dirty()) throw new Error("Save or discard the draft before assigning a preset.");
@@ -294,6 +314,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     list.forEach((p, i) => {
       const { chars, error, instructions, declarations, messages, overridden } = estimates[i];
       const bundled = isBundled(p);
+      const purpose = bundled ? bundlePurposes[catalog.bundles.get(p.name)!] : undefined;
       const info = linkInfo(catalog, p);
       const { difference, percent } = startupDelta(chars, estimates[0].chars);
       const delta = percent ?? difference;
@@ -318,7 +339,9 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
           note: info?.overrides ?? "Independent", updates: info?.pending.length,
         },
         launchTools: p.launchTools?.join(", "), override: overridden.size ? {} : undefined, enterLabel: bundled ? "create linked copy" : i ? "edit preset" : "open startup",
-        hint: p.launchTools && !info?.pending.length ? `Estimated with this preset's launch tools: ${launchToolsValue(p)}.` : bundled ? "Read-only template. Your copy follows updates except for settings you override."
+        purpose,
+        hint: bundled ? `${purpose}. ${p.launchTools ? `Estimated with launch tools: ${launchToolsValue(p)}. ` : ""}Read-only template: your copy follows updates except for settings you override.`
+          : p.launchTools && !info?.pending.length ? `Estimated with this preset's launch tools: ${launchToolsValue(p)}.`
           : info?.pending.length ? "Instruction updates held back. Press a → Review updates."
           : info?.local.link.overrides.length ? "Press a → Reset to inherited to remove an override." : !i ? "Default applies to models without a preset assignment." : p.models.length ? "Assigned to: " + p.models.join(", ") : "No model assignments.",
         chars, value: (i ? (delta > 0 ? "+" : "") + delta + (percent === undefined ? " tok" : "%") : "base") + (error ? " ⚠" : ""),
@@ -329,8 +352,8 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     items[firstPreset].section = ["Presets", "≈ Startup tokens  vs base"];
     items.push({ id: "new", enterLabel: "create", badge: "action", label: "+ New preset", source: "Start from Default", raw: "Edit Startup, Instructions and Extensions, then Ctrl+S to save.", enter: () => edit(catalog, undefined, "Duplicate") });
     const firstModel = items.length;
-    const assigned = presets.flatMap(p => p.models);
-    for (const key of new Set([current, ...assigned].filter(Boolean))) {
+    const assignedModels = presets.flatMap(p => p.models);
+    for (const key of new Set([current, ...assignedModels].filter(Boolean))) {
       const name = assignmentName(presets, key);
       items.push({ id: "model:" + key, label: key, value: name, badge: key === current ? "current" : undefined,
         enterLabel: "assign", hint: "Choose a saved preset or Default. The assignment saves immediately.",
