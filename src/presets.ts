@@ -475,7 +475,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         const { chars, overridden } = await controls.estimate(ctx, draft);
         panel.summary = "≈ " + tokens(chars) + " startup tokens" + (draft.launchTools ? " with launch tools" : "");
         // Toggling a rule here can bring back a Rules group excluded in Startup.
-        panel.warning = (await controls.panel(ctx, finish, draft, new Set())).warning;
+        panel.warning = (await controls.panel(ctx, finish, draft, folds)).warning;
         // Extensions shows live registration sizes, not projected preset costs.
         if (nav.tab === "Extensions" && overridden.size) {
           for (const group of panel.items) {

@@ -38,7 +38,7 @@ function restoreMatches(disabled: Exclusion[], value: Exclusion) {
 // Exact exclusions stop matching when their source changes. Pair each one with
 // the branch it used to cover, but only where identity is certain: a tool, or a
 // whole section or file that occurs once. Anything inside them can be unrelated.
-function changedExclusions(roots: Branch[], disabled: Exclusion[], shipped?: Set<string>) {
+function changedExclusions(roots: Branch[], disabled: Exclusion[], ignored: (key: string) => boolean) {
   const nodes = flatten(roots);
   const live = new Set(nodes.map(node => matchKey(node.exclusion)));
   const identity = ({ source, text, count }: Exclusion) => {
@@ -49,9 +49,8 @@ function changedExclusions(roots: Branch[], disabled: Exclusion[], shipped?: Set
   const changed = new Map<Branch, Exclusion[]>();
   for (const entry of disabled) {
     const key = matchKey(entry);
-    // Bundled presets deliberately list text for other models and tool sets.
     const id = identity(entry);
-    if (!id || live.has(key) || shipped?.has(key)) continue;
+    if (!id || live.has(key) || ignored(key)) continue;
     const [node, ...others] = nodes.filter(node => identity(node.exclusion) === id);
     if (node && !others.length) changed.set(node, [...changed.get(node) ?? [], entry]);
   }
@@ -63,6 +62,10 @@ function changedExclusions(roots: Branch[], disabled: Exclusion[], shipped?: Set
 export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclusion[] | undefined, expanded: Set<string>,
   save: (changed: boolean) => void, captured: boolean, replacement?: { original: string; path: string }, preset?: Preset, sources?: Sources,
   shipped?: Set<string>): Panel {
+  // Bundled presets deliberately list text for other models and tool sets.
+  // A deliberate restore is remembered with the draft's folds, never by deleting
+  // the older exclusion: it may belong to another project or tool provider.
+  const restored = (key: string) => "restored:" + key;
   const owners = startupSources(roots, sources);
   const contributions = new Map<Owner, Item[]>();
   function collect(owner: Owner, item: Item) {
@@ -71,14 +74,13 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
     contributions.set(owner, entries);
   }
   const off = new Set(disabled?.map(matchKey));
-  const changed = changedExclusions(roots, disabled ?? [], shipped);
+  const changed = changedExclusions(roots, disabled ?? [], key => !!shipped?.has(key) || expanded.has(restored(key)));
   const sentAgain: { label: string; chars: number }[] = [];
   // Rows moved to their extension still return with the text around them.
   const moved = new Map<Item, number>();
   function restore(disabled: Exclusion[], node: Branch) {
     if (!restoreMatches(disabled, node.exclusion)) return false;
-    // Otherwise an older version of this exclusion would warn about a deliberate restore.
-    for (const entry of changed.get(node) ?? []) restoreMatches(disabled, entry);
+    for (const entry of changed.get(node) ?? []) expanded.add(restored(matchKey(entry)));
     return true;
   }
   const byName = new Map(tools.map(tool => [tool.name, tool]));

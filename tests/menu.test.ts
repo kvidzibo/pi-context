@@ -1756,6 +1756,17 @@ test("a rule change that breaks an exclusion warns, and undo restores it", async
   // Turn on the first rule, look at Startup, then undo from there.
   app.previewKeys("\t", "\t", "\r", down, " ", "\x1b[Z", "z", "\x1b", "\x1b");
   await app.command();
+  const again = setup(dir);
+  again.ctx.getSystemPrompt = () => system;
+  await again.emit("session_start");
+  // Exclude the changed Rules, restore them, then save.
+  again.previewKeys("\t", "\t", "\r", down, " ", "\x1b[Z", down, down, " ", " ", "\x13");
+  await again.command();
+  assert.match(again.menus.find(screen => /› +▸ Rules +━/.test(screen))!, /≈ 30 tokens/);
+  assert.ok(again.menus.filter(screen => /› +▸ Rules +━/.test(screen)).every(screen => !screen.includes("no longer applies")));
+  const [kept] = (await loadPreferences(path)).presets!;
+  assert.ok("disabled" in kept);
+  assert.deepEqual(kept.disabled, disabled, "restoring keeps the older exclusion");
   const warned = app.menus.filter(screen => /Exclusion no longer applies: Rules changed, ≈ \d+ tokens sent again/.test(screen));
   assert.ok(warned.some(screen => screen.includes("[Instructions]") && /1 rule turned on\./.test(screen) && /z undo/.test(screen)));
   assert.ok(warned.some(screen => screen.includes("[Startup]") && /Rules +⚠ Sent again/.test(screen)));
@@ -1790,6 +1801,32 @@ test("a preset can be used from its row, and later saves offer one reload per ex
   assert.deepEqual(prompts.filter(prompt => prompt.startsWith("Reload")),
     ["Reload to apply extension changes from Lean?\nNewly excluded: probe\nCapture resets in this session. Your conversation stays."]);
   assert.match(app.menus.at(-1)!, /Apply extension changes +Reload required/);
+});
+
+test("an offered reload asks again if the active preset's extensions change while the prompt is open", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-reload-offer-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const write = (name: string, models: string[]) => writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [
+    { name: "Lean", models, agents: "auto", rules: "auto", disabled: [], disabledExtensions: [join(dir, name)] }] }));
+  await write("first.ts", []);
+  const app = setup(dir);
+  await app.emit("session_start");
+  const prompts: string[] = [];
+  app.ctx.ui.select = async (prompt: string, choices: string[]) => {
+    prompts.push(prompt.split("\n")[1]);
+    if (prompts.length === 1) {
+      await write("second.ts", ["test/model"]);
+      await app.emit("model_select");
+    }
+    return choices[0];
+  };
+  const reloaded: number[] = [];
+  app.ctx.reload = async () => { reloaded.push(prompts.length); };
+  app.previewKeys("\x1b[H", "\x1b[B", "u");
+  await app.command();
+  assert.deepEqual(prompts, ["Newly excluded: first", "Newly excluded: second"]);
+  assert.deepEqual(reloaded, [2]);
 });
 
 test("the reload warning remains when returning to Default clears the preset delta", async t => {
