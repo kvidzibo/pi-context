@@ -34,11 +34,14 @@ export function overrideCompaction(pi: ExtensionAPI, limit: () => number | undef
   const manager = settingsManager(pi);
   if (typeof manager?.getCompactionSettings !== "function") return;
   const original = manager.getCompactionSettings;
+  let disposed = false;
   // Pi passes the full model, but types only its key.
   const override: typeof original = (model?: { provider: string; id: string; contextWindow?: number }) =>
-    limited(original.call(manager, model), model?.contextWindow, limit());
+    limited(original.call(manager, model), model?.contextWindow, disposed ? undefined : limit());
   manager.getCompactionSettings = override;
   return () => {
+    // A later wrapper on a shared manager may still call this one.
+    disposed = true;
     if (manager.getCompactionSettings === override) manager.getCompactionSettings = original;
   };
 }
@@ -55,8 +58,8 @@ export function compactAtItem(ctx: ExtensionCommandContext, p: Preset): Item {
       const input = (await ctx.ui.input(`Compact at · ${value}\n${hint}\nLeave blank for Pi's setting.`, "e.g. 200k"))?.trim();
       if (input === undefined) return;
       if (!input) { delete p.compactAt; return; }
-      const [, digits, k] = /^(\d+)(k?)$/i.exec(input.replaceAll(",", "")) ?? [];
-      const limit = Number(digits) * (k ? 1000 : 1);
+      const [, digits, k] = /^(\d+|\d{1,3}(?:,\d{3})+)(k?)$/i.exec(input) ?? [];
+      const limit = Number(digits?.replaceAll(",", "")) * (k ? 1000 : 1);
       if (!validCompactAt(limit)) throw new Error(`Enter at least ${minCompactAt.toLocaleString("en-US")} tokens, e.g. 200k.`);
       p.compactAt = limit;
     },
