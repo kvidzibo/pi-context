@@ -286,7 +286,10 @@ async function readStored(path: string): Promise<Stored> {
     if (hasCode(error, "ENOENT")) return { version: 1, disabled: [] };
     throw error;
   }
-  const value: unknown = JSON.parse(text);
+  let value: unknown;
+  // Parse errors can quote the file, which holds excluded and rewritten text.
+  try { value = JSON.parse(text); }
+  catch { throw new SyntaxError(`Invalid JSON in ${path}`); }
   if (
     typeof value !== "object" || value === null ||
     !("version" in value) || value.version !== 1 ||
