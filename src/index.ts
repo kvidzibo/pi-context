@@ -8,6 +8,7 @@ import { extensionsPanel } from "./extensions.ts";
 import { checkPinnedPi, requirePackaged } from "./pinned.ts";
 import { namedPreset, presetNames, readCatalog } from "./catalog.ts";
 import { contextSources } from "./sources.ts";
+import { hiddenTools } from "./codemode-only.ts";
 import { livePanel } from "./live.ts";
 import { presetEditor } from "./presets.ts";
 import { modelPanel } from "./models.ts";
@@ -226,7 +227,8 @@ export default function contextInspector(pi: ExtensionAPI) {
           try {
             const panel = nav.tab === "Presets" ? await editor.overview()
               : nav.tab === "Startup" ? await controls.panel(ctx, finish, editor.draft, editor.draft ? editor.folds : undefined)
-              : nav.tab === "Live" ? livePanel(controls.applyPreset(ctx.sessionManager.buildSessionProjection().messages), ctx.getContextUsage(), nav, contextSources(pi.events), pi.getAllTools())
+              : nav.tab === "Live" ? livePanel(controls.applyPreset(ctx.sessionManager.buildSessionProjection().messages), ctx.getContextUsage(), nav, contextSources(pi.events), pi.getAllTools(),
+                hiddenTools(pi, ctx.model, controls.codemodeOnly))
               : nav.tab === "Instructions" ? await modelPanel(ctx, agentDir, editor.draft, instructionFolds)
               : nav.tab === "Extensions" ? await extensionsPanel(pi, ctx, agentDir, expanded, editor.draft, controls.codemodeOnly)
               : nav.tab === "Settings" ? controls.settings(ctx)

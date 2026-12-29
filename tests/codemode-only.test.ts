@@ -1,17 +1,19 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
 import { createAgentSession, createCodemodeExtension, createEventBus, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager,
   type ExtensionAPI, type ExtensionCommandContext, type InlineExtension } from "@earendil-works/pi-coding-agent";
-import { codemodeOnlyItem, readCodemodeOnly } from "../src/codemode-only.ts";
+import { codemodeOnlyItem, hiddenTools, readCodemodeOnly } from "../src/codemode-only.ts";
 import { extensionsPanel } from "../src/extensions.ts";
 import { defaultPreset, type Preset } from "../src/preferences.ts";
 import { startupContext } from "../src/projection.ts";
 import { readCatalog } from "../src/catalog.ts";
+import { livePanel } from "../src/live.ts";
+import { logDirectory } from "../src/log-files.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -59,11 +61,22 @@ async function offline(t: TestContext) {
     await session.bindExtensions({});
     return {
       session,
+      // Before and after a prompt, Live must match the next request.
+      live: () => livePanel(session.sessionManager.buildSessionProjection().messages, undefined, { tab: "Live", selected: {} },
+        undefined, undefined, hiddenTools(runtime, model, readCodemodeOnly(path))).items.flatMap(item => item.children ?? [])
+        .filter(item => item.label === "Tool declarations").flatMap(item => JSON.parse(item.raw).map((tool: { name: string }) => tool.name)).sort(),
+      logged: async () => {
+        const directory = logDirectory(dir);
+        const entries = await Promise.all((await readdir(directory, { recursive: true })).filter(name => name.endsWith(".json"))
+          .map(async name => JSON.parse(await readFile(join(directory, name), "utf8"))));
+        const { context } = entries.find(entry => entry.session === session.sessionId);
+        return Object.keys(context).filter(part => part.startsWith("tool:")).map(part => part.slice(5)).sort();
+      },
       send: async () => { await session.prompt("Offline test"); return request.messages as any[]; },
-      project: async () => {
+      project: async (launchTools?: string[]) => {
         const { presets } = await readCatalog(path, dir);
         const data = await startupContext({ ...runtime, events }, session.extensionRunner.createCommandContext(),
-          dir, presets.find(p => p.models.includes(key(model))), { codemodeOnly: readCodemodeOnly(path) });
+          dir, presets.find(p => p.models.includes(key(model))), { codemodeOnly: readCodemodeOnly(path), launchTools });
         return data.messages[0];
       },
     };
@@ -87,6 +100,8 @@ test("listed models get codemode only with the preset's short descriptions, and 
     const only = model === listed || mode === "only";
     const names = only ? ["codemode"] : ["bash", "codemode", "edit", "read", "write"];
     assert.deepEqual(system.toolsAdded.map((tool: any) => tool.name).sort(), names);
+    assert.deepEqual(opened.live(), names);
+    assert.deepEqual(await opened.logged(), names);
     assert.equal(text.includes("<codemode>"), only);
     // Minimal's wording reaches the model once, either in the section or in the declaration.
     assert.equal(text.split("Create or overwrite a file, creating parent directories.").length, 2);
@@ -98,6 +113,25 @@ test("listed models get codemode only with the preset's short descriptions, and 
       assert.equal(section(projected.prompt), system.sections.codemode && section(system.sections.codemode));
       assert.equal(projected.prompt.includes("- Use read to examine files"), true);
       assert.equal(projected.prompt.split("- Use read to examine files").length, 2);
+    }
+  }
+});
+
+test("a preset with launch tools is projected as a session started with only those tools", async t => {
+  const { models: [listed, other], path, key, open } = await offline(t);
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], codemodeOnly: [key(listed)], presets: [] }));
+  const all = ["read", "bash", "edit", "write", "codemode"];
+  for (const model of [listed, other]) {
+    const parent = await open(model, "on", [...all, "grep"]);
+    parent.session.setActiveToolsByName(all);
+    for (const launchTools of [["read", "bash"], ["read", "bash", "grep"]]) {
+      const launched = await (await open(model, "on", launchTools)).project();
+      // Pi adds this one line only without search tools. The estimate keeps the session's.
+      const lines = (text: unknown) => (text as string).split("\n").filter(line => !line.startsWith("- Use bash for file operations")).sort();
+      for (const projected of [await parent.project(launchTools), (await parent.send(), await parent.project(launchTools))]) {
+        assert.deepEqual(projected.toolsAdded!.map(tool => tool.name).sort(), launchTools.slice().sort());
+        assert.deepEqual(lines(projected.content), lines(launched.content));
+      }
     }
   }
 });

@@ -3,6 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { createCodemodeExtension, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext, type ToolInfo } from "@earendil-works/pi-coding-agent";
 import { terminalSafe } from "./capture.ts";
 import { localPresets, readCatalog } from "./catalog.ts";
+import { isPiCodemode } from "./codemode.ts";
 import { declarationOverride } from "./descriptions.ts";
 import { saveCodemodeOnly, validModels, type Preset } from "./preferences.ts";
 import type { Item } from "./preview.ts";
@@ -29,6 +30,16 @@ export function isContextCodemode(path: string) {
 /** Whether pi-context's codemode hides direct tools from this model. Unlisted models follow Pi's setting. */
 export function isCodemodeOnly(pi: Partial<Pick<ExtensionAPI, "getSettings">>, model: ExtensionContext["model"], models: string[] = []) {
   return (!!model && models.includes(model.provider + "/" + model.id)) || pi.getSettings?.().codemode?.mode === "only";
+}
+
+/** Tools that codemode only leaves out of requests. Pi filters them after every extension hook, so messages still declare them. */
+export function hiddenTools(pi: Pick<ExtensionAPI, "getActiveTools" | "getAllTools" | "getSettings">, model: ExtensionContext["model"], models: string[]) {
+  const names = new Set(pi.getActiveTools());
+  const active = pi.getAllTools().filter(tool => names.has(tool.name));
+  const codemode = active.find(isPiCodemode);
+  // Only pi-context's codemode knows the listed models. Others follow Pi's setting.
+  if (!codemode || !isCodemodeOnly(pi, model, isContextCodemode(codemode.sourceInfo.path) ? models : [])) return new Set<string>();
+  return new Set(active.filter(tool => tool.exposure === "direct").map(tool => tool.name));
 }
 
 /** Apply a preset to the tools Pi lists in the codemode section, where declaration overrides don't reach. */

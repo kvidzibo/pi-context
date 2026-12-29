@@ -28,6 +28,8 @@ export interface Item {
   section?: [title: string, columns?: string];
   badge?: "active" | "current" | "action" | "warning";
   preset?: "template" | { branch?: "├" | "└"; note: string; updates?: number };
+  /** Named when the estimate uses these tools instead of the session's. */
+  launchTools?: string;
   enterLabel?: string;
   hint?: string;
   preview?: string;

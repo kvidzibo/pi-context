@@ -2,6 +2,7 @@
   "name": "Light Worker",
   "rules": [],
   "agents": "off",
+  "launchTools": ["read", "bash"],
   "disabledExtensions": [],
   "disabled": [
     {

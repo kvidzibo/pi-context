@@ -3,9 +3,10 @@ import { sep } from "node:path";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { safeLines, terminalSafe } from "./capture.ts";
+import { toTokens } from "./estimate.ts";
 import type { Navigation, Panel, Row, RuleOption, Tab } from "./preview.ts";
 
-export const tokens = (chars: number) => Math.ceil(chars / 4).toLocaleString("en-US");
+export const tokens = (chars: number) => toTokens(chars).toLocaleString("en-US");
 export function overrideBadge(theme: Pick<Theme, "fg">, delta: number | undefined, room: number) {
   const label = delta ? "Override " + (delta < 0 ? "−" : "+") + Math.abs(delta).toLocaleString("en-US") : "Override";
   return theme.fg(delta && delta > 0 ? "warning" : "success", label.length <= room ? label : "Override");
@@ -149,11 +150,13 @@ export function renderList(list: List): { lines: string[]; height: number; split
 
   function presetLabel(item: Row["item"], name: string, room: number) {
     const preset = item.preset;
+    const launch = item.launchTools ? muted(" · tools: " + item.launchTools) : "";
     if (preset === "template") {
       const action = "  + Create copy";
       const size = visibleWidth(name);
       if (size + action.length > room) return name;
-      return name + spaces(Math.min(room - action.length, 20) - size) + accent(action);
+      const line = name + spaces(Math.min(room - action.length, 20) - size) + accent(action);
+      return visibleWidth(line + launch) <= room ? line + launch : line;
     }
     if (!preset) return name;
     const tight = left < 64;
@@ -169,8 +172,10 @@ export function renderList(list: List): { lines: string[]; height: number; split
       if (visibleWidth(updates + active) + reserve > available) updates = warn(" ⚠ " + count);
       if (active && visibleWidth(updates + active) + reserve > available) active = good(" ✓");
     }
-    let note = muted(" · " + preset.note);
-    if (visibleWidth(note + updates + active) + reserve > available) note = "";
+    // The tools explain the row's estimate, so they outlast the override count.
+    const fits = (note: string) => visibleWidth(note + updates + active) + reserve <= available;
+    const full = launch + muted(" · " + preset.note);
+    const note = fits(full) ? full : fits(launch) ? launch : "";
     const suffix = note + updates + active;
     return branch + fit(name, available - visibleWidth(suffix)) + suffix;
   }

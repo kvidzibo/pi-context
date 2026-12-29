@@ -18,7 +18,7 @@ import { terminalSafe } from "./capture.ts";
 type Controls = ReturnType<typeof startupControls>;
 
 const launchToolsValue = (p: Preset) => p.launchTools?.join(", ") || "Pi defaults";
-const launchToolsScope = "Applies only to pi-context launches, not this session.";
+const launchToolsScope = "Applies only to pi-context launches, not this session. Estimates here use these tools.";
 
 function compactParametersItem(p: Preset): Item {
   return {
@@ -278,7 +278,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     const firstPreset = items.length;
     if (draft && dirty()) {
       const estimate = await controls.estimate(ctx, draft);
-      items.push({ id: "save", enterLabel: "save", badge: "warning", label: "Save draft · " + draft.name, chars: estimate.chars, value: "Ctrl+S",
+      items.push({ id: "save", enterLabel: "save", badge: "warning", label: "Save draft · " + draft.name, chars: estimate.chars, value: "Ctrl+S", launchTools: draft.launchTools?.join(", "),
         override: estimate.overridden.size ? {} : undefined,
         source: "Unsaved changes", raw: `Launch tools: ${launchToolsValue(draft)}\nSave before assigning to a model.`, enter: save });
     }
@@ -317,12 +317,12 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
           branch: info ? (list[i + 1]?.link?.bundle === info.local.link.bundle ? "├" : "└") : undefined,
           note: info?.overrides ?? "Independent", updates: info?.pending.length,
         },
-        override: overridden.size ? {} : undefined, enterLabel: bundled ? "create linked copy" : i ? "edit preset" : "open startup",
+        launchTools: p.launchTools?.join(", "), override: overridden.size ? {} : undefined, enterLabel: bundled ? "create linked copy" : i ? "edit preset" : "open startup",
         hint: bundled ? "Read-only template. Your copy follows updates except for settings you override."
           : info?.pending.length ? "Instruction updates held back. Press a → Review updates."
           : info?.local.link.overrides.length ? "Press a → Reset to inherited to remove an override." : !i ? "Default applies to models without a preset assignment." : p.models.length ? "Assigned to: " + p.models.join(", ") : "No model assignments.",
         chars, value: (i ? (delta > 0 ? "+" : "") + delta + (percent === undefined ? " tok" : "%") : "base") + (error ? " ⚠" : ""),
-        source: "≈ " + tokens(chars) + " startup tokens · " + (bundled ? "Read-only template" : p.models.length ? p.models.join(", ") : i ? "Unassigned" : "All other models"),
+        source: "≈ " + tokens(chars) + " startup tokens" + (p.launchTools ? " with launch tools" : "") + " · " + (bundled ? "Read-only template" : p.models.length ? p.models.join(", ") : i ? "Unassigned" : "All other models"),
         raw: describe(extensions), preview: describe(extensions.map(extensionName)),
         enter: () => bundled ? edit(catalog, p, "Customize") : edit(catalog, i ? p : undefined) });
     });
@@ -369,7 +369,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       }
       if (draft && nav.tab !== "Startup") {
         const { chars, overridden } = await controls.estimate(ctx, draft);
-        panel.summary = "≈ " + tokens(chars) + " startup tokens";
+        panel.summary = "≈ " + tokens(chars) + " startup tokens" + (draft.launchTools ? " with launch tools" : "");
         // Extensions shows live registration sizes, not projected preset costs.
         if (nav.tab === "Extensions" && overridden.size) {
           for (const group of panel.items) {

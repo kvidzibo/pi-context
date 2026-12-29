@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { stringify } from "yaml";
+import { toTokens } from "./estimate.ts";
 import { column, openFence } from "./fence.ts";
 import { normalize } from "./normalize.ts";
 import type { Exclusion } from "./preferences.ts";
@@ -31,7 +32,7 @@ export interface Branch {
   children: Branch[];
 }
 // Round once per displayed tool or group, just like the description editor.
-export const overrideCost = (chars: number, original: number) => ({ delta: Math.ceil(chars / 4) - Math.ceil(original / 4) });
+export const overrideCost = (chars: number, original: number) => ({ delta: toTokens(chars) - toTokens(original) });
 export const exclusionKey = (value: Exclusion) => JSON.stringify([value.source, value.text, value.occurrence, value.count]);
 // Requests add constrainedSampling and Codemode's own suffix (before Pi 1.9, a nested tool catalog)
 // to the declaration a preset saved. Compare only the tool's name, description and parameters.

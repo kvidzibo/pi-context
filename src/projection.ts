@@ -13,12 +13,14 @@ export const modelKey = (model: ExtensionContext["model"]) => model ? model.prov
 
 type Registry = Pick<ExtensionAPI, "getActiveTools" | "getAllTools" | "getCommands" | "events"> &
   Partial<Pick<ExtensionAPI, "getPendingNamespaces" | "getSettings">>;
-interface SessionSources {
+export interface SessionSources {
   base?: string;
   forced?: boolean;
   snapshot?: StartupMessage[];
   omitted?: ToolInfo[];
   codemodeOnly?: string[];
+  /** Project a launch with only these tools instead of the session's. */
+  launchTools?: string[];
 }
 
 function startupMessages(ctx: ExtensionContext, snapshot?: StartupMessage[]): StartupMessage[] {
@@ -163,13 +165,15 @@ function previewPrompt(pi: Registry, base: string, selectedTools: string[], cust
 }
 
 export function projectedStartup(pi: Registry, ctx: PromptContext, agentDir: string, profile: Profile,
-  preset: Preset | undefined, { base, forced, snapshot, omitted = [], codemodeOnly }: SessionSources) {
-  const names = new Set(pi.getActiveTools());
+  preset: Preset | undefined, { base, forced, snapshot, omitted = [], codemodeOnly, launchTools }: SessionSources) {
+  const session = new Set(pi.getActiveTools());
+  const names = new Set(launchTools ?? session);
   const allowed = preset?.allowedExtensions || preset?.disabledExtensions.length ? extensionAllowed(preset) : undefined;
   // Pi registers by name: an enabled extension replaces the core definition.
   // Prefer live metadata to remembered declarations at the same priority.
   const effective = new Map<string, ToolInfo>();
-  for (const tool of [...pi.getAllTools().filter(t => names.has(t.name)), ...omitted]) {
+  for (const tool of [...pi.getAllTools().filter(t => names.has(t.name)),
+    ...launchTools ? omitted.filter(t => names.has(t.name)) : omitted]) {
     const core = coreTool(tool.name, tool.sourceInfo);
     // A shadowed core definition is only a fallback for an active name.
     if (core && !names.has(tool.name)) continue;
@@ -189,17 +193,26 @@ export function projectedStartup(pi: Registry, ctx: PromptContext, agentDir: str
   const section = codemode && codemodeSection(pi, [...listed.values()], selectedTools, only, preset);
   // Pi leaves these out of the request and its tool and rule lists. The section declares them instead.
   const hidden = new Set(only && section !== undefined ? selected.filter(t => t.exposure === "direct") : []);
+  // A launch also leaves out the session's other tools, and lists its own that the session lacks.
+  const unlisted = launchTools ? [...hidden, ...pi.getAllTools().filter(t => session.has(t.name) && !names.has(t.name))] : [...hidden];
+  const added = launchTools ? selected.filter(t => !session.has(t.name)) : [];
   const text = forced && base !== undefined ? base : provisionalPrompt(ctx, agentDir, profile, base, options);
   const custom = customPrompt(text, options);
   // A custom prompt has no generated lists, only examples that can look like them.
-  const visible = custom ? text : text.replace(/<tools>\n[\s\S]*?\n<\/tools>(?=\n\n<rules>)/, block =>
-    block.split("\n").filter(line => ![...hidden].some(t => line.startsWith(`- ${t.name}: `))).join("\n"));
+  const visible = custom ? text : projectGuidelines(text.replace(/<tools>\n[\s\S]*?\n<\/tools>(?=\n\n<rules>)/, block => {
+    const lines = block.split("\n").filter(line => !unlisted.some(t => line.startsWith(`- ${t.name}: `)));
+    const summaries = options?.toolSnippets ?? {};
+    lines.splice(1, 0, ...added.filter(t => summaries[t.name]).map(t => `- ${t.name}: ${summaries[t.name]}`));
+    return lines.join("\n");
+  }), added.flatMap(t => t.promptGuidelines ?? []).map(rule => "- " + rule.trim()));
   // A forced prompt is opaque and can already include unwrapped guidance.
   const { prompt, preview } = forced || options?.forceSystemPrompt !== undefined
     ? { prompt: text, preview: undefined }
     : previewPrompt(pi, visible, selectedTools, custom,
       [...profile.bullets, ...(options?.promptGuidelines ?? []), ...selected.filter(t => !hidden.has(t)).flatMap(t => t.promptGuidelines ?? [])], allowed, options?.customPrompt,
-      codemode && section !== undefined ? { path: codemode.sourceInfo.path, section: "codemode", content: section } : undefined, custom ? [] : [...hidden]);
+      codemode && section !== undefined ? { path: codemode.sourceInfo.path, section: "codemode", content: section }
+        // The rendered prompt can hold the session's section.
+        : launchTools && !codemode ? { path: "", section: "codemode", content: "" } : undefined, custom ? [] : unlisted);
   const tools = selected.filter(t => t.exposure !== "hidden" && !hidden.has(t));
   const messages: StartupMessage[] = [{ role: "system", content: prompt,
     toolsAdded: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) }, ...startupMessages(ctx, snapshot)];

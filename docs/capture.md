@@ -22,7 +22,7 @@ To see when a model’s instructions or tools changed, read the numbered JSON fi
 
 A file is added when a session’s first request differs from the latest file, or when its context changes later, whatever the cause: preset edits, rule files, the global AGENTS.md, extensions or Pi updates. A session already running with older context adds nothing until its own context changes.
 
-Each file has the time, model, preset, mode, session ID, working directory, the full `context`, and `changes`: the added and removed lines per prompt section or tool. `event` is `first` for a new combination, then `changed`. A changed part with no added or removed lines was reordered or differs only in blank lines. `part order` lists sections or tools that moved relative to each other. To list changes for one model:
+Each file has the time, model, preset, mode, session ID, working directory, the full `context`, and `changes`: the added and removed lines per prompt section or tool. Tools that codemode only hides from the model are left out. Up to version 0.67.0 they were logged, so the first file after updating can list them as removed. `event` is `first` for a new combination, then `changed`. A changed part with no added or removed lines was reordered or differs only in blank lines. `part order` lists sections or tools that moved relative to each other. To list changes for one model:
 
 ```bash
 jq -r 'select(.model == "provider/id" and .event == "changed") | [.time, .preset, .variant, .session, ([.changes[].part] | join(", "))] | @tsv' ~/.local/state/pi-context/context-log/*/*/*.json | sort

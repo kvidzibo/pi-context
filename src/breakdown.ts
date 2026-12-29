@@ -2,6 +2,7 @@ import { basename, dirname } from "node:path";
 import type { Theme, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { terminalSafe } from "./capture.ts";
+import { currentRatio, toTokens } from "./estimate.ts";
 import { overrideBadge } from "./layout.ts";
 import type { Exclusion } from "./preferences.ts";
 import { emptyToolSummary, flatten, matchKey, overrideCost, type Branch } from "./startup.ts";
@@ -14,7 +15,7 @@ const BASE = "Base prompt & rules";
 // Extension names cannot contain control characters, so this key is never shared.
 const MODEL_RULES = "\0model_rules";
 const LIMIT = 8;
-export interface Breakdown { preset: string; extensions: Row[]; prompt: Row[]; pending: boolean }
+export interface Breakdown { preset: string; extensions: Row[]; prompt: Row[]; pending: boolean; ratio: number }
 
 // Count each character once, including wrappers and separators owned by a parent.
 // Never use prompt text, headings, messages or tool schemas as session entry labels.
@@ -76,13 +77,14 @@ export function startupCosts(roots: Branch[], tools: ToolInfo[], disabled: Exclu
   // the Presets estimate instead of rounding every source up independently.
   const chars = instructions + declarations + messages;
   const costs = [...extensions.values(), ...prompt.values()];
-  const spare = Math.ceil(chars / 4) - costs.reduce((sum, row) => sum + Math.floor(row.chars / 4), 0);
-  const roundUp = new Set(costs.sort((a, b) => b.chars % 4 - a.chars % 4).slice(0, spare));
+  const ratio = currentRatio();
+  const spare = toTokens(chars) - costs.reduce((sum, row) => sum + Math.floor(row.chars / ratio), 0);
+  const roundUp = new Set(costs.sort((a, b) => b.chars % ratio - a.chars % ratio).slice(0, spare));
   const sorted = (rows: Map<string, Cost>): Row[] => [...rows.values()].sort((a, b) => b.chars - a.chars)
     .map(row => ({ ...(row.label === MODEL_RULES ? { label: "Model rules", pinned: true } : { label: row.label }), tools: row.tools,
-      tokens: Math.floor(row.chars / 4) + Number(roundUp.has(row)),
+      tokens: Math.floor(row.chars / ratio) + Number(roundUp.has(row)),
       override: row.overrideChars === undefined ? undefined : overrideCost(row.chars, row.chars - row.overrideChars) }));
-  return { chars, instructions, declarations, messages, overridden, extensions: sorted(extensions), prompt: sorted(prompt) };
+  return { chars, ratio, instructions, declarations, messages, overridden, extensions: sorted(extensions), prompt: sorted(prompt) };
 }
 
 export function renderBreakdown(data: Breakdown, width: number, theme: Pick<Theme, "fg" | "bold">): string[] {
@@ -133,7 +135,7 @@ export function renderBreakdown(data: Breakdown, width: number, theme: Pick<Them
   const title = prefix + theme.bold("Startup") + muted("  · " + terminalSafe(data.preset));
   const total = theme.bold("≈ " + count(sum(data.extensions) + sum(data.prompt)) + " tokens");
   const hint = accent("/pi-context") + muted(" then ") + accent("Tab") + muted(" to inspect");
-  const note = data.pending ? theme.fg("warning", "Preset estimate · reload extensions") : muted(inner >= 38 ? "Before first request · ≈ 4 chars/token" : "≈ 4 chars/token");
+  const note = data.pending ? theme.fg("warning", "Preset estimate · reload extensions") : muted((inner >= 38 ? "Before first request · " : "") + `≈ ${data.ratio} chars/token`);
   const footer = inner >= 72 ? [pair(hint, note, inner)] : [hint, note];
   return [pair(title, total, inner), "", ...body, "", ...footer].map(line => line ? margin + truncateToWidth(line, inner) : "");
 }

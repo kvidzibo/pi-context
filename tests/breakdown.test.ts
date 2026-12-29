@@ -65,7 +65,7 @@ test("custom prompt rules and extensions named Model rules are not counted as ru
 
 test("model rules stay visible beyond the row limit", () => {
   const prompt = [...Array.from({ length: 9 }, (_, n) => ({ label: `row-${n}`, tokens: 100 })), { label: "Model rules", tokens: 5, pinned: true }];
-  const text = stripVTControlCharacters(renderBreakdown({ preset: "Test", pending: false, extensions: [], prompt }, 60, theme).join("\n"));
+  const text = stripVTControlCharacters(renderBreakdown({ preset: "Test", pending: false, ratio: 4, extensions: [], prompt }, 60, theme).join("\n"));
   assert.match(text, /row-6.*\n +Model rules.* 5\n +\+2 more/);
   assert.doesNotMatch(text, /row-7/);
   assert.match(text, /≈ 905/);
@@ -111,7 +111,7 @@ test("startup overrides retain their label at compact widths, including longer c
 });
 
 test("startup table shares a scale, stacks responsively and keeps the total for omitted rows", () => {
-  const data: Breakdown = { preset: "試験\x1b\n", pending: false,
+  const data: Breakdown = { preset: "試験\x1b\n", pending: false, ratio: 4,
     extensions: Array.from({ length: 10 }, (_, n) => ({ label: `ext-${n}\x1b\n`, tokens: 100, tools: 3 })),
     prompt: [{ label: "Core tools", tokens: 200, tools: 4 }] };
   const render = (width: number) => stripVTControlCharacters(renderBreakdown(data, width, theme).join("\n"));

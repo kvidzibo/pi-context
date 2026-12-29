@@ -6,7 +6,7 @@ What Pi Context shows at startup, in `/pi-context` and in the footer.
 
 At interactive Pi startup, a table shows the active preset and its estimated tokens. **Extension tools** groups declarations by source; **Prompt context** includes the base prompt and rules, instruction files, skills, startup messages and core tools. Declared messages, rules and sections are counted under their extension’s name; unclaimed messages count toward **Startup messages**. Rules from matched or selected rule files appear as **Model rules**; bundled rules stay in **Base prompt & rules**. Parentheses show tool counts. Bars share one scale. Each side shows up to eight sources, largest first, always including **Model rules** when present. Totals include all sources. Below 80 columns the sections stack. Run **`/pi-context`** and press **Tab** to inspect Startup.
 
-This is a projection before the first request (about four characters per token), not billed usage. It uses the same exclusions as Presets and flags pending extension reloads. The projection includes skills contributed during startup discovery. Only an empty session marker is stored, outside model context. The table isn't replayed or added again on reload or session switches. Pi's `quietStartup` setting (`true` or `"header"`) suppresses it.
+This is a projection before the first request ([estimated](startup.md#how-tokens-are-estimated)), not billed usage. It uses the same exclusions as Presets and flags pending extension reloads. The projection includes skills contributed during startup discovery. Only an empty session marker is stored, outside model context. The table isn't replayed or added again on reload or session switches. Pi's `quietStartup` setting (`true` or `"header"`) suppresses it.
 
 ## Preview pane
 
