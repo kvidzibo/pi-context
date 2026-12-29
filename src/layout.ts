@@ -150,10 +150,10 @@ export function renderList(list: List): { lines: string[]; height: number; split
   function presetLabel(item: Row["item"], name: string, room: number) {
     const preset = item.preset;
     if (preset === "template") {
-      const action = "  + Create copy";
+      const purpose = muted("  " + terminalSafe(item.purpose ?? ""));
       const size = visibleWidth(name);
-      if (size + action.length > room) return name;
-      return name + spaces(Math.min(room - action.length, 20) - size) + accent(action);
+      if (size + visibleWidth(purpose) > room) return name;
+      return name + spaces(Math.min(room - visibleWidth(purpose), 22) - size) + purpose;
     }
     if (!preset) return name;
     const tight = left < 64;

@@ -1,6 +1,7 @@
 import { loadBundles, uniqueName } from "./bundles.ts";
 import { customize, resolveLink, stored, storedOverrideKey } from "./links.ts";
-import { loadPreferences, savePreferences, type BundleModels, type LinkedPreset, type Override, type Preset, type StoredPreset } from "./preferences.ts";
+import { describeInvalid, loadPreferences, savePreferences, type BundleModels, type LinkedPreset, type Override, type Preset, type StoredPreset } from "./preferences.ts";
+import { reason } from "./profile.ts";
 import { emptyToolSummary, exclusionKey, textBranch } from "./startup.ts";
 
 // Minimal used to exclude whole tool lists. Keep explicitly restored rows visible
@@ -78,11 +79,11 @@ export async function readCatalog(settingsPath: string, agentDir: string,
     presets = [...resolved, ...shipped.map(b => b.preset)];
   } catch (error) {
     // Keep independent presets usable, but never replace links omitted by the fallback.
-    const message = `Bundled presets unavailable: ${error}`;
+    const message = `Bundled presets unavailable: ${reason(error)}`;
     if (presets.length !== custom.length) saveError = message;
     report(message);
   }
-  if (config.invalidPresets !== undefined) report("Invalid presets in " + settingsPath + ". Using Default until repaired.");
+  if (config.invalidPresets !== undefined) report(describeInvalid(config.invalidPresets) + " in " + settingsPath + ". Using Default until repaired.");
   if (config.invalidBundledModels !== undefined) report("Unknown or invalid bundled assignments in " + settingsPath + ". Using local presets only.");
   // Retire obsolete non-model assignments only on a deliberate catalog save.
   // Keep the unmodified snapshot for concurrent-edit checks, including linked copies.

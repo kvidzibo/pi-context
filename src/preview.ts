@@ -27,6 +27,8 @@ export interface Item {
   sample?: string;
   section?: [title: string, columns?: string];
   badge?: "active" | "current" | "action" | "warning";
+  /** One line on what a template is for. */
+  purpose?: string;
   preset?: "template" | { branch?: "├" | "└"; note: string; updates?: number };
   enterLabel?: string;
   hint?: string;

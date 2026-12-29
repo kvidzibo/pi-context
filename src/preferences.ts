@@ -181,6 +181,14 @@ function validStored(value: unknown): value is StoredPreset[] {
   return validPresets(locals);
 }
 
+/** Describes the first entry that makes the whole list invalid, including a duplicate name or assignment. */
+export function describeInvalid(presets: unknown) {
+  if (!Array.isArray(presets)) return "Invalid presets";
+  const index = presets.findIndex((_, i) => !validStored(presets.slice(0, i + 1)));
+  const name = presets[index]?.name;
+  return `Invalid preset ${isEditor(name) ? `"${name}" ` : ""}(#${index + 1})`;
+}
+
 export const footerDefaults = {
   icon: true, preset: true, tokenDelta: true, percentDelta: true,
   tokensUsed: false, windowSize: false, percentUsed: false, usageBar: false, compactions: true,
