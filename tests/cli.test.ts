@@ -91,8 +91,8 @@ test("CLI status shows the saved setup without instruction text or file changes"
   await writeFile(settings, JSON.stringify({ version: 1, disabled: [], presets: [
     { name: "Mine", models: ["test/a"], rules: [], agents: "off", disabledExtensions: [], disabled, descriptions, launchExtensions: "providers" },
     { name: "Copy", models: ["test/b"], link: { bundle: "worker", approved: [], overrides: [
-      { kind: "launchTools", value: ["read"], text: "SECRET extra" },
-      { kind: "allowedExtensions", value: ["/local"] }, { kind: "extension", path: "/local", value: true }, { kind: "exclusion", value: true, entry: disabled[0] }] } },
+      { kind: "launchTools", value: ["read"] },
+      { kind: "allowedExtensions", value: ["/local"] }, { kind: "extension", path: "/local", value: true }, { kind: "exclusion", value: true, entry: { ...disabled[0], extra: "SECRET extra" } }] } },
   ] }));
   const previous = process.env.XDG_STATE_HOME;
   process.env.XDG_STATE_HOME = state;

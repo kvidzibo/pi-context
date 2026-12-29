@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { localPresets, readCatalog } from "./catalog.ts";
+import { localPresets, readCatalog, unlessUnused } from "./catalog.ts";
 import { usage } from "./help.ts";
 import { launchPlan } from "./launch.ts";
 
@@ -24,7 +24,7 @@ export async function launch(args: string[]) {
   if (!preset) throw new Error(usage.launch);
   if (model !== undefined && !/^[^/\s]+\/\S+$/.test(model)) throw new Error("Expected a provider/id model.");
   const agentDir = getAgentDir();
-  const presets = localPresets(await readCatalog(join(agentDir, "context-settings.json"), agentDir));
+  const presets = localPresets(await readCatalog(join(agentDir, "context-settings.json"), agentDir, unlessUnused(preset, model)));
   const plan = await launchPlan({ cwd: process.cwd(), preset, model: model ?? "", providerExtensions }, agentDir, presets, isContext);
   const env = { PI_CONTEXT_PRESET: preset, PI_CONTEXT_FINGERPRINT: plan?.fingerprint ?? "" };
   if (!plan) return { args: [], env };

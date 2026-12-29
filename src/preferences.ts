@@ -154,6 +154,7 @@ function validOverrides(value: unknown): boolean {
 
 export type LinkedPreset = Pick<Preset, "name" | "models" | "knownBundledRules"> & { link: Link };
 export type StoredPreset = Preset | LinkedPreset;
+export type UnsupportedPreset = Pick<Preset, "name" | "models">;
 
 function validOverride(o: Override): boolean {
   if (!o) return false;
@@ -176,19 +177,48 @@ function validOverride(o: Override): boolean {
   }
 }
 
+// Fields this version doesn't know come from a newer one. Ignoring them would misapply the preset, and editing it could drop them.
+const hasOnly = (value: object, keys: string[]) => Object.keys(value).every(key => keys.includes(key));
+const linkedKeys = ["name", "models", "knownBundledRules", "link"];
+// Older versions also saved reviewMethodology, which no longer has an effect.
+const presetKeys = [...linkedKeys, "disabled", "rules", "descriptions", "codemode", "compactParameters", "compactAt", "bundledRules", "agents",
+  "disabledExtensions", "allowedExtensions", "launchTools", "launchExtensions", "tags", "reviewMethodology"];
+const overrideKeys = ["kind", "value", "id", "path", "entry", "name", "source"];
+
 function validStored(value: unknown): value is StoredPreset[] {
   if (!Array.isArray(value)) return false;
   const locals = [];
   for (const p of value) {
-    if (p?.link === undefined) { locals.push(p); continue; }
+    if (p?.link === undefined) {
+      if (p && (!hasOnly(p, presetKeys) || !hasOnly(p.codemode ?? {}, ["maxOutputTokens"]))) return false;
+      locals.push(p);
+      continue;
+    }
     const { name, models, knownBundledRules, link } = p;
     const seen = new Set<string>();
-    if ("agents" in p || "launchTools" in p || "allowedExtensions" in p || "compactParameters" in p || "compactAt" in p ||
-        !isEditor(link?.bundle) || !Array.isArray(link.approved) || !link.approved.every(isEditor) ||
-        !Array.isArray(link.overrides) || !link.overrides.every((o: Override) => validOverride(o) && unique(seen, storedOverrideKey(o)))) return false;
+    if (!hasOnly(p, linkedKeys) || !isEditor(link?.bundle) || !hasOnly(link, ["bundle", "approved", "overrides"]) || !Array.isArray(link.approved) || !link.approved.every(isEditor) ||
+        !Array.isArray(link.overrides) || !link.overrides.every((o: Override) => validOverride(o) && hasOnly(o, overrideKeys) && unique(seen, storedOverrideKey(o)))) return false;
     locals.push({ ...defaultPreset(), name, models, knownBundledRules });
   }
   return validPresets(locals);
+}
+
+/** Entries this version can't read, usually saved by a newer one. Only named ones with clear assignments can be set aside. */
+function setAside(presets: unknown) {
+  if (!Array.isArray(presets)) return;
+  const usable: StoredPreset[] = [], unsupported: UnsupportedPreset[] = [];
+  for (const p of presets) {
+    if (validStored([p])) usable.push(p);
+    else if (validName(p?.name) && validModels(p.models)) unsupported.push({ name: p.name, models: p.models });
+    else return;
+  }
+  // Names and assignments must be unique across both, or it isn't clear which entry a request means.
+  if (unsupported.length && validStored([...usable, ...unsupported.map(p => ({ ...defaultPreset(), ...p }))])) return { usable, unsupported };
+}
+
+export function describeUnsupported(presets: UnsupportedPreset[], path: string) {
+  return `Unsupported or invalid ${presets.length === 1 ? "preset" : "presets"} ${presets.map(p => `"${p.name}"`).join(", ")} in ${path}. ` +
+    "Run /reload or update pi-context. Until then, their models use Default and presets can't be saved.";
 }
 
 /** Describes the first entry that makes the whole list invalid, including a duplicate name or assignment. */
@@ -214,6 +244,8 @@ export interface Preferences {
   codemodeOnly?: string[];
   /** Opaque on purpose: unrelated writes must preserve malformed preset data. */
   invalidPresets?: unknown;
+  /** Set when only these named entries of `invalidPresets` can't be used. `presets` then holds the others. */
+  unsupportedPresets?: UnsupportedPreset[];
   invalidBundledModels?: unknown;
   version: 1;
   disabled: Exclusion[];
@@ -284,12 +316,19 @@ function parsePreferences(value: Stored): Preferences {
   }
   if (presets !== undefined) {
     if (validStored(presets)) result.presets = presets;
-    else result.invalidPresets = presets;
+    else {
+      result.invalidPresets = presets;
+      const split = setAside(presets);
+      if (split) {
+        result.unsupportedPresets = split.unsupported;
+        if (split.usable.length) result.presets = split.usable;
+      }
+    }
   }
   // A newer install may know additional bundle IDs. Keep the whole assignment
   // block intact without allowing unknown or conflicting keys to shadow locals.
   if (bundledModels !== undefined) {
-    const assigned = new Set(result.presets?.flatMap(p => p.models));
+    const assigned = new Set([...result.presets ?? [], ...result.unsupportedPresets ?? []].flatMap(p => p.models));
     if (validBundles(bundledModels, assigned)) {
       result.bundledModels = Object.fromEntries(Object.entries(bundledModels).filter(([, keys]) => keys.length));
     } else result.invalidBundledModels = bundledModels;
@@ -315,7 +354,9 @@ export async function savePreferences(path: string, disabled: Exclusion[], edito
   // Snapshot caller-owned values before yielding, preserving exact text.
   const additions = disabled.map(({ source, text, occurrence, count }) => ({ source, text, occurrence, count }));
   await updatePreferences(path, (stored, latest) => {
-    const { invalidPresets, invalidBundledModels } = latest;
+    const { invalidPresets, unsupportedPresets, invalidBundledModels } = latest;
+    // This version can't write them back reliably, for example after a rename or a new assignment.
+    if (change && unsupportedPresets) throw new Error(describeUnsupported(unsupportedPresets, path));
     if (change && invalidPresets !== undefined) throw new Error(`Repair invalid presets in ${path} before saving presets.`);
     if (change && invalidBundledModels !== undefined) throw new Error(`Unknown or invalid bundled assignments in ${path}. Check your pi-context version before saving presets.`);
     if (change && (!isDeepStrictEqual(latest.presets ?? [], change.previous) ||

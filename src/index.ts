@@ -6,9 +6,10 @@ import { getAgentDir, SettingsManager, type ExtensionAPI, type ExtensionCommandC
 import { Text } from "@earendil-works/pi-tui";
 import { extensionsPanel } from "./extensions.ts";
 import { checkPinnedPi, requirePackaged } from "./pinned.ts";
-import { namedPreset, presetNames, readCatalog } from "./catalog.ts";
+import { namedPreset, presetNames, readCatalog, unlessUnused } from "./catalog.ts";
 import { contextSources } from "./sources.ts";
 import { hiddenTools } from "./codemode-only.ts";
+import { sentMessages } from "./history.ts";
 import { livePanel } from "./live.ts";
 import { presetEditor } from "./presets.ts";
 import { modelPanel } from "./models.ts";
@@ -46,6 +47,7 @@ export default function contextInspector(pi: ExtensionAPI) {
   let savedPaths: string[] = [];
   // Transcript of the latest model call, kept until its provider request arrives.
   let pending: { payload: unknown; directory: string; format: SaveFormat } | undefined;
+  let promptOptions: { forceSystemPrompt?: string } | undefined;
 
   function suggestedDirectory() { return join(tmpdir(), `pi-context-${randomUUID()}`); }
   function reset(_event: unknown, ctx: ExtensionContext) {
@@ -119,6 +121,9 @@ export default function contextInspector(pi: ExtensionAPI) {
   pi.on("session_shutdown", reset);
   pi.on("turn_end", reportSaved);
   pi.on("agent_end", reportSaved);
+  // Keep Pi's own object: extensions loaded later can still force a prompt for this run.
+  pi.on("before_agent_start", event => { promptOptions = event.systemPromptOptions; });
+  pi.on("agent_settled", () => { promptOptions = undefined; });
   // Registered after the startup controls, so the transcript reflects their exclusions.
   pi.on("context_with_system", async (event, ctx) => {
     await saveTranscript(ctx);
@@ -128,7 +133,7 @@ export default function contextInspector(pi: ExtensionAPI) {
         source: "context_with_system",
         note: "Pi-side transcript, not the provider request: this provider exposed no request payload.",
         model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
-        messages: event.messages,
+        messages: sentMessages(event.messages, promptOptions?.forceSystemPrompt, hiddenTools(pi, ctx.model, controls.codemodeOnly)),
       }),
       directory,
       format,
@@ -191,7 +196,7 @@ export default function contextInspector(pi: ExtensionAPI) {
 
   async function exportStartup(ctx: ExtensionCommandContext, requested?: string) {
     // Read saved presets without reselecting the session's active preset.
-    const { presets } = await readCatalog(settingsPath, agentDir);
+    const { presets } = await readCatalog(settingsPath, agentDir, unlessUnused(requested));
     const name = requested ?? await ctx.ui.select("Export unredacted startup context as Normalized YAML", presetNames(presets));
     if (!name) return;
     requirePackaged(agentDir, name);

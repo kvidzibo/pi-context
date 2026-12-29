@@ -3,6 +3,7 @@ import { link, lstat, mkdir, readdir, readFile, rename, rm, symlink, writeFile }
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
+import type { SessionContext } from "@earendil-works/pi-coding-agent";
 import { entryNumbers, entryPath, hash, logDirectory } from "./log-files.ts";
 import type { StartupMessage } from "./startup.ts";
 
@@ -43,6 +44,20 @@ function globalInstructions(section: string, files: Source["files"], agentDir: s
   const globals = files.filter(({ path }) => isGlobal(path, agentDir));
   return start > 0 && globals.length && head === "<project_context>\nProject-specific instructions and guidelines:\n\n" && tail === "\n</project_context>"
     ? head + render(globals) + tail : "";
+}
+
+/** Pi leaves out hidden tools and applies a forced prompt after every extension hook. Apply both to what the hooks saw. */
+export function sentMessages(messages: SessionContext["messages"], forced: string | undefined, hidden: Set<string>) {
+  const sent = messages.map(message => {
+    if (message.role !== "system") return message;
+    const { toolsAdded, toolsRemoved, ...rest } = message;
+    const added = toolsAdded?.filter(tool => !hidden.has(tool.name)), removed = toolsRemoved?.filter(tool => !hidden.has(tool.name));
+    return { ...rest, ...added?.length && { toolsAdded: added }, ...removed?.length && { toolsRemoved: removed } };
+  });
+  if (forced === undefined) return sent;
+  const current = getCurrentSystemMessage(sent as Messages);
+  return [{ role: "system", content: forced, ...current?.toolsAdded && { toolsAdded: current.toolsAdded }, timestamp: current?.timestamp },
+    ...sent.filter(message => message.role !== "system")];
 }
 
 /** Effective system sections and tools, without text that varies by project or launch. */

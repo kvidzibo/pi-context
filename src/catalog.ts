@@ -1,6 +1,7 @@
 import { loadBundles, uniqueName } from "./bundles.ts";
 import { customize, resolveLink, stored, storedOverrideKey } from "./links.ts";
-import { describeInvalid, loadPreferences, savePreferences, type BundleModels, type LinkedPreset, type Override, type Preset, type StoredPreset } from "./preferences.ts";
+import { describeInvalid, describeUnsupported, loadPreferences, savePreferences, type BundleModels, type LinkedPreset, type Override, type Preset,
+  type StoredPreset, type UnsupportedPreset } from "./preferences.ts";
 import { reason } from "./profile.ts";
 import { emptyToolSummary, exclusionKey, textBranch } from "./startup.ts";
 
@@ -32,27 +33,37 @@ function restoreToolRows(local: LinkedPreset, base: Preset) {
   return changed ? { ...local, link: { ...link, overrides } } : local;
 }
 
+type Report = (message: string, unsupported?: UnsupportedPreset[]) => void;
+
+/** Fails on any catalog problem, except unsupported presets that a request by name or assignment doesn't use. */
+export function unlessUnused(name?: string, model = ""): Report {
+  return (message, unsupported) => {
+    if (!unsupported || unsupported.some(p => p.name === name || (name === "Default" && p.models.includes(model)))) throw new Error(message);
+  };
+}
+
 // Launchers read saved assignments afresh, without changing the interactive
 // session or its draft. Only the editor may recover from an invalid catalog.
 export async function readCatalog(settingsPath: string, agentDir: string,
-  report: (message: string) => void = message => { throw new Error(message); },
+  report: Report = message => { throw new Error(message); },
   notify?: (name: string, pending: ReturnType<typeof resolveLink>["pending"]) => void) {
   const config = await loadPreferences(settingsPath);
   const custom = config.presets ?? [];
+  const named = [...custom, ...config.unsupportedPresets ?? []];
   let presets: Preset[] = custom.filter(p => "agents" in p);
   let bundles = new Map<string, string>();
   let legacy: Catalog["legacy"];
   let saveError: string | undefined;
   try {
-    const shipped = loadBundles(agentDir, custom);
+    const shipped = loadBundles(agentDir, named);
     bundles = new Map(shipped.map(({ id, preset }) => [preset.name, id]));
     const resolved: Preset[] = [];
     for (const p of custom) {
       if ("agents" in p) { resolved.push(p); continue; }
       const base = shipped.find(b => b.id === p.link.bundle);
       if (!base) {
-        saveError = `Missing bundle for ${p.name}. Check your pi-context version before saving presets.`;
-        report(saveError);
+        saveError = `Missing bundle for ${p.name}. Run /reload or update pi-context before saving presets.`;
+        report(saveError, [p]);
         continue;
       }
       const linked = restoreToolRows(p, base.preset);
@@ -61,10 +72,10 @@ export async function readCatalog(settingsPath: string, agentDir: string,
       if (pending.length) notify?.(p.name, pending);
       resolved.push(preset);
     }
-    if (config.invalidPresets === undefined && config.bundledModels) {
+    if ((config.invalidPresets === undefined || config.unsupportedPresets) && config.bundledModels) {
       // Existing assignments already run today's automation. Pin that approval
       // on the copy, and compare against the pre-migration file on first save.
-      const names = new Set(custom.map(p => p.name.toLowerCase()));
+      const names = new Set(named.map(p => p.name.toLowerCase()));
       const copies = [];
       for (const { id, preset } of shipped) {
         const models = config.bundledModels[id];
@@ -83,7 +94,10 @@ export async function readCatalog(settingsPath: string, agentDir: string,
     if (presets.length !== custom.length) saveError = message;
     report(message);
   }
-  if (config.invalidPresets !== undefined) report(describeInvalid(config.invalidPresets) + " in " + settingsPath + ". Using Default until repaired.");
+  if (config.unsupportedPresets) {
+    saveError = describeUnsupported(config.unsupportedPresets, settingsPath);
+    report(saveError, config.unsupportedPresets);
+  } else if (config.invalidPresets !== undefined) report(describeInvalid(config.invalidPresets) + " in " + settingsPath + ". Using Default until repaired.");
   if (config.invalidBundledModels !== undefined) report("Unknown or invalid bundled assignments in " + settingsPath + ". Using local presets only.");
   // Retire obsolete non-model assignments only on a deliberate catalog save.
   // Keep the unmodified snapshot for concurrent-edit checks, including linked copies.

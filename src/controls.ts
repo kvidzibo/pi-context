@@ -8,7 +8,7 @@ import { branches, filterStartup, flatten, matchKey, startupContent, type Startu
 import type { Preset } from "./preferences.ts";
 import { launchEnvironment } from "./verify.ts";
 import { fingerprint, registerLauncher } from "./launch.ts";
-import { launchPreset, localPresets, readCatalog, saveCatalog, type Catalog } from "./catalog.ts";
+import { launchPreset, localPresets, readCatalog, saveCatalog, unlessUnused, type Catalog } from "./catalog.ts";
 import { hiddenTools, readCodemodeOnly } from "./codemode-only.ts";
 import { estimateFor, toTokens } from "./estimate.ts";
 import { isPiCodemode, withOutputLimit } from "./codemode.ts";
@@ -92,7 +92,8 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     catalog = next;
     footer.configure(next.footer);
   }
-  registerLauncher(pi, agentDir, async () => localPresets(await readCatalog(settingsPath, agentDir)), () => active);
+  registerLauncher(pi, agentDir, async request => localPresets(await readCatalog(settingsPath, agentDir,
+    unlessUnused(request?.preset, request?.model))), () => active);
   pi.events.on("pi-context:codemode-v1", data => (data as { reply: (preset?: Preset) => void }).reply(active));
   const { PI_CONTEXT_FINGERPRINT: launched, PI_CONTEXT_PRESET } = launchEnvironment();
   const name = launched && PI_CONTEXT_PRESET;
@@ -172,7 +173,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   pi.on("session_start", async (event, ctx) => {
     footer.start();
     compaction?.restore();
-    compaction = overrideCompaction(pi, () => active?.compactAt);
+    compaction = overrideCompaction(pi, ctx, () => active?.compactAt);
     if (ctx.mode === "tui") {
       ctx.ui.setWidget(FOOTER, tui => footer.clicks(tui, () => {
         // Only dispatch a registered command: never submit a prompt on a missing or ambiguous name.

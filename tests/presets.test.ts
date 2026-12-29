@@ -528,7 +528,7 @@ test("preset writes retain global preferences and reject conflicting edits or un
   assert.deepEqual(JSON.parse(await readFile(path, "utf8")).presets, broken);
   assert.equal((await loadPreferences(path)).editor, "code");
   assert.equal((await loadPreferences(path)).disabled.length, 2);
-  await assert.rejects(savePreferences(path, [], undefined, { previous: [], next: [] }), /Repair invalid presets/);
+  await assert.rejects(savePreferences(path, [], undefined, { previous: [], next: [] }), /invalid preset "Coding"/);
 });
 
 test("unrelated saves keep unknown and invalid settings", async t => {

@@ -12,6 +12,7 @@ import { normalize } from "../src/normalize.ts";
 import { stripVTControlCharacters } from "node:util";
 import { Container, deleteKittyImage, getKeybindings, setCapabilities, ScrollView, stripTerminalSequences, TuiAltScreen, TuiMainScreen, visibleWidth, VStack, type Component, type Terminal, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { branches, filterStartup, flatten, type StartupMessage } from "../src/startup.ts";
+import { readCatalog, saveCatalog } from "../src/catalog.ts";
 import { launchToolNames, loadPreferences, savePreferences } from "../src/preferences.ts";
 import { currentLoadout } from "../src/reload.ts";
 import { analyse, removalRequest } from "../src/provenance.ts";
@@ -3069,13 +3070,48 @@ test("every tab shows the unsaved draft and Esc returns to Presets", async t => 
   assert.match(app.menus.at(-1)!, /\[Live\][\s\S]*Esc close/);
 });
 
+test("presets from a newer version are named and kept while the others stay usable", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-newer-preset-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const good = { name: "Good", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  for (const newer of [
+    { name: "Newer", models: ["test/newer"], link: { bundle: "minimal", approved: [], overrides: [{ kind: "futureKind", value: 1 }] } },
+    { ...good, name: "Newer", models: ["test/newer"], bundledRules: ["future/rule"] },
+    { ...good, name: "worker", models: ["test/newer"], bundledRules: ["future/rule"] },
+    { ...good, name: "Newer", models: ["test/newer"], futureField: 1 },
+    { name: "Newer", models: ["test/newer"], link: { bundle: "minimal", approved: [], overrides: [], futureField: 1 } },
+    { name: "Newer", models: ["test/newer"], link: { bundle: "minimal", approved: [], overrides: [{ kind: "compactAt", value: 50_000, futureField: 1 }] } },
+    { name: "Newer", models: ["test/newer"], link: { bundle: "future", approved: [], overrides: [] } },
+  ]) {
+    const text = JSON.stringify({ version: 1, disabled: [], presets: [newer, good], bundledModels: { worker: ["test/legacy"] } });
+    await writeFile(path, text);
+    const app = setup(dir);
+    await app.emit("session_start");
+    assert.match(app.notices[0], newer.link?.bundle === "future" ? /^Missing bundle for Newer\. Run \/reload or update/ : /^Unsupported or invalid preset "(Newer|worker)" in .*Run \/reload or update/);
+    await app.command();
+    assert.match(app.lastView("Presets"), /Good +✓ Active/);
+    assert.ok(await app.launch("Good"));
+    assert.ok(await app.launch("Default"));
+    assert.ok(await app.launch("Default", "test/legacy"), "assignments from before linked copies still apply");
+    assert.ok(await app.launch(newer.name === "worker" ? "worker (2)" : "worker"));
+    for (const [name, model] of [[newer.name], ["Default", "test/newer"]]) await assert.rejects(app.launch(name, model), /(Newer|worker).*Run \/reload/);
+    const catalog = await readCatalog(path, dir, () => {});
+    await assert.rejects(saveCatalog(path, catalog, catalog.presets), /(Newer|worker).*Run \/reload/);
+    await assert.rejects(savePreferences(path, [], undefined, { previous: [good as any], next: [] }), /"(Newer|worker)".*Run \/reload|changed in another session/);
+    assert.equal(await readFile(path, "utf8"), text);
+  }
+});
+
 test("invalid preset warnings name the entry and leave the Error: prefix to Pi", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-invalid-preset-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const good = { name: "Good", models: [], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  const good = { name: "Good", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
   for (const [bad, expected] of [
-    [{ ...good, name: "Broken", rules: 1 }, 'Invalid preset "Broken" (#2)'],
-    [{ ...good, name: "good" }, 'Invalid preset "good" (#2)'],
+    [{ ...good, name: "Broken", models: 1 }, 'Invalid preset "Broken" (#2)'],
+    [{ ...good, name: "good", models: [] }, 'Invalid preset "good" (#2)'],
+    [{ ...good, name: "good", models: [], bundledRules: ["future/rule"] }, 'Invalid preset "good" (#2)'],
+    [{ ...good, name: "Newer", bundledRules: ["future/rule"] }, 'Invalid preset "Newer" (#2)'],
     [null, "Invalid preset (#2)"],
   ] as const) {
     await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [good, bad] }));

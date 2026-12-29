@@ -11,7 +11,7 @@ Create, save, assign and compare presets. For the ready-made templates, see [Bun
 
 In a local preset’s **Startup** tab, **Compact at** sets the context size above which Pi compacts, e.g. `200k` (stored as `"compactAt": 200000`, minimum 10,000). Leave it blank to keep Pi’s `compaction` settings, including per-model overrides. **Ctrl+S** saves; no reload is needed.
 
-The limit replaces Pi’s threshold, whether lower or higher, and works while **Auto-compact** is off. It then also enables Pi’s recovery from context overflow. Pi checks between turns, so long runs compact and continue. Usage can briefly exceed the limit before a check. Pi keeps `compaction.keepRecentTokens` of recent messages, but at most half the limit. Models whose context window is no larger than the limit keep Pi’s own settings.
+The limit replaces Pi’s threshold, whether lower or higher, and works while **Auto-compact** is off. It then also enables Pi’s recovery from context overflow. Pi checks between turns, so long runs compact and continue. Usage can briefly exceed the limit before a check. Pi keeps `compaction.keepRecentTokens` of recent messages, but at most half the limit. Models whose context window is no larger than the limit keep Pi’s own settings. For Pi’s virtual models, the window is that of the physical model answering each request, but a context above the limit always compacts.
 
 Pi has no extension API for this, so pi-context adjusts the open session’s compaction settings in memory and never writes them. SDK hosts should give each session its own `SettingsManager`: sessions that share one also share its compaction settings, and the limit is ignored while several of them use pi-context. If a Pi version doesn’t allow it, a warning says so and Pi’s settings apply.
 

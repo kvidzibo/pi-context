@@ -10,7 +10,7 @@ import { parseArgs } from "node:util";
 import {
   DefaultPackageManager, getAgentDir, getPackageDir, SettingsManager, VERSION, type PackageSource, type ResolvedResource,
 } from "@earendil-works/pi-coding-agent";
-import { copyFirst, localPresets, namedPreset, readCatalog } from "./catalog.ts";
+import { copyFirst, localPresets, namedPreset, readCatalog, unlessUnused } from "./catalog.ts";
 import { isContext } from "./cli.ts";
 import { defaultFolder, loadFolders } from "./config.ts";
 import { usage } from "./help.ts";
@@ -356,7 +356,11 @@ export async function packageContext(args: string[]) {
   if (!names?.length || !requested) throw new Error(usage.package);
   if (process.platform === "win32") throw new Error("Packages need Linux or macOS.");
   const configured = resolve(getAgentDir()), agentDir = realpathSync(configured);
-  const presets = localPresets(await readCatalog(join(agentDir, "context-settings.json"), agentDir));
+  const presets = localPresets(await readCatalog(join(agentDir, "context-settings.json"), agentDir, (message, unsupported) => {
+    // Default packages every preset.
+    if (names.includes("Default")) throw new Error(message);
+    for (const name of names) unlessUnused(name)(message, unsupported);
+  }));
   const selected = names.map(name => namedPreset(presets, name, copyFirst));
   const everything = selected.includes(undefined);
   for (const name of names) requirePackaged(agentDir, name);
