@@ -48,11 +48,11 @@ Open **`/pi-context` → Settings** (**Shift+Tab** from Presets). **Current** sh
 
 **Compactions** is on by default. The [Press icon](../src/press.svg) and the number of completed manual and automatic compactions appear at the end of the status, even on Default and at zero. The count follows the active branch across resumes and `/tree` navigation.
 
-The icon is gold while auto-compaction is on and [dimmed](../src/press-off.svg) while it’s off. In fullscreen mode, click the icon or count to switch it. This changes the same saved setting as **Auto-compact** in Pi’s `/settings`, so new sessions use it too. If the current project’s settings fix the value, a warning says so and the change only applies to other projects.
+The icon is gold while auto-compaction is on and [dimmed](../src/press-off.svg) while it’s off. In fullscreen mode, click the icon or count to switch it. This changes the same saved setting as **Auto-compact** in Pi’s `/settings`, so new sessions use it too. If the current project’s settings fix the value, a warning says so and the change only applies to other projects. A preset’s [Compact at](presets.md#compact-at) limit applies even while the icon is dimmed.
 
 Named presets also show the Layers icon, preset name and estimated startup change in tokens and percent. **Live context** adds current usage even on Default, e.g. **149k / 256k**. Both counts round to the nearest thousand from 1k onward. The used count is right-aligned so the slash stays in place. Unknown counts after compaction are not treated as zero.
 
-**Context limit** (`windowSize`) shows Pi’s auto-compaction threshold: the model window minus `compaction.reserveTokens`. The reserve defaults to 16,384 tokens and respects per-model overrides. Usage can temporarily exceed the threshold before Pi checks it. The optional percentage and bar use the same unrounded limit. If auto-compaction is off or there’s no valid positive threshold, the meter uses the full window. Pi’s own footer and the Live tab still show the full window.
+**Context limit** (`windowSize`) shows Pi’s auto-compaction threshold: the model window minus `compaction.reserveTokens`. The reserve defaults to 16,384 tokens and respects per-model overrides. Usage can temporarily exceed the threshold before Pi checks it. The optional percentage and bar use the same unrounded limit. A preset’s [Compact at](presets.md#compact-at) limit replaces this threshold, even while auto-compaction is off. Otherwise, if auto-compaction is off or there’s no valid positive threshold, the meter uses the full window. Pi’s own footer and the Live tab still show the full window.
 
 The optional `footer` object in `$PI_CODING_AGENT_DIR/context-settings.json` accepts booleans. Omitted keys use these defaults:
 

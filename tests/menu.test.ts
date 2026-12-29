@@ -1563,7 +1563,7 @@ test("edit a preset tool description, project its cost and override only matchin
   const app = setup(dir);
   app.tools.push(tool);
   await app.emit("session_start");
-  const open = ["\r", ...fromEnd(2), "\x1b[B", "e"];
+  const open = ["\r", ...fromEnd(3), "\x1b[B", "e"];
   app.previewKeys(...open, "\x1bOR", "\x13", "JS", "\r", "only", "\x1b[13;5u", "p", "\x13");
   await app.command();
   const text = "JS\nonly";

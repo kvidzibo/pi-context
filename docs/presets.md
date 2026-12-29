@@ -7,6 +7,16 @@ Create, save, assign and compare presets. For the ready-made templates, see [Bun
 3. Under **Model assignments**, press Enter on the row marked **Current** or choose **+ Assign model**. The picker works like `/model`: type to search or, if a scope is configured, press Tab to switch between scoped and all available models. Enter opens the preset list without switching models or changing Pi’s default. Only saved local presets and Default are available. Selecting one saves immediately. Assignments use exact `provider/id` keys. Several models can share one preset. Editing it updates all its assignments; renaming keeps them. Choosing **Default** removes an assignment. Deleting a preset returns its models to Default.
 4. For this session, choose **Apply extension changes** at the top of Presets. To exclude the same extensions on every normal Pi startup, highlight the saved preset and press **a → Apply extension settings globally**. See [Extensions](extensions.md).
 
+## Compact at
+
+In a local preset’s **Startup** tab, **Compact at** sets the context size above which Pi compacts, e.g. `200k` (stored as `"compactAt": 200000`, minimum 10,000). Leave it blank to keep Pi’s `compaction` settings, including per-model overrides. **Ctrl+S** saves; no reload is needed.
+
+The limit replaces Pi’s threshold, whether lower or higher, and works while **Auto-compact** is off. It then also enables Pi’s recovery from context overflow. Pi checks between turns, so long runs compact and continue. Usage can briefly exceed the limit before a check. Pi keeps `compaction.keepRecentTokens` of recent messages, but at most half the limit. Models whose context window is no larger than the limit keep Pi’s own settings.
+
+Pi has no extension API for this, so pi-context adjusts the open session’s compaction settings in memory and never writes them. If a Pi version doesn’t allow it, a warning says so and Pi’s settings apply.
+
+## Default and estimates
+
 **Default** is the baseline for unassigned models. Pi-context applies no startup exclusions, adds no rules, keeps Pi’s original global AGENTS.md (if loaded), and disables no extensions. Project instructions and Pi’s own settings still apply. Local presets store their exclusions, instruction choices and disabled user-extension paths in `context-settings.json`. Assignments are resolved at session start, model selection and when opening the menu. The active preset has a check mark. Capture is independent of presets.
 
 The footer shows the active named preset and its estimated change from Default, e.g. **Minimal −266 tok (−12%)**. Green means smaller, amber means larger. If Default is zero tokens, only the token difference is defined. Pi uses the [custom Layers icon](../src/layers.svg) at the full height of one row (two columns) with Kitty graphics, or the Nerd Font Layers glyph in text mode. When you drag to select the fullscreen status row, Pi Context temporarily uses text icons so Pi can highlight the selection without shifting the text.

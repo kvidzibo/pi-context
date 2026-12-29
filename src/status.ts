@@ -2,6 +2,7 @@ import { readdir, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { compactAtValue } from "./compact-at.ts";
 import { terminalSafe } from "./capture.ts";
 import { localPresets, readCatalog } from "./catalog.ts";
 import { charsPerToken, toTokens } from "./estimate.ts";
@@ -42,6 +43,7 @@ function describe(o: Entry) {
     case "exclusion": return `Startup · ${o.entry.source}: ${o.value ? "excluded" : "included"}`;
     case "description": return `${overrideLabel(o)}: ${o.value === null ? "original" : "rewritten"}`;
     case "extension": return `${overrideLabel(o)}: ${o.value ? "off" : "on"}`;
+    case "compactAt": return `${overrideLabel(o)}: ${compactAtValue(o.value)}`;
     case "compactParameters": return `${overrideLabel(o)}: ${o.value ? "on" : "off"}`;
     case "rule": return `${overrideLabel(o)}: ${o.value ?? "off"}`;
     case "rules": return `${overrideLabel(o)}: ${Array.isArray(o.value) ? o.value.join(", ") || "none" : o.value}`;
