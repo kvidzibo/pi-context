@@ -119,6 +119,8 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
       assert.ok(result instanceof Promise);
       return result;
     },
+    /** Esc visits Presets before closing, so the last menu is rarely the tab under test. */
+    lastView: (tab: string) => menus.findLast(menu => menu.includes(`[${tab}]`))!,
     previewKeys: (...keys: string[]) => previewKeys.push(...keys),
     confirm: (value: boolean) => { confirm = value; },
     action: (choice: number) => { action = choice; previewKeys.push("\t", "a"); },
@@ -462,14 +464,14 @@ test("Enter and Space cycle PR policy, update the preview and save only the chos
   await app.command();
   const views = app.menus.filter(menu => /› +Merge PRs/.test(menu));
   const [fresh, acknowledged, never, approval, automatic, off] = views;
-  assert.match(fresh, /Merge PRs +\d+ +○ New/);
+  assert.match(fresh, /Merge PRs +(\d+|—) +\d+ +○ New/);
   assert.match(fresh, /Enter mark off +Space mark off/);
-  assert.match(acknowledged, /Merge PRs +\d+ +○ Off/);
-  assert.match(never, /› +Merge PRs +\d+ +Never/);
+  assert.match(acknowledged, /Merge PRs +(\d+|—) +\d+ +○ Off/);
+  assert.match(never, /› +Merge PRs +(\d+|—) +\d+ +Never/);
   assert.match(never, /Enter cycle +Space cycle/);
-  assert.match(approval, /› +Merge PRs +\d+ +Explicit approval/);
-  assert.match(automatic, /› +Merge PRs +\d+ +Automatic after review and CI/);
-  assert.match(off, /Merge PRs +\d+ +○ Off/);
+  assert.match(approval, /› +Merge PRs +(\d+|—) +\d+ +Explicit approval/);
+  assert.match(automatic, /› +Merge PRs +(\d+|—) +\d+ +Automatic after review and CI/);
+  assert.match(off, /Merge PRs +(\d+|—) +\d+ +○ Off/);
   for (const view of [fresh, acknowledged, never, approval, automatic, off]) {
     assert.match(view, /│  1\. Never merge PRs\.\n.*│  2\. Never merge PRs unless explicitly approved by the user\./);
   }
@@ -493,17 +495,17 @@ test("group toggles skip New rules and save only individually acknowledged choic
   await app.command();
   const screens = app.menus.join("\n");
   const total = instructionLibrary().groups.find(group => group.id === "development")!.rules.length;
-  assert.match(screens, new RegExp(`▸ Development +· +${total} new +\\d+ +0/${total}\\b`));
-  assert.match(screens, /Smallest correct change +16 +○ New/);
-  assert.match(screens, /Visual drafts +\d+ +○ New/);
-  assert.match(screens, /Prefer icons +\d+ +○ New/);
-  assert.match(screens, /Consider generic solutions +\d+ +○ New/);
-  assert.match(screens, /Remove unnecessary code +\d+ +○ New/);
-  const expanded = `▾ Development +· +${total - 1} new +\\d+ +`;
-  assert.match(screens, new RegExp(`${expanded}0/${total}.*\\n +› +Smallest correct change +16 +○ Off`));
+  assert.match(screens, new RegExp(`▸ Development +· +${total} new +— +\\d+ +0/${total}\\b`));
+  assert.match(screens, /Smallest correct change +— +16 +○ New/);
+  assert.match(screens, /Visual drafts +(\d+|—) +\d+ +○ New/);
+  assert.match(screens, /Prefer icons +(\d+|—) +\d+ +○ New/);
+  assert.match(screens, /Consider generic solutions +(\d+|—) +\d+ +○ New/);
+  assert.match(screens, /Remove unnecessary code +(\d+|—) +\d+ +○ New/);
+  const expanded = `▾ Development +· +${total - 1} new +(\\d+|—) +\\d+ +`;
+  assert.match(screens, new RegExp(`${expanded}0/${total}.*\\n +› +Smallest correct change +— +16 +○ Off`));
   assert.match(screens, new RegExp(`› +${expanded}1/${total}\\b`));
-  assert.match(screens, new RegExp(`${expanded}1/${total}.*\\n +› +Smallest correct change +16 +Full`));
-  assert.doesNotMatch(screens, /Inspect the implementation +\d+ +(○ Off|● On)/);
+  assert.match(screens, new RegExp(`${expanded}1/${total}.*\\n +› +Smallest correct change +16 +16 +Full`));
+  assert.doesNotMatch(screens, /Inspect the implementation +(\d+|—) +\d+ +(○ Off|● On)/);
   assert.match(screens, /Make the smallest correct change\. Preserve unrelated work\./);
   const settings = join(dir, "context-settings.json");
   const [saved] = (await loadPreferences(settings)).presets!;
@@ -528,8 +530,8 @@ test("group toggles skip New rules and save only individually acknowledged choic
   assert.deepEqual(run.contextFiles, []);
   resumed.previewKeys("\t", "\t", "\r", down, " ", "\x1b", "\x1b");
   await resumed.command();
-  assert.ok(resumed.menus.some(screen => /Smallest correct change +16 +Full/.test(screen) &&
-    /Inspect the implementation +\d+ +○ New/.test(screen) && /Reasoning +· +4 new/.test(screen)));
+  assert.ok(resumed.menus.some(screen => /Smallest correct change +16 +16 +Full/.test(screen) &&
+    /Inspect the implementation +— +\d+ +○ New/.test(screen) && /Reasoning +· +4 new/.test(screen)));
   assert.deepEqual((await loadPreferences(settings)).presets![0], { ...saved, models: ["test/model"] });
 });
 
@@ -615,7 +617,7 @@ test("Default startup stays read-only across legacy sessions, snapshots, forced 
   assert.match(screens, /a snapshot/);
   const snapshot = app.menus.find(menu => menu.includes("Captured snapshot"))!;
   assert.match(snapshot, /a Default/);
-  assert.match(snapshot, /Esc Default/);
+  assert.match(snapshot, /Esc presets/);
   assert.doesNotMatch(snapshot, /Ctrl\+S/);
   assert.doesNotMatch(screens, /Space exclude|Save exclusions|Excluded/);
   assert.deepEqual((await loadPreferences(join(dir, "context-settings.json"))).presets, [
@@ -953,15 +955,15 @@ test("legacy Minimal assignments use a distinct linked copy and migrate only on 
   const rows = app.menus[0].split("\n").map(line => line.split("│")[0]);
   const start = rows.findIndex(line => line.includes("Bundled · Minimal"));
   assert.match(rows[start - 2], /Default.*base/);
-  assert.match(rows[start - 1], /minimal +· Independent/);
+  assert.match(rows[start - 1], /minimal +Independent/);
   assert.match(rows[start], /Bundled · Minimal +Coding and auto PRs/);
-  assert.match(rows[start + 1], /├─ alt · 0 overrides/);
-  assert.match(rows[start + 2], /└─ minimal \(2\) · 0 overrides +✓ Active/);
+  assert.match(rows[start + 1], /├─ alt +⚠ 3 updates +0 overrides/);
+  assert.match(rows[start + 2], /└─ minimal \(2\) +✓ Active +0 overrides/);
   assert.match(rows[start + 3], /Bundled · Worker +Delegated coding/);
   assert.match(rows[start + 4], /Bundled · Reviewer +Code reviews/);
-  assert.match(rows[start + 5], /└─ reviewer · 0 overrides/);
-  assert.match(rows[start + 6], /Bundled · Light Worker +(Research and tests )?· read, bash/);
-  assert.match(rows[start + 7], /Bundled · Manager +Queue and merge PRs · read, bash/);
+  assert.match(rows[start + 5], /└─ reviewer +0 overrides/);
+  assert.match(rows[start + 6], /Bundled · Light Worker +Research and tests +read, bash/);
+  assert.match(rows[start + 7], /Bundled · Manager +Queue and merge PRs +read, bash/);
   assert.doesNotMatch(app.menus[0], /pi-helper|pi-review|\/agent\//);
   assert.equal(await readFile(path, "utf8"), original);
   const resumed = setup(dir);
@@ -1276,7 +1278,7 @@ test("Customize saves only overrides, assigns by name and resets a single inheri
   assert.equal(local.link!.bundle, "minimal");
   assert.deepEqual(local.link!.overrides, [{ kind: "rule", id: "development/smallest-correct-change", value: null }]);
   assert.ok(!("disabled" in local));
-  assert.match(app.menus.at(-1)!, /Mine +· 1 override.*✓ Active/);
+  assert.match(app.menus.at(-1)!, /Mine +✓ Active +1 override/);
   const resumed = setup(dir);
   await resumed.emit("session_start");
   async function instructions() {
@@ -1318,14 +1320,14 @@ test("linked automation updates stay out of requests until reviewed and saved", 
     };
     app.previewKeys("a", "\x13");
     await app.command();
-    assert.match(app.menus[0], /Mine .*⚠ 3 updates.*✓ Active/);
+    assert.match(app.menus[0], /Mine ⚠ 3 +✓ Active/);
     const resumed = setup(dir);
     await resumed.emit("session_start");
     const options = { contextFiles: [], promptGuidelines: [] };
     await resumed.emit("before_agent_start", { systemPrompt: "", systemPromptOptions: options });
     assert.equal(options.promptGuidelines.join("\n").includes("After review loop, push"), answer === "Enable updates");
     await resumed.command();
-    assert.equal(resumed.menus[0].includes("⚠ 3 updates"), answer === "Cancel");
+    assert.equal(resumed.menus[0].includes("⚠ 3"), answer === "Cancel");
     assert.equal(resumed.notices.some(message => message.includes("held back")), answer === "Cancel");
   }
 });
@@ -1399,7 +1401,7 @@ test("Override marks the preset, startup table, included tools and their groups,
   app.previewKeys("\r", "\x1b[B", "p", "\r", "v", "\x1b", "p", "\t", "\t", "\r");
   await app.command();
   const [presets, startup, , split, expanded, reader, , , , extensions, tools] = app.menus;
-  assert.match(presets, /Lean · Independent +✓ Active +Tool override/);
+  assert.match(presets, /Lean +✓ Active +Independent[\s\S]*Tool descriptions changed: short, same\./);
   assert.doesNotMatch(presets, /Default.*Override/);
   assert.match(startup, /▸ demo +Override −1 +Partial/);
   assert.match(split, /short · Override · \d+ → \d+ tokens/);
@@ -1911,11 +1913,11 @@ test("only clicks on the rendered context meters dispatch the Live tab", async t
   assert.deepEqual(app.requests, Array(7).fill("/pi-context live"));
   app.previewKeys("\t");
   await Promise.all([app.command("live"), app.command("live")]);
-  assert.equal(app.menus.length, 2, "a second click during setup must not open a second menu");
-  assert.match(app.menus[0], /\[Live\][\s\S]*96,000 \/ 128,000 tokens/);
+  assert.equal(app.menus.length, 3, "a second click during setup must not open a second menu");
+  assert.match(app.menus[0], /\[Live\][\s\S]*96,000 \/ 111,616 tokens/);
   assert.match(app.menus[1], /\[Settings\]/);
   await app.command();
-  assert.match(app.menus[2], /\[Presets\]/, "the menu can be reopened after closing");
+  assert.match(app.menus[3], /\[Presets\]/, "the menu can be reopened after closing");
   await app.emit("session_shutdown");
   assert.equal(native.handleMouse, undefined);
 
@@ -2099,7 +2101,7 @@ test("bottom bar toggles persist independently of presets and update live usage 
   app.previewKeys("\x1b[Z", " ", down, down, "\r", down, down, " ", down, " ", down, " ", down, " ");
   await app.command();
   assert.match(app.menus[1], /PRESET +Current +Show[\s\S]*Tokens used +42k +○ Off[\s\S]*Context limit +112k +○ Off/);
-  assert.match(app.menus.at(-1)!, /Usage bar +━━━━━······· +● On[\s\S]*r restore defaults/);
+  assert.match(app.lastView("Settings"), /Usage bar +━━━━━······· +● On[\s\S]*r restore defaults/);
   assert.equal(footerText(status()!), "Focus 0% ━━━━━·······  42k / 112k ( 37.9%)");
   const saved = { icon: false, tokenDelta: false, tokensUsed: true, windowSize: true, percentUsed: true, usageBar: true };
   assert.deepEqual(await loadPreferences(path), { version: 1, disabled: [], presets: [preset], footer: saved, editor: "vim" });
@@ -2583,7 +2585,8 @@ test("Live uses the active preset and projected messages without editing the ses
   app.previewKeys("\x1b[Z", "\x1b[Z", "s", "v", "\x1b", "s", "p", " ", "\x13");
   await app.command();
   const [, , live, flat, full, , grouped, hidden] = app.menus;
-  assert.match(live, /\[Live\][\s\S]*38,889 \/ 272,000 tokens.*14.3% used/);
+  assert.match(live, /\[Live\][\s\S]*38,889 \/ 255,616 tokens.*15.2% used/);
+  assert.match(live, /Compacts at 255,616\. Pi keeps 16,384 of 272,000 tokens free\./);
   assert.match(live, /▾ Bash \(2\).*200 +56.5%/);
   assert.match(live, /› +AAAA.*100 +28.2%/);
   assert.match(live, /Read-only.*354 estimated tokens/);
@@ -2592,6 +2595,10 @@ test("Live uses the active preset and projected messages without editing the ses
   assert.match(full, /File contents\\u001b\[2J/);
   assert.match(grouped, /▾ Read \(1\)[\s\S]*› +File contents/);
   assert.doesNotMatch(hidden, /hide preview/);
+  app.settings.compaction = { enabled: false };
+  await app.command("live");
+  assert.match(app.menus.at(-1)!, /38,889 \/ 272,000 tokens.*14.3% used/);
+  assert.doesNotMatch(app.menus.at(-1)!, /Compacts at/);
   assert.deepEqual(session.getEntries(), before);
   assert.equal(app.entries.length, 0);
   assert.equal(await readFile(path, "utf8"), settings);
@@ -2733,8 +2740,8 @@ test("native menu cycles formats, defaults to a temporary directory, and resets 
     await app.emit(event);
     app.choose(2);
     await app.command();
-    assert.match(app.menus.at(-1)!, /Request capture   │   ○ Off/);
-    assert.match(app.menus.at(-1)!, /File format +Normalized YAML/);
+    assert.match(app.lastView("Capture"), /Request capture   │   ○ Off/);
+    assert.match(app.lastView("Capture"), /File format +Normalized YAML/);
     assert.notEqual(app.prefills.at(-1), directory);
     await app.emit("before_provider_request", { payload: { reset: true } });
     await app.emit("turn_end");
@@ -2862,7 +2869,7 @@ test("directory editing preserves capture state, saves privately, and reports pa
     app.choose(2, undefined);
     await app.command();
     assert.equal(app.prefills.at(-1), folder);
-    assert.match(app.menus.at(-1)!, /Request capture   │   ○ Off/, "cancelling preserves capture state");
+    assert.match(app.lastView("Capture"), /Request capture   │   ○ Off/, "cancelling preserves capture state");
 
     app.folder("\n");
     app.choose(2, undefined);
@@ -2960,7 +2967,7 @@ test("the capture bar stops capture or opens the directory with the saved editor
   app.whileOpen(() => app.click(0));
   await app.command();
   assert.equal(app.bar(), undefined);
-  assert.match(app.menus.at(-1)!, /Request capture   │   ○ Off[\s\S]*Start recording[\s\S]*Enter start/, "an open menu follows the bar");
+  assert.match(app.lastView("Capture"), /Request capture   │   ○ Off[\s\S]*Start recording[\s\S]*Enter start/, "an open menu follows the bar");
   await app.emit("before_provider_request", { payload: {} });
   assert.equal((await readdir(directory)).length, 1, "capture is off after the click");
 
@@ -2968,7 +2975,7 @@ test("the capture bar stops capture or opens the directory with the saved editor
   await next.emit("session_start");
   next.choose(undefined);
   await next.command();
-  assert.match(next.menus.at(-1)!, /Editor command\s+chmod 0750/);
+  assert.match(next.lastView("Capture"), /Editor command\s+chmod 0750/);
 
   const settings = join(agentDir, "context-settings.json");
   await writeFile(settings, JSON.stringify({ version: 1, disabled: [{ source: "s", text: "t", occurrence: 0, count: 1 }], editor: "" }));
@@ -3013,6 +3020,8 @@ test("copies suggest a free name, start without New rules, still confirm automat
   copy.previewKeys(down, "\r", "\t", ...Array(git).fill(down), "\r", ...Array(versioning + 1).fill(down), " ", " ", " ", save);
   await copy.command();
   assert.ok(prompts.some(prompt => prompt.startsWith("Enable automatic Git actions in Worker?")));
+  assert.ok(!prompts.some(prompt => prompt.startsWith("Customize Bundled · Worker")), "one prompt is enough without automation");
+  assert.match(titles.at(-1)!, /^New preset from Bundled · Worker\n.*package updates[\s\S]*Global AGENTS.md: off[\s\S]*Launch tools: Pi defaults[\s\S]*Leave blank for Worker$/);
   const [, worker] = (await loadPreferences(path)).presets!;
   assert.deepEqual([worker.name, worker.models], ["Worker", []]);
 
@@ -3020,6 +3029,44 @@ test("copies suggest a free name, start without New rules, still confirm automat
   copy.previewKeys("a");
   await copy.command();
   assert.match(titles.at(-1)!, /Leave blank for Minimal \(2\)$/);
+});
+
+test("every tab shows the unsaved draft and Esc returns to Presets", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-draft-tabs-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const app = setup(dir);
+  await app.emit("session_start");
+  app.ctx.ui.input = async () => "Mine";
+  const back = "\x1b[Z", escape = "\x1b";
+  app.previewKeys(...newPresetKeys, escape, back, escape, back, back, escape, back, back, back, escape);
+  await app.command();
+  for (const tab of ["Settings", "Live", "Capture"]) {
+    const view = app.menus.find((menu, i) => menu.includes(`[${tab}]`) && /\[Presets\][\s\S]*● Mine unsaved[\s\S]*Save draft · Mine[\s\S]*Esc close/.test(app.menus[i + 1] ?? ""));
+    assert.match(view ?? "", /● Mine unsaved[\s\S]*Ctrl\+S save preset[\s\S]*Esc presets/, tab);
+  }
+
+  // Recording doesn't touch the draft, so only saving waits for the response.
+  app.previewKeys(...newPresetKeys, back, back, back, back);
+  let idle = true;
+  app.ctx.isIdle = () => idle;
+  const { custom } = app.ctx.ui;
+  app.ctx.ui.custom = ((factory: any) => custom((...args: any[]) => {
+    const menu = factory(...args);
+    if (menu.render(160).join("\n").includes("[Capture]") && idle) {
+      idle = false;
+      app.previewKeys("\x13", "\x1b[H", "\r");
+    }
+    return menu;
+  })) as typeof custom;
+  await app.command();
+  assert.match(app.notices.join("\n"), /Wait for the current response/);
+  assert.match(app.lastView("Capture"), /● Recording +● Mine unsaved/);
+  assert.deepEqual(await readdir(dir), []);
+
+  const opened = app.menus.length;
+  await app.command("live");
+  assert.equal(app.menus.length, opened + 1);
+  assert.match(app.menus.at(-1)!, /\[Live\][\s\S]*Esc close/);
 });
 
 test("invalid preset warnings name the entry and leave the Error: prefix to Pi", async t => {

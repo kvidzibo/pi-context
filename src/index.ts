@@ -219,22 +219,26 @@ export default function contextInspector(pi: ExtensionAPI) {
         }
         try { await controls.refresh(ctx); } catch (error) { ctx.ui.notify(terminalSafe(reason(error)), "error"); }
         const nav: Navigation = { tab: target ? "Live" : "Presets", selected: {} };
+        // Esc closes the menu if it opened on Live, until another tab is visited.
+        let direct = nav.tab === "Live";
         const expanded = new Set<string>();
         const instructionFolds = new Set<string>();
         let finished = false;
         const finish = () => { finished = true; };
         const editor = presetEditor(pi, ctx, controls, nav, finish);
         while (!finished) {
+          direct &&= nav.tab === "Live";
           try {
             const panel = nav.tab === "Presets" ? await editor.overview()
               : nav.tab === "Startup" ? await controls.panel(ctx, finish, editor.draft, editor.draft ? editor.folds : undefined)
               : nav.tab === "Live" ? livePanel(controls.applyPreset(ctx.sessionManager.buildSessionProjection().messages), ctx.getContextUsage(), nav, contextSources(pi.events), pi.getAllTools(),
-                hiddenTools(pi, ctx.model, controls.codemodeOnly))
+                hiddenTools(pi, ctx.model, controls.codemodeOnly), window => controls.contextLimit(ctx, window))
               : nav.tab === "Instructions" ? await modelPanel(ctx, agentDir, editor.draft, instructionFolds)
               : nav.tab === "Extensions" ? await extensionsPanel(pi, ctx, agentDir, expanded, editor.draft, controls.codemodeOnly)
               : nav.tab === "Settings" ? controls.settings(ctx)
               : capturePanel(ctx);
             await editor.decorate(panel);
+            if (direct) panel.back = undefined;
             const action = await preview(ctx, nav, panel);
             if (!action) { if (await editor.discard()) return; continue; }
             try { await action(); }

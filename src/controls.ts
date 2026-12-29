@@ -354,7 +354,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     return result;
   }
   return {
-    codemodeOnly, panel, settings: footer.panel, estimate, pending, reloadChanges, applyPreset, agentDir,
+    codemodeOnly, panel, settings: footer.panel, contextLimit: footer.limit, estimate, pending, reloadChanges, applyPreset, agentDir,
     startupContext: (ctx: ExtensionCommandContext, preset?: Preset) => startupContext(pi, ctx, agentDir, preset, sources()),
     get showingSnapshot() { return showSnapshot && !!snapshot; },
     hideSnapshot() { showSnapshot = false; },

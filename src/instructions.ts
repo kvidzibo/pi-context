@@ -95,7 +95,7 @@ function loadGroup(label: string) {
   return { id, label, path, rules: parseBundledRules(readFileSync(path, "utf8"), id, path) };
 }
 
-/** Purposes by bundle ID, in menu order. Keep them short enough to fit beside the name. */
+/** Purposes by bundle ID, in menu order. Keep them short: they get their own column in Presets. */
 export const bundlePurposes: Record<string, string> = {
   minimal: "Coding and auto PRs",
   worker: "Delegated coding",

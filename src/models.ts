@@ -211,6 +211,7 @@ function bundledItems(ctx: ExtensionCommandContext, preset: Preset): Item[] {
       const action = fresh ? "mark off" : variants ? "cycle" : choice ? "disable" : "enable";
       return { id: "rule:" + rule.id, label: rule.label, value,
         source: group.path, raw, ruleOptions, chars: (choice ?? rule.choices[0]).text.length + 3,
+        selectedChars: choice ? choice.text.length + 3 : 0,
         enterLabel: action, enter: cycle, spaceLabel: action, space: cycle };
     });
     const count = group.rules.filter(rule => selected.has(rule.id)).length;
@@ -219,10 +220,11 @@ function bundledItems(ctx: ExtensionCommandContext, preset: Preset): Item[] {
     const all = count === targets.length;
     const raw = children.map(child => "- " + child.raw).join("\n");
     return {
-      section: index === 0 ? ["Bundled rules", "≈ Tokens   Status"] : undefined,
+      section: index === 0 ? ["Bundled rules", "≈ Selected     All    Status"] : undefined,
       id: "group:" + group.id, label: group.label + (newCount ? "  ·  " + newCount + " new" : ""),
       value: count + "/" + children.length,
       source: group.path, raw, chars: children.reduce((sum, child) => sum + child.chars, 0),
+      selectedChars: children.reduce((sum, child) => sum + child.selectedChars, 0),
       spaceLabel: (all ? "disable " : "enable ") + (newCount ? "known" : "all"),
       space: targets.length ? () => change(targets, all ? "disable" : "enable") : undefined,
       children,
