@@ -706,7 +706,7 @@ test("startup branches filter only exact source matches and persist across reque
   await app.command();
   assert.match(app.menus.join("\n"), /Excluded/);
   assert.match(app.menus.join("\n"), /Unsaved/);
-  assert.match(app.menus.join("\n"), /saved +≈/);
+  assert.match(app.menus.join("\n"), /≈ \d+ tokens +−\d+ vs Default/);
   assert.equal((await app.emit("context_with_system", { messages })).messages[0].sections.project_context, "");
   const resumed = setup(directory, app.sessionEntries);
   resumed.ctx.getSystemPrompt = app.ctx.getSystemPrompt;
@@ -1737,6 +1737,59 @@ test("preset Extensions switches to an allowlist without changing global setting
   await app.emit("model_select");
   assert.ok(app.statuses.has("pi-context-preset"));
   await assert.rejects(readFile(join(dir, "settings.json")), { code: "ENOENT" });
+});
+
+test("a rule change that breaks an exclusion warns, and undo restores it", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-changed-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const system = "<tools>\n</tools>\n\n<rules>\n- Base\n</rules>\n\n<docs>\n</docs>";
+  const disabled = flatten(branches([{ role: "system", content: system }])).filter(node => node.raw.startsWith("<rules>")).map(node => node.exclusion);
+  assert.equal(disabled.length, 1);
+  const preset = { name: "Quiet", models: ["test/model"], agents: "original", rules: [], disabled, disabledExtensions: [],
+    knownBundledRules: instructionLibrary().rules.map(rule => rule.id) };
+  const path = join(dir, "context-settings.json");
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  const app = setup(dir);
+  app.ctx.getSystemPrompt = () => system;
+  await app.emit("session_start");
+  const down = "\x1b[B";
+  // Turn on the first rule, look at Startup, then undo from there.
+  app.previewKeys("\t", "\t", "\r", down, " ", "\x1b[Z", "z", "\x1b", "\x1b");
+  await app.command();
+  const warned = app.menus.filter(screen => /Exclusion no longer applies: Rules changed, ≈ \d+ tokens sent again/.test(screen));
+  assert.ok(warned.some(screen => screen.includes("[Instructions]") && /1 rule turned on\./.test(screen) && /z undo/.test(screen)));
+  assert.ok(warned.some(screen => screen.includes("[Startup]") && /Rules +⚠ Sent again/.test(screen)));
+  const undone = app.menus.find(screen => /Undone: .*1 rule turned on\./.test(screen))!;
+  assert.match(undone, /Rules +Excluded/);
+  assert.doesNotMatch(undone, /no longer applies|Unsaved|z undo/);
+});
+
+test("a preset can be used from its row, and later saves offer one reload per extension change", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-use-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const probe = join(dir, "probe.ts");
+  const preset = { name: "Lean", models: [], agents: "auto", rules: "auto", disabled: [], disabledExtensions: [probe] };
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  const app = setup(dir);
+  await app.emit("session_start");
+  const prompts: string[] = [];
+  app.ctx.ui.select = async (prompt: string, choices: string[]) => {
+    prompts.push(prompt);
+    return choices.find(choice => choice === "Later" || choice === "Use for test/model") ?? choices[0];
+  };
+  const down = "\x1b[B";
+  app.previewKeys("\x1b[H", down, "u", "\t", "\x1b[F", "\r", "\x13", "\x1b");
+  app.ctx.ui.input = async () => "read";
+  await app.command();
+  assert.match(app.menus.join("\n"), /› +Lean[^]*u use for model/);
+  const [saved] = (await loadPreferences(path)).presets!;
+  assert.ok("agents" in saved);
+  assert.deepEqual(saved.models, ["test/model"]);
+  assert.deepEqual(saved.launchTools, ["read"]);
+  assert.deepEqual(prompts.filter(prompt => prompt.startsWith("Reload")),
+    ["Reload to apply extension changes?\nStill loaded: probe\nCapture resets in this session. Your conversation stays."]);
+  assert.match(app.menus.at(-1)!, /Apply extension changes +Reload required/);
 });
 
 test("the reload warning remains when returning to Default clears the preset delta", async t => {

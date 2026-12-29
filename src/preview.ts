@@ -44,10 +44,14 @@ export interface Item {
   liveTokens?: number;
   state?: "on" | "off" | "mixed";
   inherited?: boolean;
+  /** An exclusion covered this text until it changed. */
+  changed?: boolean;
   children?: Item[];
   enter?: Action;
   space?: Action;
   spaceLabel?: string;
+  use?: Action;
+  useLabel?: string;
 }
 export interface Panel {
   title: string;
@@ -56,7 +60,11 @@ export interface Panel {
   note?: string;
   hint?: string;
   banner?: string;
-  savings?: string;
+  warning?: string;
+  /** What just happened, shown while the row it happened on stays selected. */
+  status?: { id?: string; text: string };
+  /** Signed token difference from Default. */
+  delta?: number;
   startupChars?: number;
   live?: { total: number; percent?: number | null; flat: boolean; sort: Action };
   unsaved?: boolean;
@@ -68,6 +76,7 @@ export interface Panel {
   actions?: (id?: string) => void | Promise<void>;
   save?: Action;
   reset?: Action;
+  undo?: Action;
   back?: Action;
 }
 export { tokens } from "./layout.ts";
@@ -205,6 +214,8 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
         else if (matchesKey(data, "e") && item?.description && panel.save) {
           return activate(() => editDescription(ctx, item, panel, tabs));
         } else if (matchesKey(data, "a") && panel.actions) return activate(() => panel.actions!(item?.id));
+        else if (matchesKey(data, "z") && panel.undo) return activate(panel.undo);
+        else if (matchesKey(data, "u") && item?.use) return activate(item.use);
         else if (matchesKey(data, "ctrl+s") && panel.save) return activate(panel.save);
         else if (keys.matches(data, "tui.select.up")) select(index - 1);
         else if (keys.matches(data, "tui.select.down")) select(index + 1);

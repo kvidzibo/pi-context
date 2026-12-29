@@ -83,6 +83,23 @@ async function pickAssignment(ctx: ExtensionCommandContext, key: string, catalog
   return assigned(presets, name, key);
 }
 
+function describeChange(before: Preset, after: Preset, label = "Preset") {
+  const [old, next] = [before, after].map(p => selectedRules(p.bundledRules));
+  const on = [...next.keys()].filter(id => !old.has(id)).length;
+  const off = [...old.keys()].filter(id => !next.has(id)).length;
+  const rules = (n: number) => `${n} rule${n === 1 ? "" : "s"} turned `;
+  const exclusions = after.disabled.length - before.disabled.length;
+  return label + " · " + (on ? rules(on) + "on" : off ? rules(off) + "off"
+    : exclusions ? exclusions > 0 ? "excluded" : "restored" : "changed");
+}
+
+function findItem(items: Item[], id?: string): Item | undefined {
+  for (const item of items) {
+    const found = item.id === id ? item : findItem(item.children ?? [], id);
+    if (found) return found;
+  }
+}
+
 export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, controls: Controls, nav: Navigation, finish: () => void) {
   const current = modelKey(ctx.model);
   // model_select replaces the live catalog, not the revision this draft edits.
@@ -94,6 +111,45 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
   }
   if (!controls.pending() && draft) nav.selected.Presets = "preset:" + draft.name;
   const folds = new Set<string>();
+  // Panels edit the draft in place. Replacing it (open, save, discard) starts a new history.
+  let seen: { draft?: Preset; copy?: Preset } = {};
+  let history: { draft: Preset; text: string }[] = [];
+  let status: Panel["status"];
+  function track(panel: Panel) {
+    if (draft !== seen.draft) history = [];
+    else if (draft && seen.copy && !isDeepStrictEqual(draft, seen.copy)) {
+      const item = findItem(panel.items, nav.selected[nav.tab]);
+      const text = describeChange(seen.copy, draft, item?.label);
+      history.push({ draft: seen.copy, text });
+      status = { id: item?.id, text: text + "." };
+    }
+    seen = { draft, copy: structuredClone(draft) };
+  }
+  function undo() {
+    const last = history.pop();
+    if (!last) return;
+    draft = last.draft;
+    seen = { draft, copy: structuredClone(draft) };
+    status = { text: "Undone: " + last.text + "." };
+  }
+  async function reload() {
+    finish();
+    await reloadExtensions(ctx, pi, controls.active, controls.loadout, controls.agentDir);
+  }
+  // Ask once per set of changes. The Presets row stays as a reminder.
+  let postponed: string | undefined;
+  async function offerReload() {
+    const changes = controls.reloadChanges();
+    const key = changes && JSON.stringify(changes);
+    if (!changes || key === postponed) { postponed = key; return; }
+    const names = (paths: string[]) => paths.slice(0, 5).map(path => terminalSafe(extensionName(path))).join(", ") +
+      (paths.length > 5 ? ` and ${paths.length - 5} more` : "");
+    const answer = await ctx.ui.select(["Reload to apply extension changes?",
+      changes.off.length && "Still loaded: " + names(changes.off), changes.on.length && "Not loaded yet: " + names(changes.on),
+      "Capture resets in this session. Your conversation stays."].filter(Boolean).join("\n"), ["Reload now", "Later"]);
+    if (answer === "Reload now") return reload();
+    postponed = key;
+  }
   const saved = (catalog = draftCatalog) => catalog.presets.find(p => p.name === draft?.name);
   const dirty = () => !!draft && !isDeepStrictEqual(draft, saved());
   // Reopening a refreshed row should pick up external edits unless we'd lose local ones.
@@ -151,7 +207,10 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     nav.selected.Presets = "preset:" + name;
     const offer = !previous && current;
     ctx.ui.notify("Saved " + name + (next.models.length || offer ? "." : ". Assign it to a model or select it in a launcher."), "info");
-    if (!offer) return;
+    if (offer) await offerAssignment(name);
+    await offerReload();
+  }
+  async function offerAssignment(name: string) {
     const catalog = draftCatalog;
     if (!await confirmAction(ctx, `Assign ${name} to ${terminalSafe(current)}?\nCurrent: ${terminalSafe(assignmentName(catalog.presets, current))}\n` +
       "You can also do this later under Model assignments or select the preset in a launcher.", "Assign", "Not now")) return;
@@ -159,18 +218,23 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     draft = structuredClone(saved());
     ctx.ui.notify(`Assigned ${name} to ${terminalSafe(current)}.`, "info");
   }
-  async function assign(key: string) {
+  async function assign(key: string, name?: string) {
     if (dirty()) throw new Error("Save or discard the draft before assigning a preset.");
     // A model switch can refresh controls while the picker is open. Check
     // for concurrent edits against the same catalog the user saw.
     const catalog = controls.catalog;
-    const next = await pickAssignment(ctx, key, catalog);
+    const next = name ? assigned(catalog.presets, name, key) : await pickAssignment(ctx, key, catalog);
     if (!next) return;
     await controls.commit(ctx, next, catalog);
     resetDraft(key === current ? controls.active : saved(controls.catalog));
     folds.clear();
     nav.selected.Presets = "preset:" + (controls.active?.name ?? "Default");
+    if (name) ctx.ui.notify(`Assigned ${name} to ${terminalSafe(key)}.`, "info");
+    await offerReload();
   }
+  // Bundled presets need a local copy before they can be assigned.
+  const usable = (catalog: Catalog, name: string) => !!current && !catalog.presets.some(p => p.name === name && catalog.bundles.has(name)) &&
+    assignmentName(catalog.presets, current) !== name;
   function linkInfo(catalog: Catalog, p: Preset) {
     if (!p.link) return;
     const base = bundle(catalog, p.link.bundle);
@@ -226,6 +290,9 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       : ["Edit", "Duplicate", "Export preset", "Rename", "Delete"];
     if (info?.local.link.overrides.length) options.splice(1, 0, "Reset to inherited");
     if (info?.pending.length) options.splice(1, 0, "Review updates");
+    const use = "Use for " + terminalSafe(current);
+    const name = p?.name ?? (id === "preset:Default" ? "Default" : undefined);
+    if (name && usable(catalog, name)) options.unshift(use);
     const apply = "Apply extension settings globally";
     const restore = "Restore previous extension settings";
     if (id?.startsWith("preset:")) {
@@ -235,6 +302,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     if (dirty()) options.push("Save draft", "Discard draft");
     const choice = await ctx.ui.select(p ? "Manage preset  /  " + p.name : "Presets", options);
     if (!choice) return;
+    if (choice === use) return assign(current, name);
     if (choice === apply || choice === restore) {
       if (dirty()) throw new Error("Save or discard the draft before changing global extension settings.");
       const applying = choice === apply;
@@ -291,8 +359,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         enter: async () => {
           const prompt = `Reload extensions for ${active}?\nCapture resets in this session. Other sessions stay unchanged.`;
           if (!await discard() || !await confirmAction(ctx, prompt, "Reload this session")) return;
-          finish();
-          await reloadExtensions(ctx, pi, controls.active, controls.loadout, controls.agentDir);
+          await reload();
         } });
     }
     const firstPreset = items.length;
@@ -347,6 +414,8 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         chars, value: (i ? (delta > 0 ? "+" : "") + delta + (percent === undefined ? " tok" : "%") : "base") + (error ? " ⚠" : ""),
         source: "≈ " + tokens(chars) + " startup tokens" + (p.launchTools ? " with launch tools" : "") + " · " + (bundled ? "Read-only template" : p.models.length ? p.models.join(", ") : i ? "Unassigned" : "All other models"),
         raw: describe(extensions), preview: describe(extensions.map(extensionName)),
+        use: usable(catalog, p.name) ? () => assign(current, p.name) : undefined,
+        useLabel: "use for " + terminalSafe(ctx.model?.id ?? ""),
         enter: () => bundled ? edit(catalog, p, "Customize") : edit(catalog, i ? p : undefined) });
     });
     items[firstPreset].section = ["Presets", "≈ Startup tokens  vs base"];
@@ -372,6 +441,9 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     overview, discard, folds,
     get draft() { return draft; },
     async decorate(panel: Panel) {
+      track(panel);
+      panel.status = status;
+      status = undefined;
       if (nav.tab !== "Startup") controls.hideSnapshot();
       if (nav.tab === "Presets" || nav.tab === "Live" || (nav.tab === "Startup" && controls.showingSnapshot && !draft)) {
         panel.banner = firstRequestUsage(ctx.sessionManager.getBranch());
@@ -393,6 +465,8 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       if (draft && nav.tab !== "Startup") {
         const { chars, overridden } = await controls.estimate(ctx, draft);
         panel.summary = "≈ " + tokens(chars) + " startup tokens" + (draft.launchTools ? " with launch tools" : "");
+        // Toggling a rule here can bring back a Rules group excluded in Startup.
+        panel.warning = (await controls.panel(ctx, finish, draft, new Set())).warning;
         // Extensions shows live registration sizes, not projected preset costs.
         if (nav.tab === "Extensions" && overridden.size) {
           for (const group of panel.items) {
@@ -410,7 +484,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       if (draft && draftCatalog.bundles.has(draft.name)) {
         panel.title = draft.name + "  ·  Read-only";
         panel.banner = "Presets → Enter to create a linked copy, or a → Duplicate for an independent copy.";
-        panel.hint = panel.actions = undefined;
+        panel.hint = panel.actions = panel.warning = undefined;
         function readOnly(item: Item) {
           item.enter = item.space = item.description = undefined;
           item.children?.forEach(readOnly);
@@ -419,6 +493,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       } else if (draft || nav.tab === "Startup") {
         if (draft && nav.tab === "Startup") panel.items.push(compactParametersItem(draft), launchToolsItem(ctx, draft));
         panel.save = save;
+        if (history.length) panel.undo = undo;
       }
       if (!draft && nav.tab === "Startup") panel.saveLabel = "save as preset";
       panel.back = () => { nav.tab = "Presets"; };

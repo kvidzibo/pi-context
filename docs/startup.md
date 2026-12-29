@@ -33,6 +33,8 @@ Default always opens on the live baseline. After the first request, press **a** 
 
 Default’s expansion state persists in the active session branch across `/reload`, resume, and forks. Named preset exclusions apply on each normal model call, including tool follow-ups and later system patches. Filtering does not rewrite stored history or affect later chat messages, tool results or images. Source scope, exact text and duplicate occurrence/count must match; changed or ambiguous branches remain enabled. A quoted `project_instructions` wrapper in an extension message belongs to that message, not the file. Repeated sections of the same name or files with the same path share a duplicate count, so adding or removing a copy invalidates exclusions for duplicated text.
 
+When text you excluded changes, such as **Rules** after you turn on a bundled rule, it is sent again. The preset editor then warns above the list and marks the row **⚠ Sent again** in Startup. Press **Space** on that row to exclude the new text. The warning skips exclusions that ship with bundled presets, because those list text for several models and tool sets.
+
 **Upgrading:** Legacy top-level `disabled` entries in `$PI_CODING_AGENT_DIR/context-settings.json` (normally `~/.pi/agent/context-settings.json`) and session exclusions are ignored, not applied to new presets. To reuse old exclusions, copy them into a named preset’s `disabled` array. To restore automatic instruction matching, select **Match model** in that preset. Existing named presets keep their settings.
 
 On a named preset, press **a** for the following actions:

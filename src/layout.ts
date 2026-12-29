@@ -121,7 +121,11 @@ export function renderList(list: List): { lines: string[]; height: number; split
   if (tab === "Settings") { title = theme.bold(title); summary = muted(summary); }
   if (tab === "Presets") title = good(theme.bold(title));
   if (tab === "Extensions" && !panel.save) title = warn(theme.bold(title));
-  if (panel.savings) summary = good(panel.savings) + "   " + theme.bold(summary);
+  if (panel.delta !== undefined) {
+    const { delta } = panel;
+    const change = (delta < 0 ? "−" : "+") + Math.abs(delta).toLocaleString("en-US") + " vs Default";
+    summary = theme.bold(summary) + (delta ? "   " + (delta < 0 ? good : warn)(change) : "");
+  }
   if (tab === "Capture") summary = summary.startsWith("●") ? theme.fg("error", theme.bold(summary)) : muted(summary);
   if (panel.unsaved) {
     const marker = warn("● Unsaved");
@@ -142,6 +146,7 @@ export function renderList(list: List): { lines: string[]; height: number; split
   header.push(summary && visibleWidth(title + summary) + 7 <= summaryWidth
     ? title + dim("   │   ") + summary
     : pair(title, summary, summaryWidth, live ? Math.min(visibleWidth(title), Math.max(0, summaryWidth - visibleWidth(summary) - 1)) : undefined));
+  if (panel.warning) header.push(...wrapTextWithAnsi(warn("⚠ " + terminalSafe(panel.warning)), inner).slice(0, 2));
   if (panel.banner) {
     const banner = tab === "Capture" ? warn("!  " + panel.banner) : muted(panel.banner);
     header.push(...wrapTextWithAnsi(banner, inner).slice(0, 2));
@@ -219,7 +224,7 @@ export function renderList(list: List): { lines: string[]; height: number; split
         const delta = value.startsWith("-") ? good(value) : value.startsWith("+") ? warn(value) : muted(value);
         value = cost + (left < 68 ? " " + delta : align(delta, 9));
       } else {
-        const state = item.inherited ? "Inherited" : item.state === "off" ? "Excluded" : item.state === "mixed" ? "Partial" : "";
+        const state = item.changed ? "⚠ Sent again" : item.inherited ? "Inherited" : item.state === "off" ? "Excluded" : item.state === "mixed" ? "Partial" : "";
         value = (state ? warn(state) + (bar ? "   " : " ") : "") + cost;
       }
     }
@@ -256,12 +261,14 @@ export function renderList(list: List): { lines: string[]; height: number; split
     return active ? theme.bg("selectedBg", line) : line;
   }
 
-  const note = current?.inherited ? "Excluded by parent. Restore the parent first."
+  const status = panel.status && (!panel.status.id || panel.status.id === current?.id) ? panel.status.text : undefined;
+  const note = status ?? (current?.changed ? "The source text changed, so your exclusion no longer matches it."
+    : current?.inherited ? "Excluded by parent. Restore the parent first."
     : current?.state === "mixed" ? "Partial: some items in this group are excluded."
     : current?.state === "off" ? "Excluded from startup. The source text is unchanged."
-    : panel.note ?? current?.hint ?? panel.hint ?? (!current ? "No entries." : split && hasExcerpt ? undefined : shortPath(current.source));
+    : panel.note ?? current?.hint ?? panel.hint ?? (!current ? "No entries." : split && hasExcerpt ? undefined : shortPath(current.source)));
   const showRule = !split && isRule;
-  const footer = !note || (showRule && !panel.note) ? [] : wrapTextWithAnsi(muted(terminalSafe(note)), inner).slice(0, 2);
+  const footer = !note || (showRule && !panel.note && !status) ? [] : wrapTextWithAnsi(muted(terminalSafe(note)), inner).slice(0, 2);
   // Wrap between shortcuts, never between a key and its action.
   const keys: string[] = [];
   function shortcuts(...pairs: [string, string | undefined][]) {
@@ -282,8 +289,8 @@ export function renderList(list: List): { lines: string[]; height: number; split
   if (panel.reset) {
     shortcuts(["↑↓", "move"], ["Space", "toggle"], ["r", "restore defaults"], ["Tab", "section"], ["Esc", "close"]);
   } else {
-    shortcuts(["s", live && current && (live.flat ? "group by source" : "largest first")], ["e", current?.description && "edit description"], ["Enter", enter], ["Space", current?.space && current.spaceLabel],
-      ["Ctrl+S", panel.save && (panel.saveLabel ?? "save preset")], ["a", panel.actions && (panel.actionsLabel ?? "actions")]);
+    shortcuts(["s", live && current && (live.flat ? "group by source" : "largest first")], ["e", current?.description && "edit description"], ["u", current?.use && current.useLabel], ["Enter", enter], ["Space", current?.space && current.spaceLabel],
+      ["Ctrl+S", panel.save && (panel.saveLabel ?? "save preset")], ["z", panel.undo && "undo"], ["a", panel.actions && (panel.actionsLabel ?? "actions")]);
     const previewLabel = width < 80 ? "full view" : hasExcerpt ? (split ? "preview below" : "side preview")
       : split ? "hide preview" : "preview";
     shortcuts(["↑↓", current && "move"], ["Tab", "section"], ["p", current && previewLabel],
