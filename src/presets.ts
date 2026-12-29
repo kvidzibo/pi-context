@@ -101,8 +101,8 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
   const discard = async () => !dirty() || await confirmAction(ctx,
     `Discard changes to ${draft!.name}?\nThe saved settings will not change.`, "Discard changes", "Keep editing");
   async function askName(catalog: Catalog, title: string, source?: Preset) {
-    const suggestion = source && uniqueName(source.name.replace(/^Bundled · /, "").replace(/ \(\d+\)$/, ""),
-      new Set(catalog.presets.map(p => p.name.toLowerCase())));
+    const suggestion = source && uniqueName(source.name.replace(/^Bundled · /, "").replace(/\s+\(\d+\)$/, ""),
+      new Set(["default", ...catalog.presets.map(p => p.name.toLowerCase())]));
     const input = await ctx.ui.input(title + "\nChoose a unique name other than Default." +
       (suggestion ? `\nLeave blank for ${suggestion}` : ""));
     if (input === undefined) return;
