@@ -8,7 +8,7 @@ export function charsPerToken(model = "") {
   return claude && Number(claude[1]) >= 5 && Number(claude[1]) < 100 ? 2.5 : 4;
 }
 
-// The menu, startup table and footer all describe the session's current model.
+// The menu, startup table and footer all describe the current model of the one session with a terminal UI.
 let ratio = charsPerToken();
 export function estimateFor(model: string) { ratio = charsPerToken(model); }
 export const currentRatio = () => ratio;

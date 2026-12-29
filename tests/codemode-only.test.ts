@@ -123,14 +123,13 @@ test("a preset with launch tools is projected as a session started with only tho
   const all = ["read", "bash", "edit", "write", "codemode"];
   for (const model of [listed, other]) {
     const parent = await open(model, "on", [...all, "grep"]);
-    parent.session.setActiveToolsByName(all);
+    // Launch tools can be missing from the session and in another order.
+    parent.session.setActiveToolsByName(model === listed ? all : ["write", "read", "grep", "codemode"]);
     for (const launchTools of [["read", "bash"], ["read", "bash", "grep"]]) {
       const launched = await (await open(model, "on", launchTools)).project();
-      // Pi adds this one line only without search tools. The estimate keeps the session's.
-      const lines = (text: unknown) => (text as string).split("\n").filter(line => !line.startsWith("- Use bash for file operations")).sort();
       for (const projected of [await parent.project(launchTools), (await parent.send(), await parent.project(launchTools))]) {
         assert.deepEqual(projected.toolsAdded!.map(tool => tool.name).sort(), launchTools.slice().sort());
-        assert.deepEqual(lines(projected.content), lines(launched.content));
+        assert.equal(projected.content, launched.content);
       }
     }
   }

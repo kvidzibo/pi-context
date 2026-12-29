@@ -164,6 +164,29 @@ function previewPrompt(pi: Registry, base: string, selectedTools: string[], cust
   return { prompt, preview: sections.length || guidelines.size ? preview : undefined };
 }
 
+// Pi writes this rule itself, only for a shell without search tools.
+const shellRule = /^- Use (?:bash|PowerShell|bash or PowerShell) for file operations like /;
+
+/** Rewrite Pi's generated tool and rule lists for other tools, in Pi's order so that saved exclusions still match. */
+function relist(text: string, tools: ToolInfo[], previous: ToolInfo[], kept: string[], snippets: Record<string, string> = {}) {
+  const rules = (list: ToolInfo[]) => list.flatMap(t => t.promptGuidelines ?? []).map(rule => "- " + rule.trim());
+  const names = tools.map(t => t.name);
+  const [bash, powershell] = ["bash", "powershell"].map(name => names.includes(name));
+  const shell = (bash || powershell) && !["grep", "find", "ls"].some(name => names.includes(name))
+    ? [bash && !powershell ? "- Use bash for file operations like ls, rg, find"
+      : `- Use ${bash ? "bash or " : ""}PowerShell for file operations like listing, searching, and finding files`] : [];
+  const next = [...new Set([...shell, ...rules(tools)])];
+  const removed = new Set(rules(previous));
+  for (const rule of kept) removed.delete("- " + rule.trim());
+  return text.replace(/<tools>\n([\s\S]*?)\n<\/tools>\n\n<rules>\n([\s\S]*?)\n<\/rules>(?=\n\n<docs>)/, (_, list: string, body: string) => {
+    const tail = list.lastIndexOf("\n\n");
+    const lines = list.slice(0, tail < 0 ? undefined : tail).split("\n");
+    const summaries = names.flatMap(name => lines.find(line => line.startsWith(`- ${name}: `)) ?? (snippets[name] ? `- ${name}: ${snippets[name]}` : []));
+    const rest = body.split("\n").filter(line => !removed.has(line) && !next.includes(line) && !shellRule.test(line));
+    return `<tools>\n${summaries.join("\n") || "(none)"}${tail < 0 ? "" : list.slice(tail)}\n</tools>\n\n<rules>\n${[...next, ...rest].join("\n")}\n</rules>`;
+  });
+}
+
 export function projectedStartup(pi: Registry, ctx: PromptContext, agentDir: string, profile: Profile,
   preset: Preset | undefined, { base, forced, snapshot, omitted = [], codemodeOnly, launchTools }: SessionSources) {
   const session = new Set(pi.getActiveTools());
@@ -193,18 +216,14 @@ export function projectedStartup(pi: Registry, ctx: PromptContext, agentDir: str
   const section = codemode && codemodeSection(pi, [...listed.values()], selectedTools, only, preset);
   // Pi leaves these out of the request and its tool and rule lists. The section declares them instead.
   const hidden = new Set(only && section !== undefined ? selected.filter(t => t.exposure === "direct") : []);
-  // A launch also leaves out the session's other tools, and lists its own that the session lacks.
-  const unlisted = launchTools ? [...hidden, ...pi.getAllTools().filter(t => session.has(t.name) && !names.has(t.name))] : [...hidden];
-  const added = launchTools ? selected.filter(t => !session.has(t.name)) : [];
   const text = forced && base !== undefined ? base : provisionalPrompt(ctx, agentDir, profile, base, options);
   const custom = customPrompt(text, options);
   // A custom prompt has no generated lists, only examples that can look like them.
-  const visible = custom ? text : projectGuidelines(text.replace(/<tools>\n[\s\S]*?\n<\/tools>(?=\n\n<rules>)/, block => {
-    const lines = block.split("\n").filter(line => !unlisted.some(t => line.startsWith(`- ${t.name}: `)));
-    const summaries = options?.toolSnippets ?? {};
-    lines.splice(1, 0, ...added.filter(t => summaries[t.name]).map(t => `- ${t.name}: ${summaries[t.name]}`));
-    return lines.join("\n");
-  }), added.flatMap(t => t.promptGuidelines ?? []).map(rule => "- " + rule.trim()));
+  const visible = custom ? text : launchTools
+    ? relist(text, selectedTools.map(name => effective.get(name)!), pi.getAllTools().filter(t => session.has(t.name)),
+      [...profile.bullets, ...(options?.promptGuidelines ?? [])], options?.toolSnippets)
+    : text.replace(/<tools>\n[\s\S]*?\n<\/tools>(?=\n\n<rules>)/, block =>
+      block.split("\n").filter(line => ![...hidden].some(t => line.startsWith(`- ${t.name}: `))).join("\n"));
   // A forced prompt is opaque and can already include unwrapped guidance.
   const { prompt, preview } = forced || options?.forceSystemPrompt !== undefined
     ? { prompt: text, preview: undefined }
@@ -212,7 +231,7 @@ export function projectedStartup(pi: Registry, ctx: PromptContext, agentDir: str
       [...profile.bullets, ...(options?.promptGuidelines ?? []), ...selected.filter(t => !hidden.has(t)).flatMap(t => t.promptGuidelines ?? [])], allowed, options?.customPrompt,
       codemode && section !== undefined ? { path: codemode.sourceInfo.path, section: "codemode", content: section }
         // The rendered prompt can hold the session's section.
-        : launchTools && !codemode ? { path: "", section: "codemode", content: "" } : undefined, custom ? [] : unlisted);
+        : launchTools && !codemode ? { path: "", section: "codemode", content: "" } : undefined, custom ? [] : [...hidden]);
   const tools = selected.filter(t => t.exposure !== "hidden" && !hidden.has(t));
   const messages: StartupMessage[] = [{ role: "system", content: prompt,
     toolsAdded: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) }, ...startupMessages(ctx, snapshot)];

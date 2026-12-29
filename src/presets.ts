@@ -278,7 +278,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     const firstPreset = items.length;
     if (draft && dirty()) {
       const estimate = await controls.estimate(ctx, draft);
-      items.push({ id: "save", enterLabel: "save", badge: "warning", label: "Save draft · " + draft.name, chars: estimate.chars, value: "Ctrl+S", launchTools: draft.launchTools?.join(", "),
+      items.push({ id: "save", enterLabel: "save", badge: "warning", label: "Save draft · " + draft.name, chars: estimate.chars, value: "Ctrl+S",
         override: estimate.overridden.size ? {} : undefined,
         source: "Unsaved changes", raw: `Launch tools: ${launchToolsValue(draft)}\nSave before assigning to a model.`, enter: save });
     }

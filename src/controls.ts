@@ -136,7 +136,8 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       next.some(path => !loadout.disabled.includes(path) && !loadout.unavailable.includes(path));
   }
   async function select(ctx: ExtensionContext) {
-    estimateFor(modelKey(ctx.model));
+    // A process shows one terminal UI, but can run other sessions beside it.
+    if (ctx.mode === "tui") estimateFor(modelKey(ctx.model));
     const locals = localPresets(catalog);
     active = undefined;
     try {
