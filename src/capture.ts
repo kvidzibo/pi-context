@@ -12,6 +12,12 @@ export function terminalSafe(text: string): string {
     `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
+/** Parse a private file. Native parse errors can quote its text, so name only the file. */
+export function parsePrivate(text: string, path: string): any {
+  try { return JSON.parse(text); }
+  catch { throw new SyntaxError(`Invalid JSON in ${path}`); }
+}
+
 /** Multi-line content for display only: keep line breaks and show tabs as spaces. */
 export function safeLines(text: string): string {
   return text.replace(/\t/g, "    ").split("\n").map(terminalSafe).join("\n");

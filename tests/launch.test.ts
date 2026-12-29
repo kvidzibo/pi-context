@@ -499,3 +499,63 @@ test("an open parent launches children from the bundled files on disk after an u
   await writeFile(settingsPath, "{");
   await assert.rejects(launch(), SyntaxError);
 });
+
+test("print runs keep their launch to themselves and report unusable presets on stderr", async t => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "pi-nested-launch-")));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const provider = join(dir, "provider.ts"), settingsPath = join(dir, "context-settings.json");
+  const cli = join(getPackageDir(), "dist", "bundle", "cli.js");
+  const index = fileURLToPath(new URL("../index.ts", import.meta.url));
+  const args = [cli, "--offline", "--print", "--no-session", "--no-context-files", "-e", index, "-e", provider,
+    "--provider", "fixture", "--model", "m"];
+  await writeFile(provider, `
+    import { createFauxCore, fauxAssistantMessage as say, fauxToolCall, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
+    export default pi => {
+      const provider = createFauxCore({ provider: "fixture", models: [{ id: "m" }] });
+      const rule = ({ messages }) => getCurrentSystemPrompt(messages).match(/(\\w+) rule\\./)?.[1] ?? "none";
+      const command = process.env.NESTED;
+      provider.setResponses(command ? [
+        () => say([fauxToolCall("bash", { command: "env -u NESTED " + command })], { stopReason: "toolUse" }),
+        c => say(rule(c) + " > " + c.messages.findLast(m => m.role === "toolResult").content[0].text.trim() +
+          " > " + process.env.PI_CONTEXT_FINGERPRINT),
+      ] : [c => say(rule(c))]);
+      pi.registerProvider("fixture", { ...provider, baseUrl: "http://localhost", apiKey: "fixture" });
+      pi.registerCommand("again", { handler: (_args, ctx) => ctx.reload() });
+    }`);
+  const run = (extra: string[], env = {}) => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [...args, ...extra], { cwd: dir, timeout: 30000, encoding: "utf8",
+      env: { HOME: dir, PATH: process.env.PATH, PI_CODING_AGENT_DIR: dir, PI_PACKAGE_DIR: getPackageDir(), ...env } });
+    assert.equal(status, 0, stderr);
+    return { stdout: stdout.trim(), stderr: stderr.trim() };
+  };
+  const preset = (name: string, models: string[] = []) => ({ ...defaultPreset(), name, models, rules: [name + ".md"] });
+  await mkdir(join(dir, "model-rules"));
+  for (const name of ["Mine", "Launched"]) await writeFile(join(dir, "model-rules", name + ".md"), `- ${name} rule.\n`);
+  const mine = preset("Mine", ["fixture/m"]), launched = preset("Launched");
+  const save = (...presets: object[]) => writeFile(settingsPath, JSON.stringify({ version: 1, disabled: [], presets }));
+
+  await save(mine, launched);
+  const env = { PI_CONTEXT_PRESET: "Launched", PI_CONTEXT_FINGERPRINT: fingerprint(launched),
+    NESTED: [process.execPath, ...args, "hi"].map(arg => `'${arg}'`).join(" ") };
+  const expected = { stdout: "Launched > Mine > " + fingerprint(launched), stderr: "" };
+  assert.deepEqual(run(["go"], env), expected);
+  assert.deepEqual(run(["/again", "go"], env), expected);
+
+  const reported = (pattern: RegExp) => {
+    const { stdout, stderr } = run(["hi"]);
+    assert.equal(stdout, "none");
+    assert.match(stderr, pattern);
+    assert.ok(stderr.includes(settingsPath) && !stderr.includes("\n"), stderr);
+    const json = run(["--mode", "json", "hi"]);
+    assert.equal(json.stderr, stderr);
+    for (const line of json.stdout.split("\n")) JSON.parse(line);
+  };
+  await save({ ...mine, future: true });
+  reported(/Unsupported or invalid preset "Mine"/);
+  await save({ ...mine, models: "fixture/m" });
+  reported(/Invalid preset "Mine"/);
+  await save(mine, preset("mine"));
+  reported(/Invalid preset "mine"/);
+  await writeFile(settingsPath, '{"version": 1,\n"disabled": [],\n}');
+  reported(/Invalid JSON in/);
+});

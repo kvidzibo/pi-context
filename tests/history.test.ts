@@ -205,6 +205,15 @@ test("masks escaped Windows temporary paths in tool schemas", async t => {
   assert.match(tool("run-123"), /Temp\\\\\*\\\\log/);
 });
 
+test("a damaged entry is reported without quoting its text", async t => {
+  const { directory, origin, files } = await setup(t);
+  await logChange(directory, origin, { rules: "One" });
+  const [file] = await files();
+  const path = join(directory, file);
+  await writeFile(path, '{"context":{"rules":secret}}');
+  await assert.rejects(logChange(directory, origin, { rules: "Two" }), { message: "Invalid JSON in " + path });
+});
+
 test("keeps the newest changes of each history", async t => {
   const { directory, origin, files, log } = await setup(t);
   for (let i = 1; i <= HISTORY_LIMIT + 2; i++) await logChange(directory, origin, { rules: String(i) });

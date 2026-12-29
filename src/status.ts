@@ -97,10 +97,7 @@ export async function status(args: string[]) {
   const agentDir = getAgentDir();
   const path = join(agentDir, "context-settings.json");
   const warnings: string[] = [];
-  const catalog = await readCatalog(path, agentDir, message => { warnings.push(message); }).catch(error => {
-    // Parse errors can quote the file, which holds excluded and rewritten text.
-    throw error instanceof SyntaxError ? new Error(`Invalid JSON in ${path}`) : error;
-  });
+  const catalog = await readCatalog(path, agentDir, message => { warnings.push(message); });
   // Still show what is readable, but let scripts notice rejected settings.
   if (warnings.length) process.exitCode = 1;
   const presets = localPresets(catalog).map(p => ({ name: p.name, bundle: p.link?.bundle ?? null, models: p.models, overrides: overrides(p) }));

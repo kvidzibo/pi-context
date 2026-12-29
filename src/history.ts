@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import type { SessionContext } from "@earendil-works/pi-coding-agent";
+import { parsePrivate } from "./capture.ts";
 import { entryNumbers, entryPath, hash, logDirectory } from "./log-files.ts";
 import type { StartupMessage } from "./startup.ts";
 
@@ -173,7 +174,8 @@ export async function logChange(directory: string, origin: Origin, context: Part
     // lose the race compare again, so a shared change is saved once without locks.
     for (;;) {
       const last = (await entryNumbers(folder)).at(-1) ?? 0;
-      const before: Parts | undefined = last ? JSON.parse(await readFile(entryPath(folder, last), "utf8")).context : undefined;
+      const path = entryPath(folder, last);
+      const before: Parts | undefined = last ? parsePrivate(await readFile(path, "utf8"), path).context : undefined;
       // Older files can hold names that are masked now.
       const known = Object.fromEntries(Object.entries(before ?? {}).map(([part, text]) => [part, stable(text)]));
       const changes = changedParts(known, context);

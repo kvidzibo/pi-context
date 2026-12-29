@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { parsePrivate } from "./capture.ts";
 import { bundleIds, globalProfile, validBundledRules } from "./instructions.ts";
 import { storedOverrideKey } from "./links.ts";
 import { updateLocked } from "./locked-file.ts";
@@ -286,7 +287,7 @@ async function readStored(path: string): Promise<Stored> {
     if (hasCode(error, "ENOENT")) return { version: 1, disabled: [] };
     throw error;
   }
-  const value: unknown = JSON.parse(text);
+  const value: unknown = parsePrivate(text, path);
   if (
     typeof value !== "object" || value === null ||
     !("version" in value) || value.version !== 1 ||

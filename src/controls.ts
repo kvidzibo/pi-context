@@ -77,8 +77,11 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   let forcedOriginal: string | undefined;
   let historySource: Source | undefined;
   const persist = () => pi.appendEntry(STATE, { expanded: [...expanded] });
+  // Without a user interface, notifications go nowhere.
+  const notify = (ctx: ExtensionContext, text: string, type: "error" | "warning") =>
+    ctx.hasUI || ctx.mode === "tui" ? ctx.ui.notify(text, type) : console.error(text);
   // Pi adds its own "Error: " prefix.
-  const warn = (ctx: ExtensionContext, error: unknown) => ctx.ui.notify(terminalSafe(reason(error)), "error");
+  const warn = (ctx: ExtensionContext, error: unknown) => notify(ctx, terminalSafe(reason(error)), "error");
 
   const notified = new Set<string>();
   async function readSettings(ctx: ExtensionContext) {
@@ -86,8 +89,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       const key = JSON.stringify([name, pending]);
       if (notified.has(key)) return;
       notified.add(key);
-      const notice = `${name}: ${pending.length} instruction update${pending.length === 1 ? "" : "s"} held back. Open Presets → a → Review updates.`;
-      if (ctx.hasUI || ctx.mode === "tui") ctx.ui.notify(notice, "warning"); else console.error(notice);
+      notify(ctx, `${name}: ${pending.length} instruction update${pending.length === 1 ? "" : "s"} held back. Open Presets → a → Review updates.`, "warning");
     });
     catalog = next;
     footer.configure(next.footer);
@@ -95,7 +97,9 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   registerLauncher(pi, agentDir, async request => localPresets(await readCatalog(settingsPath, agentDir,
     unlessUnused(request?.preset, request?.model))), () => active);
   pi.events.on("pi-context:codemode-v1", data => (data as { reply: (preset?: Preset) => void }).reply(active));
-  const { PI_CONTEXT_FINGERPRINT: launched, PI_CONTEXT_PRESET } = launchEnvironment();
+  const { PI_CONTEXT_FINGERPRINT, PI_CONTEXT_PRESET } = launchEnvironment();
+  // A Pi started by a worker's shell inherits only the fingerprint.
+  const launched = PI_CONTEXT_PRESET && PI_CONTEXT_FINGERPRINT;
   const name = launched && PI_CONTEXT_PRESET;
   async function restore(ctx: ExtensionContext, startup = false) {
     catalog = { presets: [], bundles: new Map() };
@@ -272,9 +276,6 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   const launchSources = (preset?: Preset) => ({ ...sources(), launchTools: preset?.launchTools });
   // All alternatives use the same live project and prompt.
   // Never compare an old session snapshot against a new preset projection.
-  async function project(ctx: ExtensionContext, preset?: Preset) {
-    return projection(ctx, await currentProfile(ctx, agentDir, preset, base), preset, launchSources(preset));
-  }
   function projection(ctx: ExtensionContext, profile: Profile, preset?: Preset, from: SessionSources = sources()) {
     const { messages, tools, preview } = projectedStartup(pi, ctx, agentDir, profile, preset, from);
     const roots = branches(messages, declarationOverride(tools, preset), preview);
@@ -310,7 +311,7 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     const captured = !preset && showSnapshot && snapshot;
     const { profile, roots, tools } = captured
       ? { profile: undefined, roots: branches(captured), tools: pi.getAllTools() }
-      : await project(ctx, preset);
+      : projection(ctx, await currentProfile(ctx, agentDir, preset, base), preset, launchSources(preset));
     const replacement = profile && replacementSource(agentDir, profile, roots);
     // Start with Pi's structured sections visible, but remember an explicit fold.
     if (!layout.has("initial-layout")) {
