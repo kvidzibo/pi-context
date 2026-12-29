@@ -954,14 +954,14 @@ test("legacy Minimal assignments use a distinct linked copy and migrate only on 
   const start = rows.findIndex(line => line.includes("Bundled · Minimal"));
   assert.match(rows[start - 2], /Default.*base/);
   assert.match(rows[start - 1], /minimal +· Independent/);
-  assert.match(rows[start], /Bundled · Minimal +\+ Create copy/);
+  assert.match(rows[start], /Bundled · Minimal +Coding and auto PRs/);
   assert.match(rows[start + 1], /├─ alt · 0 overrides/);
   assert.match(rows[start + 2], /└─ minimal \(2\) · 0 overrides +✓ Active/);
-  assert.match(rows[start + 3], /Bundled · Worker +\+ Create copy/);
-  assert.match(rows[start + 4], /Bundled · Reviewer +\+ Create copy/);
+  assert.match(rows[start + 3], /Bundled · Worker +Delegated coding/);
+  assert.match(rows[start + 4], /Bundled · Reviewer +Code reviews/);
   assert.match(rows[start + 5], /└─ reviewer · 0 overrides/);
-  assert.match(rows[start + 6], /Bundled · Light Worker +\+ Create copy/);
-  assert.match(rows[start + 7], /Bundled · Manager +\+ Create copy/);
+  assert.match(rows[start + 6], /Bundled · Light Worker +Research and tests/);
+  assert.match(rows[start + 7], /Bundled · Manager +Queue and merge PRs/);
   assert.doesNotMatch(app.menus[0], /pi-helper|pi-review|\/agent\//);
   assert.equal(await readFile(path, "utf8"), original);
   const resumed = setup(dir);
@@ -2902,7 +2902,6 @@ test("copies suggest a free name, start without New rules, still confirm automat
   const down = "\x1b[B", save = "\x13";
   app.previewKeys(down, "\r", "\t", save);
   await app.command();
-  assert.match(app.menus[0], /Bundled · Worker .*Delegated coding/);
   assert.match(titles[0], /Leave blank for Minimal$/);
   assert.match(prompts.at(-1)!, /^Assign Minimal to test\/model\?\nCurrent: Default/);
   const editing = app.menus.filter(menu => menu.includes("[Instructions]"));
