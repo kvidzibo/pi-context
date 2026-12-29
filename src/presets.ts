@@ -144,11 +144,14 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     if (!changes || key === postponed) { postponed = key; return; }
     const names = (paths: string[]) => paths.slice(0, 5).map(path => terminalSafe(extensionName(path))).join(", ") +
       (paths.length > 5 ? ` and ${paths.length - 5} more` : "");
-    const answer = await ctx.ui.select(["Reload to apply extension changes?",
-      changes.off.length && "Still loaded: " + names(changes.off), changes.on.length && "Not loaded yet: " + names(changes.on),
+    const preset = controls.active?.name ?? "Default";
+    const answer = await ctx.ui.select([`Reload to apply extension changes from ${preset}?`,
+      changes.off.length && "Turns off: " + names(changes.off), changes.on.length && "Turns on: " + names(changes.on),
       "Capture resets in this session. Your conversation stays."].filter(Boolean).join("\n"), ["Reload now", "Later"]);
-    if (answer === "Reload now") return reload();
-    postponed = key;
+    if (answer !== "Reload now") { postponed = key; return; }
+    // A model switch while the prompt was open can select another preset.
+    if (JSON.stringify(controls.reloadChanges()) !== key || (controls.active?.name ?? "Default") !== preset) return offerReload();
+    return reload();
   }
   const saved = (catalog = draftCatalog) => catalog.presets.find(p => p.name === draft?.name);
   const dirty = () => !!draft && !isDeepStrictEqual(draft, saved());
@@ -218,11 +221,10 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     draft = structuredClone(saved());
     ctx.ui.notify(`Assigned ${name} to ${terminalSafe(current)}.`, "info");
   }
-  async function assign(key: string, name?: string) {
+  async function assign(key: string, name?: string, catalog = controls.catalog) {
     if (dirty()) throw new Error("Save or discard the draft before assigning a preset.");
     // A model switch can refresh controls while the picker is open. Check
     // for concurrent edits against the same catalog the user saw.
-    const catalog = controls.catalog;
     const next = name ? assigned(catalog.presets, name, key) : await pickAssignment(ctx, key, catalog);
     if (!next) return;
     await controls.commit(ctx, next, catalog);
@@ -302,7 +304,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     if (dirty()) options.push("Save draft", "Discard draft");
     const choice = await ctx.ui.select(p ? "Manage preset  /  " + p.name : "Presets", options);
     if (!choice) return;
-    if (choice === use) return assign(current, name);
+    if (choice === use) return assign(current, name, catalog);
     if (choice === apply || choice === restore) {
       if (dirty()) throw new Error("Save or discard the draft before changing global extension settings.");
       const applying = choice === apply;
@@ -414,8 +416,8 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         chars, value: (i ? (delta > 0 ? "+" : "") + delta + (percent === undefined ? " tok" : "%") : "base") + (error ? " ⚠" : ""),
         source: "≈ " + tokens(chars) + " startup tokens" + (p.launchTools ? " with launch tools" : "") + " · " + (bundled ? "Read-only template" : p.models.length ? p.models.join(", ") : i ? "Unassigned" : "All other models"),
         raw: describe(extensions), preview: describe(extensions.map(extensionName)),
-        use: usable(catalog, p.name) ? () => assign(current, p.name) : undefined,
-        useLabel: "use for " + terminalSafe(ctx.model?.id ?? ""),
+        use: usable(catalog, p.name) ? () => assign(current, p.name, catalog) : undefined,
+        useLabel: "use for " + terminalSafe(current.slice(current.indexOf("/") + 1)),
         enter: () => bundled ? edit(catalog, p, "Customize") : edit(catalog, i ? p : undefined) });
     });
     items[firstPreset].section = ["Presets", "≈ Startup tokens  vs base"];

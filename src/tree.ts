@@ -36,19 +36,23 @@ function restoreMatches(disabled: Exclusion[], value: Exclusion) {
 }
 
 // Exact exclusions stop matching when their source changes. Pair each one with
-// the branch it used to cover: same source and opening line, closest in size.
+// the branch it used to cover, but only where identity is certain: a tool, or a
+// tagged section or file that occurs once. Headings and lines can be unrelated.
 function changedExclusions(roots: Branch[], disabled: Exclusion[], shipped?: Set<string>) {
   const nodes = flatten(roots);
   const live = new Set(nodes.map(node => matchKey(node.exclusion)));
-  const opening = ({ source, text }: Exclusion) => source.startsWith("tool:") ? source : source + "\n" + text.trimStart().split("\n")[0];
+  const identity = ({ source, text, count }: Exclusion) => {
+    if (source.startsWith("tool:")) return source;
+    const tag = count === 1 && /^<\w[^\n]*>(?=\n)/.exec(text);
+    return tag ? source + "\n" + tag[0] : undefined;
+  };
   const changed = new Map<Branch, Exclusion[]>();
   for (const entry of disabled) {
     const key = matchKey(entry);
     // Bundled presets deliberately list text for other models and tool sets.
-    // A code fence's opening line does not identify it.
-    if (live.has(key) || shipped?.has(key) || /^\s*(```|~~~)/.test(entry.text)) continue;
-    const distance = (node: Branch) => Math.abs(node.raw.length - entry.text.length);
-    const [node] = nodes.filter(node => opening(node.exclusion) === opening(entry)).sort((a, b) => distance(a) - distance(b));
+    const id = identity(entry);
+    if (!id || live.has(key) || shipped?.has(key)) continue;
+    const node = nodes.find(node => identity(node.exclusion) === id);
     if (node) changed.set(node, [...changed.get(node) ?? [], entry]);
   }
   return changed;
@@ -99,7 +103,8 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
     if (!excluded && changed.has(node) && !(children.length && children.every(child => child.state === "off"))) {
       item.changed = true;
       item.spaceLabel = "exclude again";
-      sentAgain.push(item);
+      // A parent's cost already includes its children.
+      sentAgain.splice(before, sentAgain.length, item);
     }
     if (replacement && node.source === "file:" + replacement.original) {
       item.source = "file:" + replacement.path;

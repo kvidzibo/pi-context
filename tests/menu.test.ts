@@ -1788,7 +1788,7 @@ test("a preset can be used from its row, and later saves offer one reload per ex
   assert.deepEqual(saved.models, ["test/model"]);
   assert.deepEqual(saved.launchTools, ["read"]);
   assert.deepEqual(prompts.filter(prompt => prompt.startsWith("Reload")),
-    ["Reload to apply extension changes?\nStill loaded: probe\nCapture resets in this session. Your conversation stays."]);
+    ["Reload to apply extension changes from Lean?\nTurns off: probe\nCapture resets in this session. Your conversation stays."]);
   assert.match(app.menus.at(-1)!, /Apply extension changes +Reload required/);
 });
 
