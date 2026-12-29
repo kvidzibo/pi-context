@@ -80,7 +80,12 @@ test("a virtual model compacts at the limit whatever its declared and routed win
     state.physical = modelRuntime.getModels().find(m => m.provider === "openai" && m.contextWindow === 128_000)!;
     assert.deepEqual(await prompt(110_000), []);
     assert.deepEqual(await prompt(113_000), enabled ? ["threshold"] : []);
-    if (!enabled) assert.deepEqual([...await prompt(130_000), ...await prompt(130_000)], []);
+    if (enabled) continue;
+    const small = state.physical;
+    state.physical = modelRuntime.getModels().find(m => m.provider === "openai" && m.contextWindow === 1_050_000)!;
+    assert.deepEqual(await prompt(130_000), []);
+    state.physical = small;
+    assert.deepEqual(await prompt(127_000), [], "the route's window is not known in advance");
   }
   // Nothing has reported usage yet, so the first request is measured by its text.
   const { prompt } = await open(t, 10_000, { keepRecentTokens: 1 }, {});

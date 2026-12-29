@@ -49,12 +49,13 @@ export async function readCatalog(settingsPath: string, agentDir: string,
   notify?: (name: string, pending: ReturnType<typeof resolveLink>["pending"]) => void) {
   const config = await loadPreferences(settingsPath);
   const custom = config.presets ?? [];
+  const named = [...custom, ...config.unsupportedPresets ?? []];
   let presets: Preset[] = custom.filter(p => "agents" in p);
   let bundles = new Map<string, string>();
   let legacy: Catalog["legacy"];
   let saveError: string | undefined;
   try {
-    const shipped = loadBundles(agentDir, custom);
+    const shipped = loadBundles(agentDir, named);
     bundles = new Map(shipped.map(({ id, preset }) => [preset.name, id]));
     const resolved: Preset[] = [];
     for (const p of custom) {
@@ -74,7 +75,7 @@ export async function readCatalog(settingsPath: string, agentDir: string,
     if ((config.invalidPresets === undefined || config.unsupportedPresets) && config.bundledModels) {
       // Existing assignments already run today's automation. Pin that approval
       // on the copy, and compare against the pre-migration file on first save.
-      const names = new Set(custom.map(p => p.name.toLowerCase()));
+      const names = new Set(named.map(p => p.name.toLowerCase()));
       const copies = [];
       for (const { id, preset } of shipped) {
         const models = config.bundledModels[id];

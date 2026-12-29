@@ -21,10 +21,11 @@ export function limited(settings: Resolved, window: number | undefined, limit: n
 function limitedVirtual(settings: Resolved, limit: number, { tokens, window }: Usage): Resolved {
   // The latest window is a good guess for keeping Pi's overflow recovery off. Nothing needs compacting yet.
   if (!settings.enabled && window && window <= limit && tokens <= limit) return settings;
-  const reserve = settings.enabled ? settings.reserveTokens : 0;
+  // With Auto-compact off, nothing compacts up to the limit, even if a small window can't fit the request.
+  const reserve = settings.enabled ? Math.min(settings.reserveTokens, limit - tokens + 1) : -Number.MAX_SAFE_INTEGER;
   return {
     enabled: true,
-    reserveTokens: tokens > limit ? Number.MAX_SAFE_INTEGER : Math.min(reserve, limit - tokens + 1),
+    reserveTokens: tokens > limit ? Number.MAX_SAFE_INTEGER : reserve,
     keepRecentTokens: Math.min(settings.keepRecentTokens, Math.floor(limit / 2)),
   };
 }
