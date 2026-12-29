@@ -150,10 +150,13 @@ export function renderList(list: List): { lines: string[]; height: number; split
   function presetLabel(item: Row["item"], name: string, room: number) {
     const preset = item.preset;
     if (preset === "template") {
+      // The footer also names the copy action, so in tight rows keep the purpose.
       const action = "  + Create copy";
+      const purpose = "  " + terminalSafe(item.purpose ?? "");
       const size = visibleWidth(name);
-      if (size + action.length > room) return name;
-      return name + spaces(Math.min(room - action.length, 20) - size) + accent(action);
+      const suffix = [accent(action) + muted(purpose), muted(purpose)].find(s => size + visibleWidth(s) <= room);
+      if (!suffix) return name;
+      return name + spaces(Math.min(room - visibleWidth(suffix), 22) - size) + suffix;
     }
     if (!preset) return name;
     const tight = left < 64;

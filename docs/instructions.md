@@ -4,7 +4,7 @@ Use the **Instructions** tab of `/pi-context` to choose bundled rules, rule file
 
 **Bundled rules** are off by default. Edit a named preset, open **Instructions** and press **Enter** to expand a [group](../instructions/): Development, Reasoning, Communication, Verification, Git, Environment, [Security](../instructions/security.md), Delegation, [Worker](../instructions/worker.md), [Reviewer](../instructions/reviewer.md) or [Manager](../instructions/manager.md). Highlight a rule to preview it beside or below the list, or press **v** for the full text. The token estimate is for the entire row, even when off; the preset total reflects your selections. Enabling automatic merges, pushes, or version bumps asks for confirmation.
 
-**New** rules are disabled. Press **Enter** or **Space** on a **New** rule to mark it **Off** without enabling it. Press again to enable it. Reading or previewing a rule leaves it **New**. **Ctrl+S** saves your choices per preset.
+**New** rules are disabled. Copies start with no **New** rules. Press **Enter** or **Space** on a **New** rule to mark it **Off** without enabling it. Press again to enable it. Reading or previewing a rule leaves it **New**. **Ctrl+S** saves your choices per preset.
 
 Groups show how many rules are **New**. **Space** on a group skips those rules and enables the rest, or disables the rest if they are all on. When every rule is **New**, the group has no toggle.
 
