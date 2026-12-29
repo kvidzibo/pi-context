@@ -8,6 +8,8 @@ import { safeLines, terminalSafe } from "./capture.ts";
 
 export const tabs = ["Presets", "Startup", "Instructions", "Extensions", "Capture", "Live", "Settings"] as const;
 export type Tab = typeof tabs[number];
+/** Tabs that don't edit the preset draft. */
+export const isUtility = (tab: Tab) => tab === "Capture" || tab === "Live" || tab === "Settings";
 export interface Navigation {
   tab: Tab;
   split?: boolean; // Unset until p overrides the responsive layout.
@@ -41,6 +43,8 @@ export interface Item {
   source: string;
   raw: string;
   chars?: number;
+  /** The part of chars that is turned on. */
+  selectedChars?: number;
   liveTokens?: number;
   state?: "on" | "off" | "mixed";
   inherited?: boolean;
@@ -68,6 +72,8 @@ export interface Panel {
   startupChars?: number;
   live?: { total: number; percent?: number | null; flat: boolean; sort: Action };
   unsaved?: boolean;
+  /** Name of the unsaved draft on tabs whose title doesn't show it. */
+  draft?: string;
   actionsLabel?: string;
   saveLabel?: string;
   backLabel?: string;
@@ -160,7 +166,9 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
         muted(" ↑↓ scroll · PgUp/PgDn page · Esc back"), ...border.render(width)];
     }
     const activate = (action: Action) => {
-      if ((startup || panel.save || nav.tab === "Presets") && !ctx.isIdle()) {
+      // Capture, Live and Settings work during a response. Only saving the draft has to wait.
+      const waits = isUtility(nav.tab) ? action === panel.save : startup || panel.save || nav.tab === "Presets";
+      if (waits && !ctx.isIdle()) {
         ctx.ui.notify("Wait for the current response before changing context.", "warning");
         return;
       }

@@ -143,48 +143,65 @@ export function renderList(list: List): { lines: string[]; height: number; split
       summary = used;
     }
   }
-  header.push(summary && visibleWidth(title + summary) + 7 <= summaryWidth
+  const heading = summary && visibleWidth(title + summary) + 7 <= summaryWidth
     ? title + dim("   │   ") + summary
-    : pair(title, summary, summaryWidth, live ? Math.min(visibleWidth(title), Math.max(0, summaryWidth - visibleWidth(summary) - 1)) : undefined));
+    : pair(title, summary, summaryWidth, live ? Math.min(visibleWidth(title), Math.max(0, summaryWidth - visibleWidth(summary) - 1)) : undefined);
+  if (panel.draft) {
+    const suffix = " unsaved";
+    const marker = warn("● " + fit(terminalSafe(panel.draft), summaryWidth - 2 - suffix.length) + suffix);
+    const beside = summaryWidth - visibleWidth(heading);
+    if (visibleWidth(marker) + 3 <= beside) header.push(heading + align(marker, beside)); else header.push(heading, marker);
+  } else header.push(heading);
   if (panel.warning) header.push(...wrapTextWithAnsi(warn("⚠ " + terminalSafe(panel.warning)), inner).slice(0, 2));
   if (panel.banner) {
-    const banner = tab === "Capture" ? warn("!  " + panel.banner) : muted(panel.banner);
-    header.push(...wrapTextWithAnsi(banner, inner).slice(0, 2));
+    const banner = panel.banner.split("\n").map(line => tab === "Capture" ? warn("!  " + line) : muted(line));
+    header.push(...banner.flatMap(line => wrapTextWithAnsi(line, inner).slice(0, 2)));
   }
   if (!compact) header.push("");
 
-  function presetLabel(item: Row["item"], name: string, room: number) {
+  function presetName(item: Row["item"], name: string, room: number) {
     const preset = item.preset;
-    const launch = item.launchTools ? muted(" · " + item.launchTools) : "";
-    if (preset === "template") {
-      const purpose = muted("  " + terminalSafe(item.purpose ?? ""));
-      const size = visibleWidth(name);
-      const extra = visibleWidth(purpose + launch);
-      // The hint repeats the purpose. Nothing else in the row explains its estimate.
-      if (size + extra > room) return size + visibleWidth(launch) <= room ? name + launch : name;
-      return name + spaces(Math.min(room - extra, 22) - size) + purpose + launch;
-    }
-    if (!preset) return name;
-    const tight = left < 64;
-    const branch = preset.branch ? muted((tight ? "" : "  ") + preset.branch + "─ ") : "";
-    // Keep pending updates and active status visible before the override count.
+    if (!preset || preset === "template") return fit(name, room);
+    const branch = preset.branch ? muted((left < 64 ? "" : "  ") + preset.branch + "─ ") : "";
     const available = room - visibleWidth(branch);
-    const reserve = Math.min(6, visibleWidth(name));
+    const count = preset.updates;
     let active = item.badge === "active" ? good("  ✓ Active") : "";
-    let updates = "";
-    if (preset.updates) {
-      const count = preset.updates;
-      updates = warn(`  ⚠ ${count} update${count === 1 ? "" : "s"}`);
-      if (visibleWidth(updates + active) + reserve > available) updates = warn(" ⚠ " + count);
-      if (active && visibleWidth(updates + active) + reserve > available) active = good(" ✓");
-    }
-    // The tools explain the row's estimate, so they outlast the override count.
-    const fits = (note: string) => visibleWidth(note + updates + active) + reserve <= available;
-    const full = launch + muted(" · " + preset.note);
-    const note = fits(full) ? full : fits(launch) ? launch : "";
-    const suffix = note + updates + active;
-    return branch + fit(name, available - visibleWidth(suffix)) + suffix;
+    let updates = count ? warn(`  ⚠ ${count} update${count === 1 ? "" : "s"}`) : "";
+    const fits = () => visibleWidth(name + updates + active) <= available;
+    // Shorten the badges before the name. Neither badge ever disappears.
+    if (count && !fits()) updates = warn(" ⚠ " + count);
+    if (active && !fits()) active = good(" ✓");
+    return branch + fit(name, available - visibleWidth(updates + active)) + updates + active;
   }
+
+  const pad = (s: string, width: number) => s + spaces(width - visibleWidth(s));
+  const purposeOf = ({ preset, purpose }: Row["item"]) => terminalSafe((preset === "template" ? purpose : preset?.note) ?? "");
+  const presets = tab === "Presets" ? rows.map(row => row.item).filter(item => item.preset) : [];
+  const widest = (values: string[]) => Math.max(0, ...values.map(visibleWidth));
+  // Every row shares these widths, so purposes and launch tools line up.
+  function presetWidths() {
+    const cost = Math.max(4, widest(presets.map(item => tokens(item.chars ?? 0))));
+    const value = left >= 84 ? 31 : left >= 68 ? cost + 9 : cost + 1 + widest(presets.map(item => item.value ?? ""));
+    const room = left - 4 - value - 1;
+    const names = widest(presets.map(item => presetName(item, terminalSafe(item.label), left)));
+    const minimum = Math.min(names, 22); // Fits every bundled name.
+    let purpose = widest(presets.map(purposeOf));
+    if (minimum + 2 + purpose > room) purpose = 0;
+    const used = purpose && purpose + 2;
+    let tools = widest(presets.map(item => item.launchTools ?? ""));
+    if (tools) tools = Math.max(7, tools); // Keeps the heading clear of the token heading.
+    // Truncate long tool lists rather than names. The selected row's details list all tools.
+    if (minimum + used + 2 + Math.min(tools, 10) > room) tools = 0;
+    else tools = Math.min(tools, Math.max(10, room - names - used - 2));
+    return { name: Math.min(names, room - used - (tools && tools + 2)), purpose, tools };
+  }
+  const widths = presetWidths();
+  function presetCells(name: string, purpose: string, tools: string) {
+    return pad(name, widths.name) + (widths.purpose ? "  " + pad(fit(purpose, widths.purpose), widths.purpose) : "") +
+      (widths.tools ? "  " + pad(fit(tools, widths.tools), widths.tools) : "");
+  }
+  // Too narrow for both rule costs: keep the one that is sent.
+  const showAll = left >= 60;
 
   function rowLine({ item, depth }: Row, active: boolean) {
     const tree = tab === "Startup" || tab === "Extensions" || (live && !live.flat) || (tab === "Instructions" && item.chars !== undefined);
@@ -205,7 +222,9 @@ export function renderList(list: List): { lines: string[]; height: number; split
     else if (tab === "Instructions") value = shortPath(value);
     else if (item.badge === "warning") value = warn(value);
     if (tab === "Extensions" || (tab === "Instructions" && item.chars !== undefined)) {
-      const cost = item.chars === undefined ? "—" : tokens(item.chars);
+      const chars = tab === "Instructions" ? item.selectedChars : item.chars;
+      let cost = chars || (tab === "Extensions" && chars === 0) ? tokens(chars) : "—";
+      if (tab === "Instructions" && showAll) cost += muted(tokens(item.chars ?? 0).padStart(8));
       const statusWidth = tab === "Instructions" ? 9 : left >= 50 ? 15 : item.override ? 0 : 12;
       value = cost + " " + align(value, statusWidth);
     } else if (live && item.liveTokens !== undefined) {
@@ -231,16 +250,8 @@ export function renderList(list: List): { lines: string[]; height: number; split
     const width = left - 4; // cursor and trailing space
     let reserve = live ? Math.max(1, width - visibleWidth(value) - 1) : item.chars === undefined ? undefined : 10;
     if (item.preset) {
-      if (item.override) {
-        // Leave room for a linked name, compact update count and active check.
-        const pending = item.preset !== "template" && item.preset.updates;
-        const budget = width - (pending ? 16 : 11);
-        let badge = left >= 94 && !item.launchTools ? "Tool override  " : "Tool edit ";
-        if (item.chars !== undefined && visibleWidth(badge + value) > budget) value = tokens(item.chars);
-        if (pending && visibleWidth(badge + value) > budget) badge = "Tool ";
-        value = good(badge) + value;
-      }
-      label = presetLabel(item, label, width - visibleWidth(value) - 1);
+      const purpose = purposeOf(item);
+      label = presetCells(presetName(item, label, widths.name), item.preset === "template" ? purpose : muted(purpose), terminalSafe(item.launchTools ?? ""));
     } else if (item.override) {
       const gap = left >= 68 ? "   " : " ";
       const room = width - 1 - Math.min(18, visibleWidth(indent + label)) - visibleWidth(gap + value);
@@ -286,15 +297,16 @@ export function renderList(list: List): { lines: string[]; height: number; split
   }
   const enter = current?.children?.length ? expanded.has(current.id) ? "collapse" : "expand"
     : current?.enter ? current.enterLabel ?? "change" : current ? "read" : undefined;
+  const back = panel.back ? panel.backLabel ?? "presets" : "close";
   if (panel.reset) {
-    shortcuts(["↑↓", "move"], ["Space", "toggle"], ["r", "restore defaults"], ["Tab", "section"], ["Esc", "close"]);
+    shortcuts(["↑↓", "move"], ["Space", "toggle"], ["r", "restore defaults"], ["Ctrl+S", panel.save && "save preset"], ["Tab", "section"], ["Esc", back]);
   } else {
     shortcuts(["s", live && current && (live.flat ? "group by source" : "largest first")], ["e", current?.description && "edit description"], ["u", current?.use && current.useLabel], ["Enter", enter], ["Space", current?.space && current.spaceLabel],
       ["Ctrl+S", panel.save && (panel.saveLabel ?? "save preset")], ["z", panel.undo && "undo"], ["a", panel.actions && (panel.actionsLabel ?? "actions")]);
     const previewLabel = width < 80 ? "full view" : hasExcerpt ? (split ? "preview below" : "side preview")
       : split ? "hide preview" : "preview";
     shortcuts(["↑↓", current && "move"], ["Tab", "section"], ["p", current && previewLabel],
-      ["v", current && width >= 80 ? "full view" : undefined], ["Esc", panel.back ? panel.backLabel ?? "presets" : "close"]);
+      ["v", current && width >= 80 ? "full view" : undefined], ["Esc", back]);
   }
   // Section headings occupy screen lines, not keyboard positions. Compute the viewport
   // in screen lines so the selection stays visible even across several short groups.
@@ -344,10 +356,11 @@ export function renderList(list: List): { lines: string[]; height: number; split
     if (item.section) {
       if (body.length && separate) body.push("");
       const [name, columns] = item.section;
-      const heading = tab === "Settings" ? (left >= 56 ? "Current      Show " : "Show ") : live && left < 32 ? "≈ Tokens" : columns ?? "";
+      const heading = tab === "Settings" ? (left >= 56 ? "Current      Show " : "Show ") : live && left < 32 ? "≈ Tokens"
+        : tab === "Instructions" && !showAll ? (columns ?? "").replace(/ +All/, "") : columns ?? "";
       const section = theme.bold(name.toUpperCase());
       body.push(muted(alignAssignments && assignment(item.id) ? "   " + fields(section, heading)
-        : pair("   " + section, heading + " ", left)));
+        : pair("   " + (columns && presets.length && !assignment(item.id) ? presetCells(section, "For", "Tools").trimEnd() : section), heading + " ", left)));
     }
     if (index === at) cursor = body.length;
     body.push(at);

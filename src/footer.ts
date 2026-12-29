@@ -103,6 +103,8 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     timer.unref();
   }
 
+  const limitFor = (ctx: ExtensionContext, window: number) => contextLimit(window, ctx.model, getSettings().compaction, compactAt());
+
   function values(usage?: ContextUsage, limit?: number) {
     const percent = usage?.tokens == null || !limit ? null : usage.tokens * 100 / limit;
     const filled = percent == null ? 0 : Math.max(0, Math.min(12, Math.round(percent * 12 / 100)));
@@ -280,6 +282,7 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
 
   return {
     clicks,
+    limit: limitFor,
     restoreBranch,
     refreshBranch(_event: unknown, ctx: ExtensionContext) {
       if (closed || ctx.mode !== "tui") return;
@@ -306,7 +309,7 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     },
     panel(ctx: ExtensionContext): Panel {
       const usage = ctx.getContextUsage();
-      const current = values(usage, usage && contextLimit(usage.contextWindow, ctx.model, getSettings().compaction, compactAt()));
+      const current = values(usage, usage && limitFor(ctx, usage.contextWindow));
       async function save(patch: Partial<FooterSettings> | null) {
         show = await saveFooter(settingsPath, patch);
         render(ctx);

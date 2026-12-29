@@ -59,32 +59,40 @@ test("linked presets retain counts and active status before long names", async (
     title: "Presets", summary: "", items: [
       { id: "preset:long", label: "min " + "界".repeat(50), badge: "active", chars: 5000, value: "-10%",
         preset: { branch: "├", note: "2 overrides" }, source: "", raw: "" },
-      { id: "preset:worker", label: "worker", override: {}, chars: 4000, value: "-20%",
+      { id: "preset:worker", label: "worker", launchTools: "read, bash", chars: 4000, value: "-20%",
         preset: { branch: "└", note: "14 overrides" }, source: "", raw: "" },
-      { id: "preset:Lean", label: "Lean", override: {}, chars: 3200, value: "-25%",
+      { id: "preset:Lean", label: "Lean", chars: 3200, value: "-25%",
         preset: { note: "Independent" }, source: "", raw: "" },
+      { id: "preset:template", label: "Bundled · Light Worker", purpose: "Research and tests", launchTools: "read, bash", chars: 1600, value: "-74%",
+        preset: "template", source: "", raw: "" },
     ],
   });
-  for (const width of [64, 88, 104]) {
+  for (const width of [64, 80, 104, 140]) {
     const lines = menu.render(width).map(stripVTControlCharacters);
     assert.ok(lines.every(line => visibleWidth(line) <= width));
-    assert.match(lines.find(line => line.includes("├─"))!, /min .*… · 2 overrides +✓ Active.*1,250 +-10%/);
-    assert.match(lines.find(line => line.includes("└─"))!, /worker · 14 overrides +Tool (?:override|edit).*1,000 +-20%/);
-    assert.match(lines.find(line => line.includes("Lean"))!, /Lean · Independent +Tool (?:override|edit).*800 +-25%/);
+    const row = (name: string) => lines.find(line => line.includes(name))!;
+    const column = (name: string, text: string) => visibleWidth(row(name).slice(0, row(name).indexOf(text)));
+    assert.match(row("├─"), /min .*… ✓ +2 overrides .*1,250 +-10%/);
+    assert.match(row("└─"), /worker +14 overrides .*1,000 +-20%/);
+    assert.match(row("Lean"), /Lean +Independent .*800 +-25%/);
+    assert.match(row("Light Worker"), /Bundled · Light Worker +Research and tests .*400 +-74%/);
+    const purposes = [["├─", "2 overrides"], ["└─", "14 overrides"], ["Lean", "Independent"], ["Light Worker", "Research"]];
+    assert.equal(new Set(purposes.map(([name, text]) => column(name, text))).size, 1);
+    if (width >= 80) assert.equal(column("└─", "read, bash"), column("Light Worker", "read, bash"));
   }
   for (const width of [36, 48]) {
     const row = menu.render(width).find(line => line.includes("Lean"))!;
-    assert.match(row, /Lean.*Tool edit +800/);
+    assert.match(row, /Lean.* 800/);
     assert.ok(visibleWidth(row) <= width);
   }
 });
 
-test("pending preset updates remain visible with long names and tool edits", async () => {
+test("pending preset updates remain visible with long names", async () => {
   const menu = await layoutMenu({ tab: "Presets", selected: {} }, {
     title: "Presets", summary: "", items: [
       { id: "preset:one", label: "One", chars: 3200, value: "-10%",
         preset: { branch: "├", note: "0 overrides", updates: 1 }, source: "", raw: "" },
-      { id: "preset:two", label: "Two " + "界".repeat(50), badge: "active", override: {}, chars: 54500, value: "-25%",
+      { id: "preset:two", label: "Two " + "界".repeat(50), badge: "active", chars: 54500, value: "-25%",
         preset: { branch: "└", note: "2 overrides", updates: 2 }, source: "", raw: "" },
     ],
   });
@@ -94,7 +102,7 @@ test("pending preset updates remain visible with long names and tool edits", asy
     const one = lines.find(line => line.includes("├─"))!;
     const two = lines.find(line => line.includes("└─"))!;
     assert.match(one, width >= 48 ? /One.*⚠ 1 update / : /⚠ 1 /);
-    assert.match(two, width >= 64 ? /Two .*⚠ 2 updates +✓ Active.*Tool (?:override|edit)/ : /Two .*⚠ 2 +✓.*Tool/);
+    assert.match(two, /Two .*⚠ 2 +✓ /);
   }
 });
 

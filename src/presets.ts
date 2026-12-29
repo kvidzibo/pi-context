@@ -10,7 +10,7 @@ import { chooseModel } from "./model-picker.ts";
 import { modelKey } from "./projection.ts";
 import { firstRequestUsage } from "./live.ts";
 import { defaultPreset, launchToolNames, validLaunchTools, validName, type Preset } from "./preferences.ts";
-import { confirmAction, tokens, type Item, type Navigation, type Panel } from "./preview.ts";
+import { confirmAction, isUtility, tokens, type Item, type Navigation, type Panel } from "./preview.ts";
 import { reloadExtensions, selfPaths } from "./reload.ts";
 import { globalExtensionPlan, hasExtensionUndo } from "./global-extensions.ts";
 import { extensionName } from "./tree.ts";
@@ -50,18 +50,28 @@ function launchToolsItem(ctx: ExtensionCommandContext, p: Preset): Item {
   };
 }
 
+function bundleDetails(p: Preset) {
+  const lines = [`Global AGENTS.md: ${p.agents}.`, `Launch tools: ${launchToolsValue(p)}.`];
+  if (p.launchExtensions === "providers") lines.push("Worker launches: pi-context and provider only. Use --provider-extension for custom providers.");
+  return lines;
+}
+
 async function confirmBundle(ctx: ExtensionCommandContext, p: Preset, action: "Customize" | "Duplicate") {
   const question = action === "Customize" ? `Customize ${p.name}? Untouched settings follow package updates.`
     : `Duplicate ${p.name} as an independent copy?`;
-  const lines = [question, `Global AGENTS.md: ${p.agents}.`, `Launch tools: ${launchToolsValue(p)}.`];
-  if (p.launchExtensions === "providers") lines.push("Worker launches: pi-context and provider only. Use --provider-extension for custom providers.");
-  return confirmAction(ctx, [...lines, ...automation(p).map(a => a.text)].join("\n"), action);
+  return confirmAction(ctx, [question, ...bundleDetails(p), ...automation(p).map(a => a.text)].join("\n"), action);
 }
 
 function bundle({ presets, bundles }: Catalog, id: string) {
   const base = presets.find(p => bundles.get(p.name) === id);
   if (!base) throw new Error("Missing bundled preset: " + id);
   return base;
+}
+
+function toolChanges(overridden: Map<string, string>) {
+  const names = [...overridden.keys()];
+  if (!names.length) return;
+  return "Tool descriptions changed: " + names.slice(0, 5).join(", ") + (names.length > 5 ? ` and ${names.length - 5} more` : "") + ".";
 }
 
 function assignmentName(presets: Preset[], key: string) {
@@ -165,11 +175,10 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
   const resume = (catalog: Catalog, p?: Preset) => p?.name === draft?.name && (catalog === draftCatalog || dirty());
   const discard = async () => !dirty() || await confirmAction(ctx,
     `Discard changes to ${draft!.name}?\nThe saved settings will not change.`, "Discard changes", "Keep editing");
-  async function askName(catalog: Catalog, title: string, source?: Preset) {
+  async function askName(catalog: Catalog, title: string, source?: Preset, rule = "Choose a unique name other than Default.") {
     const suggestion = source && uniqueName(source.name.replace(/^Bundled · /, "").replace(/\s+\(\d+\)$/, ""),
       new Set(["default", ...catalog.presets.map(p => p.name.toLowerCase())]));
-    const input = await ctx.ui.input(title + "\nChoose a unique name other than Default." +
-      (suggestion ? `\nLeave blank for ${suggestion}` : ""));
+    const input = await ctx.ui.input([title, rule, suggestion && `Leave blank for ${suggestion}`].filter(Boolean).join("\n"));
     if (input === undefined) return;
     const name = input.trim() || suggestion;
     if (!validName(name) || catalog.presets.some(p => p.name.toLowerCase() === name.toLowerCase())) {
@@ -179,9 +188,13 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
   }
   async function edit(catalog: Catalog, preset?: Preset, copy?: "Customize" | "Duplicate") {
     const linked = copy === "Customize";
-    if (copy && preset && catalog.bundles.has(preset.name) && !await confirmBundle(ctx, preset, copy)) return;
+    // A linked draft is safe to start without a confirmation unless it enables automatic actions.
+    const direct = linked && !!preset && !automation(preset).length;
+    if (copy && preset && catalog.bundles.has(preset.name) && !direct && !await confirmBundle(ctx, preset, copy)) return;
     if (!copy && resume(catalog, preset)) { nav.tab = "Startup"; return; }
-    const name = copy ? await askName(catalog, preset ? `${copy} ${preset.name} · ${linked ? "name your linked copy" : "assignments stay with the original"}`
+    const name = direct ? await askName(catalog, [`New preset from ${preset.name}`,
+      "Follows package updates, except for settings you change.", ...bundleDetails(preset)].join("\n"), preset, "")
+      : copy ? await askName(catalog, preset ? `${copy} ${preset.name} · ${linked ? "name your linked copy" : "assignments stay with the original"}`
       : "New preset · start from Default", preset) : undefined;
     if ((copy && !name) || !await discard()) return;
     if (name && linked && preset) draft = customize(preset, catalog.bundles.get(preset.name)!, name);
@@ -376,7 +389,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     if (draft && dirty()) {
       const estimate = await controls.estimate(ctx, draft);
       items.push({ id: "save", enterLabel: "save", badge: "warning", label: "Save draft · " + draft.name, chars: estimate.chars, value: "Ctrl+S",
-        override: estimate.overridden.size ? {} : undefined,
+        hint: ["Unsaved changes.", toolChanges(estimate.overridden)].filter(Boolean).join(" "),
         source: "Unsaved changes", raw: `Launch tools: ${launchToolsValue(draft)}\nSave before assigning to a model.`, enter: save });
     }
     // Keep the saved order within each group. A matching name alone is not a link.
@@ -395,7 +408,14 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       const info = linkInfo(catalog, p);
       const { difference, percent } = startupDelta(chars, estimates[0].chars);
       const delta = percent ?? difference;
-      const details = [error, info && `Follows ${info.base.name} · ${info.overrides}`, ...(info?.local.link.overrides.map(overrideLabel) ?? []),
+      const hint = [info?.pending.length && "Instruction updates held back. Press a → Review updates.", toolChanges(overridden),
+        p.launchTools && `Estimated with ${launchToolsValue(p)} only.`,
+        bundled ? "Your copy follows updates except for settings you change."
+          : info?.pending.length ? undefined
+          : info?.local.link.overrides.length ? "Press a → Reset to inherited to remove an override."
+          : !i ? "Default applies to models without a preset assignment."
+          : p.models.length ? "Assigned to: " + p.models.join(", ") : "No model assignments."].filter(Boolean).join(" ");
+      const details = [error, purpose, info && `Follows ${info.base.name} · ${info.overrides}`, ...(info?.local.link.overrides.map(overrideLabel) ?? []),
         "Instructions: ≈ " + tokens(instructions), "Tools: ≈ " + tokens(declarations),
         "Startup messages: ≈ " + tokens(messages), p.disabled.length + " exclusions",
         overridden.size && "Override: " + [...overridden.keys()].join(", "),
@@ -416,12 +436,8 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
           branch: info ? (list[i + 1]?.link?.bundle === info.local.link.bundle ? "├" : "└") : undefined,
           note: info?.overrides ?? "Independent", updates: info?.pending.length,
         },
-        launchTools: p.launchTools?.join(", "), override: overridden.size ? {} : undefined, enterLabel: bundled ? "create linked copy" : i ? "edit preset" : "open startup",
-        purpose,
-        hint: bundled ? `${purpose}. ${p.launchTools ? `Estimated with launch tools: ${launchToolsValue(p)}. ` : ""}Read-only template: your copy follows updates except for settings you override.`
-          : p.launchTools && !info?.pending.length ? `Estimated with this preset's launch tools: ${launchToolsValue(p)}.`
-          : info?.pending.length ? "Instruction updates held back. Press a → Review updates."
-          : info?.local.link.overrides.length ? "Press a → Reset to inherited to remove an override." : !i ? "Default applies to models without a preset assignment." : p.models.length ? "Assigned to: " + p.models.join(", ") : "No model assignments.",
+        launchTools: p.launchTools?.join(", "), enterLabel: bundled ? "create linked copy" : i ? "edit preset" : "open startup",
+        purpose, hint,
         chars, value: (i ? (delta > 0 ? "+" : "") + delta + (percent === undefined ? " tok" : "%") : "base") + (error ? " ⚠" : ""),
         source: "≈ " + tokens(chars) + " startup tokens" + (p.launchTools ? " with launch tools" : "") + " · " + (bundled ? "Read-only template" : p.models.length ? p.models.join(", ") : i ? "Unassigned" : "All other models"),
         raw: describe(extensions), preview: describe(extensions.map(extensionName)),
@@ -429,7 +445,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         useLabel: "use for " + terminalSafe(current),
         enter: () => bundled ? edit(catalog, p, "Customize") : edit(catalog, i ? p : undefined) });
     });
-    items[firstPreset].section = ["Presets", "≈ Startup tokens  vs base"];
+    items[firstPreset].section = ["Presets", "≈ Tokens  vs base"];
     items.push({ id: "new", enterLabel: "create", badge: "action", label: "+ New preset", source: "Start from Default", raw: "Edit Startup, Instructions and Extensions, then Ctrl+S to save.", enter: () => edit(catalog, undefined, "Duplicate") });
     const firstModel = items.length;
     const assignedModels = presets.flatMap(p => p.models);
@@ -457,9 +473,18 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       status = undefined;
       if (nav.tab !== "Startup") controls.hideSnapshot();
       if (nav.tab === "Presets" || nav.tab === "Live" || (nav.tab === "Startup" && controls.showingSnapshot && !draft)) {
-        panel.banner = firstRequestUsage(ctx.sessionManager.getBranch());
+        panel.banner = [panel.banner, firstRequestUsage(ctx.sessionManager.getBranch())].filter(Boolean).join("\n");
       }
-      if (nav.tab === "Presets" || nav.tab === "Capture" || nav.tab === "Live" || nav.tab === "Settings") return;
+      if (nav.tab === "Presets") return;
+      const back = () => { nav.tab = "Presets"; };
+      if (isUtility(nav.tab)) {
+        if (dirty()) {
+          panel.draft = draft!.name;
+          panel.save = save;
+        }
+        panel.back = back;
+        return;
+      }
       if (nav.tab === "Startup" && controls.showingSnapshot && !draft) {
         panel.back = controls.hideSnapshot;
         panel.backLabel = "Default";
@@ -507,7 +532,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         if (history.length) panel.undo = undo;
       }
       if (!draft && nav.tab === "Startup") panel.saveLabel = "save as preset";
-      panel.back = () => { nav.tab = "Presets"; };
+      panel.back = back;
     },
   };
 }

@@ -10,7 +10,7 @@ This is a projection before the first request ([estimated](startup.md#how-tokens
 
 ## Preview pane
 
-Run **`/pi-context`** to open Presets. **Tab** and **Shift+Tab** switch sections. **↑/↓** move, **p** toggles the side preview (at least 80 columns; opens the reader on narrower terminals), **v** reads the full selection, and **Esc** goes back or closes. Startup and bundled rules preview on the right when at least 40 columns remain beside the full list, otherwise below it. If the pane is too short for the full rule, the preview stays below. A manual **p** choice carries across tabs until you close the menu. Live has a separate preview, on by default.
+Run **`/pi-context`** to open Presets. **Tab** and **Shift+Tab** switch sections. **↑/↓** move, **p** toggles the side preview (at least 80 columns; opens the reader on narrower terminals), **v** reads the full selection, and **Esc** goes back to Presets, then closes the menu. If you open Live directly with **`/pi-context live`**, **Esc** closes it until you visit another tab. Startup and bundled rules preview on the right when at least 40 columns remain beside the full list, otherwise below it. If the pane is too short for the full rule, the preview stays below. A manual **p** choice carries across tabs until you close the menu. Live has a separate preview, on by default.
 
 ## Menu tabs
 
@@ -24,7 +24,7 @@ Run **`/pi-context`** to open Presets. **Tab** and **Shift+Tab** switch sections
 | Live | Inspect the current session. Enter expands a source or reads an entry. **s** switches between groups and the largest individual entries. |
 | Settings | Choose what pi-context shows in the bottom bar. **Space** or **Enter** toggles a field. **r** restores defaults. |
 
-While you edit a preset, **z** undoes the last change made in Startup, Instructions or Extensions. Opening, saving or discarding a draft clears the undo history.
+While you edit a preset, **z** undoes the last change made in Startup, Instructions or Extensions. Opening, saving or discarding a draft clears the undo history. Every tab shows an unsaved draft, and **Ctrl+S** saves it from any of them.
 
 **Migrating from pi-model-rules and pi-extension-manager:** The standalone packages aren't required. Existing rule folders, `pi-model-rules.json`, Pi extension filters and `context-settings.json` are reused without importing or rewriting them. Disable the old packages and run `/reload`: pi-context doesn't detect them, so running both can apply rules twice and show duplicate startup tables or footers. Installing pi-context does not disable them automatically.
 
@@ -54,7 +54,7 @@ The icon is gold while auto-compaction is on and [dimmed](../src/press-off.svg) 
 
 Named presets also show the Layers icon, preset name and estimated startup change in tokens and percent. **Live context** adds current usage even on Default, e.g. **149k / 256k**. Both counts round to the nearest thousand from 1k onward. The used count is right-aligned so the slash stays in place. Unknown counts after compaction are not treated as zero.
 
-**Context limit** (`windowSize`) shows Pi’s auto-compaction threshold: the model window minus `compaction.reserveTokens`. The reserve defaults to 16,384 tokens and respects per-model overrides. Usage can temporarily exceed the threshold before Pi checks it. The optional percentage and bar use the same unrounded limit. A preset’s [Compact at](presets.md#compact-at) limit replaces this threshold, even while auto-compaction is off. Otherwise, if auto-compaction is off or there’s no valid positive threshold, the meter uses the full window. Pi’s own footer and the Live tab still show the full window.
+**Context limit** (`windowSize`) shows Pi’s auto-compaction threshold: the model window minus `compaction.reserveTokens`. The reserve defaults to 16,384 tokens and respects per-model overrides. Usage can temporarily exceed the threshold before Pi checks it. The optional percentage and bar use the same unrounded limit. A preset’s [Compact at](presets.md#compact-at) limit replaces this threshold, even while auto-compaction is off. Otherwise, if auto-compaction is off or there’s no valid positive threshold, the meter uses the full window. [Live](live.md#live-context) uses the same limit and percentage. Pi’s own footer still shows the full window.
 
 The optional `footer` object in `$PI_CODING_AGENT_DIR/context-settings.json` accepts booleans. Omitted keys use these defaults:
 

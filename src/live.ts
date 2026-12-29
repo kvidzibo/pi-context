@@ -149,7 +149,7 @@ export function liveSources(messages: SessionContext["messages"], sources?: Sour
 }
 
 export function livePanel(messages: SessionContext["messages"], usage: ContextUsage | undefined, nav: Navigation,
-  sources?: Sources, tools?: ToolInfo[], hidden?: Set<string>): Panel {
+  sources?: Sources, tools?: ToolInfo[], hidden?: Set<string>, limitOf = (window: number) => window): Panel {
   const groups = liveSources(messages, sources, tools, hidden);
   const total = groups.reduce((sum, group) => sum + group.liveTokens, 0);
   const state = nav.live ??= { split: true, flat: false, expanded: new Set<string>() };
@@ -164,9 +164,12 @@ export function livePanel(messages: SessionContext["messages"], usage: ContextUs
     }
   }
   const used = usage?.tokens == null ? "—" : format(usage.tokens);
+  const window = usage?.contextWindow ?? 0;
+  const limit = limitOf(window);
   return {
-    title: "Context window", summary: usage ? `${used} / ${format(usage.contextWindow)} tokens` : "Usage unavailable",
-    live: { total, percent: usage?.percent, flat: state.flat, sort() {
+    title: "Context window", summary: usage ? `${used} / ${format(limit)} tokens` : "Usage unavailable",
+    banner: limit < window ? `Compacts at ${format(limit)}. Pi keeps ${format(window - limit)} of ${format(window)} tokens free.` : undefined,
+    live: { total, percent: usage?.tokens == null || !limit ? null : usage.tokens * 100 / limit, flat: state.flat, sort() {
       state.flat = !state.flat;
       if (state.flat) nav.selected.Live = undefined;
       else {
