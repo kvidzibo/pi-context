@@ -33,7 +33,8 @@ type Shared = SettingsManager & { [limitsKey]?: Set<Limit> };
 /**
  * Pi has no extension API for its compaction threshold. Adjust this session's resolved
  * settings, so Pi's own checks, summaries, cancellation and events stay in charge.
- * SDK sessions sharing a manager can't be told apart, so Pi's settings apply while several are open.
+ * Pi gives each session its own manager. SDK hosts that share one share its compaction settings:
+ * sessions can't be told apart, so Pi's settings apply while several with pi-context are open.
  * Returns undefined if this Pi version or manager doesn't allow it.
  */
 export function overrideCompaction(pi: ExtensionAPI, limit: Limit) {
@@ -42,11 +43,12 @@ export function overrideCompaction(pi: ExtensionAPI, limit: Limit) {
     if (typeof manager?.getCompactionSettings !== "function") return;
     let limits = manager[limitsKey];
     if (!limits) {
-      const open = limits = manager[limitsKey] = new Set<Limit>();
+      const open = limits = new Set<Limit>();
       const original = manager.getCompactionSettings;
       // Pi passes the full model, but types only its key.
       manager.getCompactionSettings = (model?: { provider: string; id: string; contextWindow?: number }) =>
         limited(original.call(manager, model), model?.contextWindow, open.size === 1 ? [...open][0]() : undefined);
+      manager[limitsKey] = limits;
     }
     // The wrapper stays for later sessions and holds nothing once they close.
     const open = limits.add(limit);
