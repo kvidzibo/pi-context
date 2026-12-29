@@ -87,6 +87,15 @@ test("a virtual model compacts at the limit whatever its declared and routed win
     state.physical = small;
     assert.deepEqual(await prompt(127_000), [], "the route's window is not known in advance");
   }
+  // Retention is capped only where the limit applies.
+  const manager = SettingsManager.inMemory({ compaction: { keepRecentTokens: 105_000 } });
+  const usage = { tokens: 113_000, contextWindow: 128_000, percent: 88 };
+  const context = { getContextUsage: () => usage } as ExtensionContext;
+  overrideCompaction({ getSettings: () => manager.getSettings() } as ExtensionAPI, context, () => 200_000);
+  const kept = () => manager.getCompactionSettings({ provider: "router", id: "auto", api: "pi-virtual" } as any).keepRecentTokens;
+  assert.equal(kept(), 105_000);
+  usage.contextWindow = 1_000_000;
+  assert.equal(kept(), 100_000);
   // Nothing has reported usage yet, so the first request is measured by its text.
   const { prompt } = await open(t, 10_000, { keepRecentTokens: 1 }, {});
   assert.deepEqual(await prompt(9000, "word ".repeat(1000)), []);

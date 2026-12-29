@@ -3103,10 +3103,12 @@ test("presets from a newer version are named and kept while the others stay usab
 test("invalid preset warnings name the entry and leave the Error: prefix to Pi", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-invalid-preset-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const good = { name: "Good", models: [], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  const good = { name: "Good", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
   for (const [bad, expected] of [
     [{ ...good, name: "Broken", models: 1 }, 'Invalid preset "Broken" (#2)'],
-    [{ ...good, name: "good" }, 'Invalid preset "good" (#2)'],
+    [{ ...good, name: "good", models: [] }, 'Invalid preset "good" (#2)'],
+    [{ ...good, name: "good", models: [], bundledRules: ["future/rule"] }, 'Invalid preset "good" (#2)'],
+    [{ ...good, name: "Newer", bundledRules: ["future/rule"] }, 'Invalid preset "Newer" (#2)'],
     [null, "Invalid preset (#2)"],
   ] as const) {
     await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [good, bad] }));

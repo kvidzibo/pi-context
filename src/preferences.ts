@@ -201,7 +201,8 @@ function setAside(presets: unknown) {
     else if (validName(p?.name) && validModels(p.models)) unsupported.push({ name: p.name, models: p.models });
     else return;
   }
-  if (unsupported.length && validStored(usable)) return { usable, unsupported };
+  // Names and assignments must be unique across both, or it isn't clear which entry a request means.
+  if (unsupported.length && validStored([...usable, ...unsupported.map(p => ({ ...defaultPreset(), ...p }))])) return { usable, unsupported };
 }
 
 export function describeUnsupported(presets: UnsupportedPreset[], path: string) {
@@ -316,7 +317,7 @@ function parsePreferences(value: Stored): Preferences {
   // A newer install may know additional bundle IDs. Keep the whole assignment
   // block intact without allowing unknown or conflicting keys to shadow locals.
   if (bundledModels !== undefined) {
-    const assigned = new Set(result.presets?.flatMap(p => p.models));
+    const assigned = new Set([...result.presets ?? [], ...result.unsupportedPresets ?? []].flatMap(p => p.models));
     if (validBundles(bundledModels, assigned)) {
       result.bundledModels = Object.fromEntries(Object.entries(bundledModels).filter(([, keys]) => keys.length));
     } else result.invalidBundledModels = bundledModels;
