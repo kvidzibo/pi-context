@@ -3079,6 +3079,9 @@ test("presets from a newer version are named and kept while the others stay usab
     { name: "Newer", models: ["test/newer"], link: { bundle: "minimal", approved: [], overrides: [{ kind: "futureKind", value: 1 }] } },
     { ...good, name: "Newer", models: ["test/newer"], bundledRules: ["future/rule"] },
     { ...good, name: "worker", models: ["test/newer"], bundledRules: ["future/rule"] },
+    { ...good, name: "Newer", models: ["test/newer"], futureField: 1 },
+    { name: "Newer", models: ["test/newer"], link: { bundle: "minimal", approved: [], overrides: [], futureField: 1 } },
+    { name: "Newer", models: ["test/newer"], link: { bundle: "minimal", approved: [], overrides: [{ kind: "compactAt", value: 50_000, futureField: 1 }] } },
     { name: "Newer", models: ["test/newer"], link: { bundle: "future", approved: [], overrides: [] } },
   ]) {
     const text = JSON.stringify({ version: 1, disabled: [], presets: [newer, good], bundledModels: { worker: ["test/legacy"] } });

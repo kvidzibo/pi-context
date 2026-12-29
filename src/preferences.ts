@@ -177,16 +177,27 @@ function validOverride(o: Override): boolean {
   }
 }
 
+// Fields this version doesn't know come from a newer one. Ignoring them would misapply the preset, and editing it could drop them.
+const hasOnly = (value: object, keys: string[]) => Object.keys(value).every(key => keys.includes(key));
+const linkedKeys = ["name", "models", "knownBundledRules", "link"];
+// Older versions also saved reviewMethodology, which no longer has an effect.
+const presetKeys = [...linkedKeys, "disabled", "rules", "descriptions", "codemode", "compactParameters", "compactAt", "bundledRules", "agents",
+  "disabledExtensions", "allowedExtensions", "launchTools", "launchExtensions", "tags", "reviewMethodology"];
+const overrideKeys = ["kind", "value", "id", "path", "entry", "name", "source"];
+
 function validStored(value: unknown): value is StoredPreset[] {
   if (!Array.isArray(value)) return false;
   const locals = [];
   for (const p of value) {
-    if (p?.link === undefined) { locals.push(p); continue; }
+    if (p?.link === undefined) {
+      if (p && (!hasOnly(p, presetKeys) || !hasOnly(p.codemode ?? {}, ["maxOutputTokens"]))) return false;
+      locals.push(p);
+      continue;
+    }
     const { name, models, knownBundledRules, link } = p;
     const seen = new Set<string>();
-    if ("agents" in p || "launchTools" in p || "allowedExtensions" in p || "compactParameters" in p || "compactAt" in p ||
-        !isEditor(link?.bundle) || !Array.isArray(link.approved) || !link.approved.every(isEditor) ||
-        !Array.isArray(link.overrides) || !link.overrides.every((o: Override) => validOverride(o) && unique(seen, storedOverrideKey(o)))) return false;
+    if (!hasOnly(p, linkedKeys) || !isEditor(link?.bundle) || !hasOnly(link, ["bundle", "approved", "overrides"]) || !Array.isArray(link.approved) || !link.approved.every(isEditor) ||
+        !Array.isArray(link.overrides) || !link.overrides.every((o: Override) => validOverride(o) && hasOnly(o, overrideKeys) && unique(seen, storedOverrideKey(o)))) return false;
     locals.push({ ...defaultPreset(), name, models, knownBundledRules });
   }
   return validPresets(locals);
