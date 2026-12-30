@@ -1,6 +1,6 @@
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import { estimateTokens, SettingsManager, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { minCompactAt, validCompactAt, type Preset } from "./preferences.ts";
+import { compactAtValue, minCompactAt, validCompactAt, type Preset } from "./preferences.ts";
 import type { Item } from "./preview.ts";
 
 type Resolved = ReturnType<SettingsManager["getCompactionSettings"]>;
@@ -110,8 +110,6 @@ export function overrideCompaction(pi: ExtensionAPI, ctx: Parameters<typeof cont
     // A read-only manager must not stop the rest of the preset from loading.
   }
 }
-
-export const compactAtValue = (limit?: number | null) => limit ? limit.toLocaleString("en-US") + " tokens" : "Pi default";
 
 export function compactAtItem(ctx: ExtensionCommandContext, p: Preset): Item {
   const value = compactAtValue(p.compactAt);

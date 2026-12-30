@@ -111,6 +111,7 @@ export function validLaunchTools(value: unknown): value is string[] {
 }
 
 export const minCompactAt = 10_000;
+export const compactAtValue = (limit?: number | null) => limit ? limit.toLocaleString("en-US") + " tokens" : "Pi default";
 export function validCompactAt(value: unknown): value is number {
   return Number.isSafeInteger(value) && value as number >= minCompactAt;
 }
