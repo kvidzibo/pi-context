@@ -120,7 +120,7 @@ test("a malformed or missing active managed release does not silently use local 
 });
 
 test("CLI commands load only the peers the launcher resolves", async () => {
-  const files = ["cli.ts", "export-cli.ts", "package-cli.ts"].map(name => new URL("../src/" + name, import.meta.url).href);
+  const files = ["cli.ts", "export-cli.ts", "package-cli.ts", "status.ts"].map(name => new URL("../src/" + name, import.meta.url).href);
   for (const file of files) {
     const source = await readFile(new URL(file), "utf8");
     for (const [, name] of source.matchAll(/^(?:import|export) (?!type )[^;]*?from "([^"]+)";/gm)) {
