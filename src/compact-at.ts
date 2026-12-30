@@ -57,43 +57,55 @@ function settingsManager(pi: ExtensionAPI) {
   return manager;
 }
 
-type Session = { limit: () => number | undefined; usage: () => Usage };
+/** The user's choice for this session. Without one, Pi's own setting applies. */
+export type AutoCompact = { enabled?: boolean; clear: () => void };
+type Session = { limit: () => number | undefined; usage: () => Usage; auto?: AutoCompact };
 // Each session loads its own copy of this module, so keep shared state on the manager.
 // Change the key with the wrapper, so /reload replaces the one from an earlier version.
-const sessionsKey = Symbol.for("pi-context:compact-at-2");
+const sessionsKey = Symbol.for("pi-context:compact-at-3");
 type Shared = SettingsManager & { [sessionsKey]?: Set<Session> };
 
 /**
- * Pi has no extension API for its compaction threshold. Adjust this session's resolved
- * settings, so Pi's own checks, summaries, cancellation and events stay in charge.
+ * Pi has no extension API for its compaction threshold, or for Auto-compact in one session.
+ * Adjust this session's resolved settings, so Pi's own checks, summaries, cancellation and events stay in charge.
  * Pi gives each session its own manager. SDK hosts that share one share its compaction settings:
  * sessions can't be told apart, so Pi's settings apply while several with pi-context are open.
  * Returns undefined if this Pi version or manager doesn't allow it.
  */
-export function overrideCompaction(pi: ExtensionAPI, ctx: Parameters<typeof contextUsage>[0], limit: Session["limit"]) {
+export function overrideCompaction(pi: ExtensionAPI, ctx: Parameters<typeof contextUsage>[0], limit: Session["limit"], auto?: AutoCompact) {
   try {
     const manager: Shared | undefined = settingsManager(pi);
     if (typeof manager?.getCompactionSettings !== "function") return;
     let sessions = manager[sessionsKey];
     if (!sessions) {
       const open = sessions = manager[sessionsKey] = new Set<Session>();
-      const original = manager.getCompactionSettings;
+      const only = () => open.size === 1 ? [...open][0] : undefined;
+      const { getCompactionSettings: original, getCompactionEnabled, setCompactionEnabled } = manager;
       // Pi passes the full model, but types only its key.
       const override = (model?: { provider: string; id: string; api?: string; contextWindow?: number }) => {
         const settings = original.call(manager, model);
-        const session = open.size === 1 ? [...open][0] : undefined, limit = session?.limit();
+        const session = only(), limit = session?.limit();
         if (session && limit && model?.api === "pi-virtual") return limitedVirtual(settings, limit, session.usage());
         return limited(settings, model?.contextWindow, limit);
       };
-      try { manager.getCompactionSettings = override; } catch (error) {
+      try {
+        manager.getCompactionSettings = override;
+        // Pi resolves the settings above, its footer label and /settings through this getter.
+        manager.getCompactionEnabled = () => only()?.auto?.enabled ?? getCompactionEnabled.call(manager);
+        // A later change in /settings also applies to this session.
+        manager.setCompactionEnabled = enabled => {
+          setCompactionEnabled.call(manager, enabled);
+          for (const session of open) session.auto?.clear();
+        };
+      } catch (error) {
         delete manager[sessionsKey];
         throw error;
       }
     }
     // The wrapper stays for later sessions and holds nothing once they close.
-    const session: Session = { limit, usage: () => contextUsage(ctx) };
+    const session: Session = { limit, usage: () => contextUsage(ctx), auto };
     const open = sessions.add(session);
-    return { limit: () => open.size === 1 ? limit() : undefined, restore: () => { open.delete(session); } };
+    return { limit: () => open.size === 1 ? limit() : undefined, enabled: () => manager.getCompactionEnabled(), restore: () => { open.delete(session); } };
   } catch {
     // A read-only manager must not stop the rest of the preset from loading.
   }

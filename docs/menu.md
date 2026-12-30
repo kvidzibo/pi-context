@@ -50,7 +50,7 @@ Open **`/pi-context` → Settings** (**Shift+Tab** from Presets). **Current** sh
 
 **Compactions** is on by default. The [Press icon](../src/press.svg) and the number of completed manual and automatic compactions appear at the end of the status, even on Default and at zero. The count follows the active branch across resumes and `/tree` navigation.
 
-The icon is gold while auto-compaction is on and [dimmed](../src/press-off.svg) while it’s off. In fullscreen mode, click the icon or count to switch it. This changes the same saved setting as **Auto-compact** in Pi’s `/settings`, so new sessions use it too. If the current project’s settings fix the value, a warning says so and the change only applies to other projects. A preset’s [Compact at](presets.md#compact-at) limit applies even while the icon is dimmed.
+The icon is gold while auto-compaction is on and [dimmed](../src/press-off.svg) while it’s off. In fullscreen mode, click the icon or count to switch it. This only changes the current session, including after a resume or reload, and overrides project settings. Pi’s saved **Auto-compact** setting, other open sessions and new sessions are unaffected; a fork keeps the choice. Changing **Auto-compact** in Pi’s `/settings` saves it as usual and ends the session’s own choice. A preset’s [Compact at](presets.md#compact-at) limit applies even while the icon is dimmed.
 
 Named presets also show the Layers icon, preset name and estimated startup change in tokens and percent. **Live context** adds current usage even on Default, e.g. **149k / 256k**. Both counts round to the nearest thousand from 1k onward. The used count is right-aligned so the slash stays in place. Unknown counts after compaction are not treated as zero.
 

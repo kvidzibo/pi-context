@@ -2,7 +2,7 @@ import { stringify } from "yaml";
 import { type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { terminalSafe } from "./capture.ts";
-import { overrideCompaction } from "./compact-at.ts";
+import { overrideCompaction, type AutoCompact } from "./compact-at.ts";
 import { createFooter } from "./footer.ts";
 import { branches, filterStartup, flatten, matchKey, startupContent, type StartupMessage } from "./startup.ts";
 import type { Preset } from "./preferences.ts";
@@ -45,11 +45,29 @@ const STATE = "context-controls";
 const SNAPSHOT = "context-startup";
 const BREAKDOWN = "pi-context:breakdown";
 const FOOTER = "pi-context-footer";
+const AUTO_COMPACT = "pi-context:auto-compact";
 export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir: string) {
   // Like the codemode extension, keep the list this session loaded with.
   const codemodeOnly = readCodemodeOnly(settingsPath);
   let compaction: ReturnType<typeof overrideCompaction>;
-  const footer = createFooter(settingsPath, () => pi.getSettings(), () => compaction?.limit());
+  const auto: AutoCompact = { clear() {
+    if (auto.enabled === undefined) return;
+    auto.enabled = undefined;
+    pi.appendEntry(AUTO_COMPACT, {});
+  } };
+  const footer = createFooter(settingsPath, () => {
+    const settings = pi.getSettings();
+    return compaction ? { ...settings, compaction: { ...settings.compaction, enabled: compaction.enabled() } } : settings;
+  }, () => compaction?.limit(), enabled => {
+    const previous = auto.enabled;
+    auto.enabled = enabled;
+    if (compaction?.enabled() !== enabled) {
+      auto.enabled = previous;
+      return false;
+    }
+    pi.appendEntry(AUTO_COMPACT, { enabled });
+    return true;
+  });
   pi.on("turn_end", footer.refreshUsage);
   // Boundary hooks can persist compaction drafts without emitting session_compact.
   pi.on("agent_settled", footer.refreshBranch);
@@ -177,7 +195,11 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
   pi.on("session_start", async (event, ctx) => {
     footer.start();
     compaction?.restore();
-    compaction = overrideCompaction(pi, ctx, () => active?.compactAt);
+    // The latest choice applies to the whole session, whichever branch is open.
+    const choice = ctx.sessionManager.getEntries().findLast(entry => entry.type === "custom" && entry.customType === AUTO_COMPACT);
+    const enabled = choice?.type === "custom" ? (choice.data as { enabled?: unknown } | undefined)?.enabled : undefined;
+    auto.enabled = typeof enabled === "boolean" ? enabled : undefined;
+    compaction = overrideCompaction(pi, ctx, () => active?.compactAt, auto);
     if (ctx.mode === "tui") {
       ctx.ui.setWidget(FOOTER, tui => footer.clicks(tui, () => {
         // Only dispatch a registered command: never submit a prompt on a missing or ambiguous name.
