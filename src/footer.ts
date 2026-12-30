@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from "node:util";
-import { FooterComponent, SettingsManager, type AgentSession, type CompactionSettings, type ContextUsage, type ExtensionAPI, type ExtensionContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import { FooterComponent, SettingsManager, type CompactionSettings, type ContextUsage, type ExtensionAPI, type ExtensionContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { allocateImageId, Container, getCapabilities, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
 import { limited } from "./compact-at.ts";
 import type { startupDelta } from "./controls.ts";
@@ -17,7 +17,7 @@ const fields: Record<keyof FooterSettings, [string, string]> = {
   windowSize: ["Context limit", "Auto-compaction threshold, or the full window when no positive threshold applies."],
   percentUsed: ["Percentage used", "Share of the context limit in use."],
   usageBar: ["Usage bar", "Show how much of the context limit is in use."],
-  compactions: ["Compactions", "Completed compactions on this branch. The icon is dimmed while auto-compaction is off; click it to switch."],
+  compactions: ["Compactions", "Completed compactions on this branch. The icon is dimmed while auto-compaction is off; click it to switch this session."],
 };
 const signed = (n: number) => (n < 0 ? "−" : n > 0 ? "+" : "") + Math.abs(n).toLocaleString("en-US");
 const wholeK = (n: number) => n < 1000 ? String(n) : Math.round(n / 1000) + "k";
@@ -54,7 +54,7 @@ const pressGlyph = pressMarker + "󰡍";
 const iconCells = "\u00a0\u00a0\u2060";
 
 export function createFooter(settingsPath: string, getSettings: ExtensionAPI["getSettings"],
-  compactAt: () => number | undefined = () => undefined) {
+  compactAt: () => number | undefined = () => undefined, setAutoCompact: (enabled: boolean) => boolean = () => false) {
   let show = footerDefaults;
   let preset: PresetStatus | undefined;
   let icons: ReturnType<typeof kittyIcons> | undefined;
@@ -69,6 +69,8 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
   // Invisible separators distinguish our usage from identical text in neighboring statuses.
   const marker = "\u2063";
   let clickable = false;
+  let native: FooterComponent | undefined;
+  const autoCompact = () => getSettings().compaction?.enabled ?? true;
   const tracksUsage = () => show.tokensUsed || show.percentUsed || show.usageBar;
   const tracksLimit = () => show.windowSize || show.percentUsed || show.usageBar;
   const tracksSettings = () => tracksLimit() || show.compactions;
@@ -193,19 +195,13 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     return placement ? line.replace(placement + iconCells, textPress + "\u00a0") : line;
   }
 
-  // Extensions can read Pi's settings but not change them. Do what /settings does,
-  // through the session held by Pi's footer.
-  function toggleAutoCompact(footer: FooterComponent, ctx: ExtensionContext) {
-    const session: Partial<AgentSession> | undefined = Reflect.get(footer, "session");
-    if (typeof session?.setAutoCompactionEnabled !== "function") return false;
-    const enabled = !session.autoCompactionEnabled;
-    session.setAutoCompactionEnabled(enabled);
-    if (session.autoCompactionEnabled !== enabled) {
-      ctx.ui.notify(`Saved for other projects. This project’s settings keep auto-compaction ${enabled ? "off" : "on"}.`, "warning");
+  function toggleAutoCompact(ctx: ExtensionContext) {
+    if (!setAutoCompact(!autoCompact())) {
+      ctx.ui.notify("Auto-compaction can’t be switched for just this session here. Use Pi’s /settings.", "warning");
+      return;
     }
-    footer.setAutoCompactEnabled(!!session.autoCompactionEnabled);
+    native?.setAutoCompactEnabled(autoCompact());
     paint(ctx, getSettings().compaction);
-    return true;
   }
 
   // setStatus only accepts text. Use a zero-row widget to find Pi's mounted footer
@@ -254,7 +250,8 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
         const at = counter ? line.indexOf(pressMarker + counter + pressMarker) : -1;
         const press = visibleWidth(line.slice(0, at));
         if (at >= 0 && x >= press && x < press + visibleWidth(counter)) {
-          return toggleAutoCompact(footer, ctx) ? { handled: true } : undefined;
+          toggleAutoCompact(ctx);
+          return { handled: true };
         }
         const [before, usage, after] = line.split(marker);
         if (!usage) return;
@@ -268,10 +265,12 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     };
     footer.handleMouse = handleMouse;
     clickable = true;
+    native = footer;
     return {
       ...widget,
       dispose() {
         clickable = false;
+        native = undefined;
         restoreRender();
         if (footer.handleMouse !== handleMouse) return;
         if (previous) footer.handleMouse = previous;
@@ -301,6 +300,8 @@ export function createFooter(settingsPath: string, getSettings: ExtensionAPI["ge
     },
     update(ctx: ExtensionContext, status?: PresetStatus) {
       preset = status;
+      // Pi sets its "(auto)" label before a resumed session restores its choice.
+      native?.setAutoCompactEnabled(autoCompact());
       render(ctx);
       watch(ctx);
     },

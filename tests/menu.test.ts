@@ -47,7 +47,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   const requests: string[] = [];
   let confirm = true;
   const events = createEventBus();
-  withLaunchEnv({ PI_CODING_AGENT_DIR: agentDir, XDG_STATE_HOME: join(agentDir, "state"), ...launch }, () => contextInspector({
+  const pi = {
     events,
     on(name: string, handler: (event: any, ctx: any) => unknown) { handlers.set(name, [...(handlers.get(name) ?? []), handler]); },
     getActiveTools: () => tools.map(tool => tool.name), getAllTools: () => tools, getCommands: () => commands,
@@ -59,7 +59,8 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     registerCommand(name: string, spec: { handler: typeof command }) { assert.equal(name, "pi-context"); command = spec.handler; },
     registerEntryRenderer(type: string, value: any) { renderers.set(type, value); },
     appendEntry(type: string, data: { paths: string[] }) { entries.push({ type, data }); },
-  } as unknown as ExtensionAPI));
+  } as unknown as ExtensionAPI;
+  withLaunchEnv({ PI_CODING_AGENT_DIR: agentDir, XDG_STATE_HOME: join(agentDir, "state"), ...launch }, () => contextInspector(pi));
   const ctx = {
     mode: "tui", cwd: tmpdir(), model: { provider: "test", id: "model" },
     isIdle: () => true,
@@ -67,7 +68,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     getSystemPrompt: () => "Startup rules\n",
     getSystemPromptOptions: () => ({ cwd: tmpdir() }),
     getContextUsage: () => undefined,
-    sessionManager: { getSessionId: () => "session", buildSessionProjection: () => ({ messages: [] }), getLeafId: () => String(entries.length), getBranch: () => entries.map(({ type, data }) => ({ type: "custom", customType: type, data })) },
+    sessionManager: { getSessionId: () => "session", buildSessionProjection: () => ({ messages: [] }), getLeafId: () => String(entries.length), getBranch: () => entries.map(({ type, data }) => ({ type: "custom", customType: type, data })), getEntries: () => [] },
     ui: {
       theme: { fg: (_color: string, text: string) => text },
       setStatus(key: string, text?: string) {
@@ -108,7 +109,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     },
   } as unknown as ExtensionCommandContext;
   return {
-    events, ctx, menus, notices, prefills, requests, statuses, settings, commands, tools, editorSlot, footer,
+    pi, events, ctx, menus, notices, prefills, requests, statuses, settings, commands, tools, editorSlot, footer,
     bar: (width = 160) => bar && stripVTControlCharacters(bar.render(width)[0]) as string | undefined,
     whileOpen: (action: () => void) => { whileOpen = action; },
     click: (x: number) => bar.handleMouse({ type: "click", button: "left", x, y: 0 }),
@@ -1940,55 +1941,64 @@ function otherFields(status = "") {
   return status.replace(/ ?\u2061{0,2}󰡍 0\u2061?$/, "") || undefined;
 }
 
-test("clicking the Press icon switches auto-compaction in Pi and dims the icon", async t => {
+test("clicking the Press icon switches auto-compaction for this session only", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-compact-click-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const app = setup(dir);
-  app.ctx.sessionManager = SessionManager.inMemory();
-  app.ctx.ui.theme.fg = (color: string, text: string) => color === "dim" ? "[2m" + text + "[22m" : text;
-  const pi = SettingsManager.inMemory();
-  app.settings.compaction = pi.getSettings().compaction;
-  let locked = false;
-  const native: Component = new FooterComponent({ ...app.ctx, state: {},
-    get autoCompactionEnabled() { return pi.getCompactionEnabled(); },
-    setAutoCompactionEnabled(enabled: boolean) {
-      if (!locked) pi.setCompactionEnabled(enabled);
-      app.settings.compaction = pi.getSettings().compaction;
-    },
-  } as unknown as AgentSession, {
-    getGitBranch: () => null, getExtensionStatuses: () => app.statuses,
-    getAvailableProviderCount: () => 1, onBranchChange: () => () => {},
-  });
-  app.footer.addChild(native);
-  app.editorSlot.addChild({ getText: () => "", onSubmit() {}, render: () => [], invalidate() {} } as Component);
-  await app.emit("session_start");
-  t.after(() => app.emit("session_shutdown"));
-  const click = (x: number, button = "left") => native.handleMouse?.({ type: "click", button, x, y: 2, width: 80 } as TuiMouseEvent);
-  const status = () => app.statuses.get("pi-context")!;
+  // A session with its own manager, as Pi opens it. Project settings must not block the switch.
+  const open = async (sessionManager = SessionManager.inMemory()) => {
+    const pi = SettingsManager.inMemory({ compaction: { enabled: true } });
+    const app = setup(dir);
+    app.pi.getSettings = () => pi.getSettings();
+    app.pi.appendEntry = (type: string, data: unknown) => { sessionManager.appendCustomEntry(type, data); };
+    app.ctx.sessionManager = sessionManager;
+    app.ctx.ui.theme.fg = (color: string, text: string) => color === "dim" ? "\x1b[2m" + text + "\x1b[22m" : text;
+    const native: Component = new FooterComponent({ ...app.ctx, state: {} } as unknown as AgentSession, {
+      getGitBranch: () => null, getExtensionStatuses: () => app.statuses,
+      getAvailableProviderCount: () => 1, onBranchChange: () => () => {},
+    });
+    app.footer.addChild(native);
+    app.editorSlot.addChild({ getText: () => "", onSubmit() {}, render: () => [], invalidate() {} } as Component);
+    await app.emit("session_start");
+    t.after(() => app.emit("session_shutdown"));
+    const click = (x: number, button = "left") => native.handleMouse?.({ type: "click", button, x, y: 2, width: 80 } as TuiMouseEvent);
+    const status = () => app.statuses.get("pi-context")!;
+    /** Pi's checks, its footer label and our icon must agree. */
+    const enabled = () => {
+      const value = pi.getCompactionSettings().enabled;
+      assert.equal(pi.getCompactionEnabled(), value);
+      assert.equal(native.render(80)[1].includes("(auto)"), value);
+      if (app.statuses.has("pi-context")) assert.equal(!status().includes("\x1b[2m"), value);
+      return value;
+    };
+    return { app, pi, click, status, enabled };
+  };
+  const sessionManager = SessionManager.inMemory();
+  const { app, pi, click, status, enabled } = await open(sessionManager);
   const width = visibleWidth(status());
   assert.equal(footerText(status()), "󰡍 0");
   assert.doesNotMatch(status(), /[\u2062\u2064]/, "Pi Child and Pi Job claim clicks after these markers");
-  assert.ok(!status().includes("[2m") && native.render(80)[1].includes("(auto)"));
   assert.equal(click(width), undefined);
   assert.equal(click(0, "right"), undefined);
-  assert.equal(pi.getCompactionEnabled(), true);
+  assert.equal(enabled(), true);
   assert.ok(click(0)?.handled);
-  assert.equal(pi.getCompactionEnabled(), false);
-  assert.ok(status().includes("[2m") && !native.render(80)[1].includes("(auto)"));
+  assert.equal(enabled(), false);
+  assert.equal(pi.getGlobalSettings().compaction?.enabled, true, "the saved setting is unchanged");
+  assert.equal((await open()).enabled(), true, "another session keeps the saved setting");
+  assert.equal((await open(sessionManager)).enabled(), false, "a resumed session keeps its choice");
   assert.equal(visibleWidth(status()), width);
   assert.ok(click(width - 1)?.handled);
-  assert.equal(pi.getCompactionEnabled(), true);
-  assert.ok(!status().includes("[2m") && native.render(80)[1].includes("(auto)"));
+  assert.equal(enabled(), true);
   assert.deepEqual([app.notices, app.requests], [[], []]);
+  click(0);
+  pi.setCompactionEnabled(true);
+  await app.emit("session_tree");
+  assert.equal(enabled(), true, "a later change in /settings applies here too");
+  assert.equal((await open(sessionManager)).enabled(), true);
   app.statuses.delete("pi-context");
   app.statuses.set("aaa", "A\u2061B");
   await app.emit("session_tree");
   assert.equal(click(1), undefined, "another status can contain the marker");
-  assert.equal(pi.getCompactionEnabled(), true);
-  locked = true;
-  click(3);
-  assert.match(app.notices.join(), /This project’s settings keep auto-compaction on/);
-  assert.ok(!status().includes("[2m") && native.render(80)[1].includes("(auto)"));
+  assert.equal(enabled(), true);
 });
 
 function footerText(text: string) {
