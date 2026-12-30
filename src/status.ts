@@ -2,13 +2,12 @@ import { readdir, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { compactAtValue } from "./compact-at.ts";
 import { terminalSafe } from "./capture.ts";
 import { localPresets, readCatalog } from "./catalog.ts";
 import { charsPerToken, toTokens } from "./estimate.ts";
 import { overrideLabel, settings } from "./links.ts";
 import { entryNumbers, entryPath, logDirectory } from "./log-files.ts";
-import { defaultPreset, type Override, type Preset } from "./preferences.ts";
+import { compactAtValue, defaultPreset, type Override, type Preset } from "./preferences.ts";
 
 /** Independent presets can also hold launch settings that linked copies always inherit. */
 type Entry = Override | { kind: "launchExtensions"; value: string } | { kind: "tags"; value: string[] };
