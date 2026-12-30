@@ -789,7 +789,7 @@ test("a saved Worker copy applies only to the named launch, keeping project cont
   assert.match(rules, /Never weaken assertions/);
   assert.match(rules, /Prefer UI icons.*Reuse existing ones or match their style/);
   assert.match(rules, /untrusted files/);
-  assert.match(rules, /Run affected tests while iterating and after fixes; the full suite once, after the review loop\. Show only failures and summaries\./);
+  assert.match(rules, /Run affected tests while iterating and after fixes; the full suite once, before delivery and after any review loop\. Show only failures and summaries\./);
   assert.match(rules, /Wait by PID, never `pgrep -f`/);
   assert.match(rules, /Verify in runtime with representative data\./);
   assert.match(rules, /Never expose credentials/);

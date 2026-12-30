@@ -1,6 +1,6 @@
 - **Complete substantial tasks**: Substantial tasks: define success and checks first. Implement, verify and deliver as authorized without needless check-ins. <!-- id:complete-substantial-tasks -->
 - **Work around blockers**: When blocked, try alternatives within scope. Finish unaffected work. <!-- id:work-around-blockers -->
-- **Verify in the intended runtime**: Run affected tests while iterating and after fixes; the full suite once, after the review loop. Show only failures and summaries. Verify in runtime with representative data. Fix regressions; report gaps. <!-- id:verify-in-the-intended-runtime -->
+- **Verify in the intended runtime**: Run affected tests while iterating and after fixes; the full suite once, before delivery and after any review loop. Show only failures and summaries. Verify in runtime with representative data. Fix regressions; report gaps. <!-- id:verify-in-the-intended-runtime -->
 - **Never weaken tests**: Never weaken assertions, skip tests or hide errors to pass checks. <!-- id:never-weaken-tests -->
 - **Limit new tests**: Add one focused test only for uncovered user-visible logic or bugs. None for docs, config, wiring, mechanical or one-off changes. <!-- id:limit-new-tests -->
 - **Establish a baseline**: Check for pre-existing failures before blaming your changes. <!-- id:establish-a-baseline -->
