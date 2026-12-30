@@ -1,6 +1,6 @@
 - **Feature worktrees**: <!-- id:separate-feature-worktrees -->
-  1. **Always**: Use separate feature worktrees under `/tmp`. <!-- id:@rule -->
-  2. **Non-trivial changes**: Use separate feature worktrees under `/tmp` for non-trivial changes only. <!-- id:non-trivial -->
+  1. **Always**: Use separate feature worktrees at `/tmp/wt-<repo>-<task ID or random suffix>`. <!-- id:@rule -->
+  2. **Non-trivial changes**: Use separate feature worktrees at `/tmp/wt-<repo>-<task ID or random suffix>` for non-trivial changes only. <!-- id:non-trivial -->
 - **Independent review**: <!-- id:independent-review -->
   1. **Before commit**: Get independent review of changes before committing. <!-- id:before-commit -->
   2. **Review loop**: Review loop: Run pi-review on committed changes, fix blocking findings, verify and commit fixes. Repeat only if required. Stop if blocked. <!-- id:@rule -->
