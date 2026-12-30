@@ -95,7 +95,7 @@ export function overrideCompaction(pi: ExtensionAPI, ctx: Parameters<typeof cont
         // A later change in /settings also applies to this session.
         manager.setCompactionEnabled = enabled => {
           setCompactionEnabled.call(manager, enabled);
-          for (const session of open) session.auto?.clear();
+          only()?.auto?.clear();
         };
       } catch (error) {
         delete manager[sessionsKey];
