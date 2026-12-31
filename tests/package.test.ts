@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
 import { parse } from "yaml";
 
+const skip = process.platform === "win32";
 // Each package copies the whole installed Pi Context, so install one without this checkout's large development dependencies.
 const checkout = fileURLToPath(new URL("..", import.meta.url));
 const temp = realpathSync(mkdtempSync(join(tmpdir(), "context-package-repo-")));
@@ -18,8 +19,7 @@ for (const name of ["package.json", ...files, ...Object.keys(dependencies).map(n
   cpSync(join(checkout, name), join(repo, name), { recursive: true });
 }
 writeFileSync(join(repo, ".gitignore"), "node_modules\n");
-commit(repo);
-const skip = process.platform === "win32";
+if (!skip) commit(repo);
 
 function commit(dir: string) {
   const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args]);
