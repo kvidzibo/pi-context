@@ -1,15 +1,32 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import test, { describe, type TestContext } from "node:test";
+import test, { after, describe, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
 import { parse } from "yaml";
 
-const repo = fileURLToPath(new URL("..", import.meta.url));
+// Each package copies the whole installed Pi Context, so install one without this checkout's large development dependencies.
+const checkout = fileURLToPath(new URL("..", import.meta.url));
+const temp = realpathSync(mkdtempSync(join(tmpdir(), "context-package-repo-")));
+after(() => rmSync(temp, { recursive: true, force: true }));
+const repo = join(temp, "pi-context");
+const { files, dependencies } = JSON.parse(readFileSync(join(checkout, "package.json"), "utf8"));
+for (const name of ["package.json", ...files, ...Object.keys(dependencies).map(name => join("node_modules", name))]) {
+  cpSync(join(checkout, name), join(repo, name), { recursive: true });
+}
+writeFileSync(join(repo, ".gitignore"), "node_modules\n");
+commit(repo);
 const skip = process.platform === "win32";
+
+function commit(dir: string) {
+  const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args]);
+  git("init", "-q");
+  git("add", ".");
+  git("commit", "-qm", "Start");
+}
 
 function write(path: string, data: unknown) {
   mkdirSync(dirname(path), { recursive: true });
@@ -36,10 +53,7 @@ function setup(t: TestContext) {
   write(join(tool, "secrets.json"), {});
   write(join(tool, "node_modules/dep/package.json"), { name: "dep", version: "1.0.0", type: "module", exports: "./index.js" });
   write(join(tool, "node_modules/dep/index.js"), 'export const description = "Original";');
-  const git = (...args: string[]) => execFileSync("git", ["-C", tool, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" });
-  git("init", "-q");
-  git("add", ".");
-  git("commit", "-qm", "Start");
+  commit(tool);
   write(join(tool, "src/new.js"), "export {};");
 
   // Shares node_modules with an unrelated package.
@@ -70,7 +84,9 @@ function setup(t: TestContext) {
 
   const run = (bin: string, agentDir: string, ...args: string[]) => new Promise<{ status: unknown; stdout: string; stderr: string }>(resolve => {
     const child = execFile(bin, args, { cwd: work, encoding: "utf8", timeout: 120_000,
-      env: { HOME: home, PATH: process.env.PATH, PI_CODING_AGENT_DIR: agentDir, ...(!bin.endsWith("bin/pi-context") && { PI_PACKAGE_DIR: getPackageDir() }), PI_OFFLINE: "1" } },
+      env: { HOME: home, PATH: process.env.PATH, PI_CODING_AGENT_DIR: agentDir, ...(!bin.endsWith("bin/pi-context") && { PI_PACKAGE_DIR: getPackageDir() }), PI_OFFLINE: "1",
+        // Every package has new paths, so its compiled files would pile up in the shared caches.
+        TMPDIR: temp } },
       (error, stdout, stderr) => resolve({ status: error ? error.code : 0, stdout, stderr }));
     child.stdin!.end();
   });
