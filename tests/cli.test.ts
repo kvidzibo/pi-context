@@ -76,8 +76,9 @@ test("CLI status shows the saved setup without instruction text or file changes"
   await mkdir(agentDir);
   await mkdir(temp);
   const settings = join(agentDir, "context-settings.json");
+  // Status never caches compiled files, so each call is slow while the package tests use every core.
   const run = (...args: string[]) => spawnSync(process.execPath, [bin, "status", ...args],
-    { cwd: home, timeout: 15000, encoding: "utf8", env: { HOME: home, PATH: process.env.PATH, TMPDIR: temp,
+    { cwd: home, timeout: 120_000, encoding: "utf8", env: { HOME: home, PATH: process.env.PATH, TMPDIR: temp,
       XDG_STATE_HOME: state, PI_CODING_AGENT_DIR: agentDir, PI_PACKAGE_DIR: getPackageDir() } });
   const files = async () => Promise.all((await readdir(home, { recursive: true })).sort()
     .map(async name => [name, (await stat(join(home, name))).mtimeMs]));
