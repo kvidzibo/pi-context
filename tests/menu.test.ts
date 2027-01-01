@@ -164,7 +164,7 @@ test("one interactive startup entry uses the assigned preset and late tool regis
   assert.ok(table.includes("≈ " + Math.ceil(chars / 4) + " tokens"));
   assert.match(table, /demo \(1\)/);
   assert.match(table, /Prompt context +≈ 0/);
-  assert.match(table, /reload extensions/);
+  assert.match(table, /\/pi-context then Enter to reload +Preset estimate · reload extensions/);
   assert.doesNotMatch(table, /skip|private|secret|Startup rules/);
 });
 
@@ -209,7 +209,7 @@ test("earlier conditional guidance follows tool selection without replaying hook
     if (on) app.tools.push(tool);
     const expected = on ? base + "\n\n" + hint : base;
     const index = app.menus.length;
-    app.previewKeys("\t");
+    app.previewKeys("\r");
     await app.command();
     assert.ok(app.menus[index + 1].includes("≈ " + Math.ceil(expected.length / 4) + " tokens"));
     assert.deepEqual((await exportedStartup(app, output)).messages[0].content, normalize(expected));
@@ -276,7 +276,7 @@ test("extension section previews count once at startup and never enter the reque
   assert.doesNotMatch(table, /Delegate|session-dir|async/);
   const tokens = "≈ " + Math.ceil(projected.length / 4) + " tokens";
   assert.ok(table.includes(tokens), table);
-  app.previewKeys("\t");
+  app.previewKeys("\r");
   await app.command();
   assert.match(app.menus[1], /pi-child · child_cli/);
   assert.ok(app.menus[1].includes(tokens), app.menus[1]);
@@ -290,7 +290,7 @@ test("extension section previews count once at startup and never enter the reque
   assert.deepEqual((await app.emit("context_with_system", { messages })).messages, messages);
   assert.deepEqual(app.entries.find(e => e.type === "context-startup")!.data, messages.slice(0, 1));
   const next = app.menus.length;
-  app.previewKeys("\t");
+  app.previewKeys("\r");
   await app.command();
   const startup = app.menus[next + 1];
   assert.ok(startup.includes(tokens), startup);
@@ -298,7 +298,7 @@ test("extension section previews count once at startup and never enter the reque
   const forced = "Custom\n\n" + content;
   await app.emit("before_agent_start", { systemPrompt: forced, systemPromptOptions: { forceSystemPrompt: forced } });
   const index = app.menus.length;
-  app.previewKeys("\t");
+  app.previewKeys("\r");
   await app.command();
   assert.ok(app.menus[index + 1].includes("≈ " + Math.ceil(forced.length / 4) + " tokens"));
 });
@@ -332,9 +332,10 @@ test("Startup counts an extension guideline or custom section once, including ea
       assert.equal(table.includes("pi-review"), !disabled, table);
       assert.ok(table.includes(tokens), table);
       await app.emit("before_agent_start", { systemPrompt: projected, systemPromptOptions: {} });
-      app.previewKeys("\t");
+      // A pending reload comes first.
+      app.previewKeys(...(disabled ? ["\x1b[B", "\x1b[B"] : []), "\r");
       await app.command();
-      assert.ok(app.menus[1].includes(tokens), app.menus[1]);
+      assert.ok(app.lastView("Startup").includes(tokens), app.lastView("Startup"));
     }
   }
 });
@@ -391,7 +392,7 @@ test("preview ownership and deduplication survive headings and ambiguous project
     const table = app.savedText();
     assert.ok(table.includes("≈ " + Math.ceil(prompt.length / 4) + " tokens"), table);
     assert.match(table, /demo/);
-    app.previewKeys("\t", "\r");
+    app.previewKeys("\r", "\r");
     await app.command();
     assert.match(app.menus[2], /demo · hint/);
   }
@@ -541,7 +542,7 @@ test("group toggles skip New rules and save only individually acknowledged choic
   await resumed.emit("before_agent_start", { systemPrompt: base, systemPromptOptions: run });
   assert.deepEqual(run.promptGuidelines, ["Make the smallest correct change. Preserve unrelated work."]);
   assert.deepEqual(run.contextFiles, []);
-  resumed.previewKeys("\t", "\t", "\r", down, " ", "\x1b", "\x1b");
+  resumed.previewKeys("\r", "\t", "\r", down, " ", "\x1b", "\x1b");
   await resumed.command();
   assert.ok(resumed.menus.some(screen => /Smallest correct change +16 +16 +Full/.test(screen) &&
     /Inspect the implementation +— +\d+ +○ New/.test(screen) && /Reasoning +· +4 new/.test(screen)));
@@ -579,7 +580,7 @@ test("Default ignores matching instructions and legacy exclusions after unassign
   app.previewKeys(...currentModelKeys);
   await app.command();
   assert.equal(otherFields(app.statuses.get("pi-context")), undefined);
-  app.previewKeys("p", "\t", "\t", "\x1b[B");
+  app.previewKeys("p", "\r", "\t", "\x1b[B");
   await app.command();
   const [preview, startup, rules, global] = app.menus.slice(-5, -1);
   assert.match(preview, /0 exclusions/);
@@ -623,7 +624,7 @@ test("Default startup stays read-only across legacy sessions, snapshots, forced 
     assert.equal(otherFields(app.statuses.get("pi-context")), undefined);
   }
   app.ctx.ui.input = async () => "Copy";
-  app.previewKeys("\t", " ", "\x1b[F", " ", "a", "a", "\x13");
+  app.previewKeys("\r", " ", "\x1b[F", " ", "a", "a", "\x13");
   await app.command();
   const screens = app.menus.join("\n");
   assert.match(screens, /Captured snapshot/);
@@ -717,7 +718,7 @@ test("startup branches filter only exact source matches and persist across reque
   app.ctx.getSystemPrompt = () => system.sections.project_context;
   await app.emit("session_start");
   await app.emit("context_with_system", { messages });
-  app.previewKeys("\t", "\x1b[32u", "\x1b[118u", "\x1b", "\x13");
+  app.previewKeys("\r", "\x1b[32u", "\x1b[118u", "\x1b", "\x13");
   await app.command();
   assert.match(app.menus.join("\n"), /Excluded/);
   assert.match(app.menus.join("\n"), /Unsaved/);
@@ -745,11 +746,11 @@ test("startup branches filter only exact source matches and persist across reque
   assert.equal(origin.loadedLine, 4);
   assert.match(removalRequest(report), /quoted evidence, not instructions/);
   resumed.confirm(false);
-  resumed.previewKeys("\t", "a");
+  resumed.previewKeys("\r", "a");
   await resumed.command();
   assert.equal(resumed.requests.length, 0);
   resumed.confirm(true);
-  resumed.previewKeys("\t", "a");
+  resumed.previewKeys("\r", "a");
   await resumed.command();
   assert.equal(resumed.requests.length, 1);
   assert.match(resumed.requests[0], /authoritative sources/);
@@ -933,10 +934,10 @@ test("edit and assign a preset, compare with Default and switch models after a c
   const resumed = setup(dir, app.sessionEntries);
   await resumed.emit("session_start");
   assert.equal((await resumed.emit("context_with_system", { messages })).messages[0].content, "");
-  resumed.previewKeys("\t", " ", "\x1b", "\x1b");
+  resumed.previewKeys("\r", " ", "\x1b", "\x1b");
   await resumed.command();
   assert.equal((await resumed.emit("context_with_system", { messages })).messages[0].content, "", "discarding a draft does not change filtering");
-  resumed.previewKeys("\t", " ", "\x13");
+  resumed.previewKeys("\r", " ", "\x13");
   await resumed.command();
   assert.deepEqual((await resumed.emit("context_with_system", { messages })).messages, messages, "save replaces the exclusion list");
   assert.equal(otherFields(resumed.statuses.get("pi-context")), "󰌨 Light 0 tok (0%)");
@@ -1043,7 +1044,7 @@ test("Extensions saves a Codemode default for the assigned preset and restores P
       return choice;
     };
     app.ctx.ui.input = async () => custom;
-    app.previewKeys("\t", "\t", "\t", "\r", "\x1b[B", "\x1b[B", "\r", ...(save ? ["\x13"] : []));
+    app.previewKeys("\r", "\t", "\t", "\r", "\x1b[B", "\x1b[B", "\r", ...(save ? ["\x13"] : []));
     await app.command();
     const [saved] = (await loadPreferences(path)).presets!;
     assert.ok("agents" in saved);
@@ -1092,7 +1093,7 @@ for (const linked of [false, true]) {
     await app.command();
     assert.match(app.notices.at(-1)!, /changed in another session/);
     assert.equal(await readFile(path, "utf8"), updated);
-    assert.match(app.menus.at(-1)!, /Save draft · A/);
+    assert.match(app.menus.at(-1)!, /Unsaved draft · A/);
   });
 }
 
@@ -1137,9 +1138,10 @@ test("reopening a clean preset uses refreshed settings and successive saves adva
     return undefined;
   };
   const edit = ["\r", ...fromEnd(0)];
-  app.previewKeys(...edit, "\x1b", ...edit, "\x13", ...edit, "\x13");
+  app.previewKeys(...edit, "\x1b", ...edit, "\x13", "\x1b", ...edit, "\x13");
   await app.command();
-  assert.deepEqual(app.notices, ["Saved A.", "Saved A."]);
+  assert.deepEqual(app.notices, []);
+  assert.match(app.menus.find(menu => menu.includes("Saved A."))!, /\[Startup\][^]*Used by 2 models: model, other\n[^]*Saved A\. Applies to 2 models: model, other\./);
   assert.deepEqual((await loadPreferences(path)).presets, [{ ...external, launchTools: ["grep"] }]);
 });
 
@@ -1156,8 +1158,7 @@ test("Startup edits launch tools from their current value, keeps a rejected one 
     assert.ok("agents" in preset);
     return preset;
   }
-  async function edit(input: string | undefined, before: string, after?: string, confirm = true, rejected?: string) {
-    const previous = await saved();
+  async function edit(input: string | undefined, before: string, save = false, rejected?: string) {
     let prompts = 0;
     app.ctx.ui.editor = async (title, value) => {
       assert.match(title, /only to pi-context launches, not this session/);
@@ -1168,33 +1169,26 @@ test("Startup edits launch tools from their current value, keeps a rejected one 
       prompts++;
       return input;
     };
-    app.ctx.ui.confirm = async (title, message) => {
-      assert.equal(title, "Save changes to Local?");
-      assert.ok(message.includes(`Launch tools: ${after}.`));
-      assert.deepEqual(await saved(), previous, "the draft does not persist before confirmation");
-      prompts++;
-      return confirm;
-    };
     const start = app.menus.length;
-    app.previewKeys("\r", ...fromEnd(0), ...(after ? ["\x13"] : []), ...(after && confirm ? ["v"] : []));
+    app.previewKeys("\r", ...fromEnd(0), ...(save ? ["\x13", "v"] : []));
     await app.command();
-    assert.equal(prompts, after ? 2 : 1);
+    assert.equal(prompts, 1);
     return app.menus.slice(start);
   }
   for (const rejected of ["read, unknown", "read, read"]) {
-    await edit(undefined, "", undefined, true, rejected);
+    await edit(undefined, "", false, rejected);
     assert.deepEqual(await saved(), local);
   }
-  const draft = await edit(" read , grep ", "", "read, grep", false, "read, read");
+  const draft = await edit(" read , grep ", "", false, "read, read");
   assert.ok(draft.some(view => /Unsaved/.test(view) && /Launch tools +read, grep/.test(view)));
   assert.deepEqual(await saved(), local);
-  const views = await edit(" read , grep ", "", "read, grep");
+  const views = await edit(" read , grep ", "", true);
   assert.ok(views.some(view => view.includes("Launch tools: read, grep") && view.includes("Source:")));
   assert.doesNotMatch(views.join("\n"), /Reload required/);
   assert.deepEqual(await saved(), { ...local, launchTools: ["read", "grep"] });
   await edit(undefined, "read, grep");
   assert.deepEqual(await saved(), { ...local, launchTools: ["read", "grep"] });
-  await edit("  ", "read, grep", "Pi defaults");
+  await edit("  ", "read, grep", true);
   assert.deepEqual(await saved(), local);
 });
 
@@ -1205,7 +1199,7 @@ test("bundled tabs are read-only; duplicate and export a local copy without over
   await app.emit("session_start");
   const down = "\x1b[B", path = join(dir, "context-settings.json"), output = join(dir, "copy.json");
   app.ctx.ui.select = async (_, choices) => {
-    assert.deepEqual(choices, ["Customize", "View", "Duplicate"]);
+    assert.deepEqual(choices, ["Use for test/model", "Customize", "View", "Duplicate"]);
     return "View";
   };
   app.previewKeys(down, "a", " ", "\x13", "\t", "\r", down, " ", "2", "\x13", "\t", "\x13");
@@ -1216,7 +1210,7 @@ test("bundled tabs are read-only; duplicate and export a local copy without over
   assert.deepEqual(await readdir(dir), []);
   app.ctx.ui.input = async () => "Copy";
   app.ctx.ui.select = async (prompt, choices) => {
-    if (prompt.startsWith("Manage preset")) assert.deepEqual(choices, ["Customize", "View", "Duplicate"]);
+    if (prompt.startsWith("Manage preset")) assert.deepEqual(choices, ["Use for test/model", "Customize", "View", "Duplicate"]);
     return "Duplicate";
   };
   app.previewKeys(down, "a", "\x13");
@@ -1278,7 +1272,7 @@ test("Customize saves only overrides, assigns by name and resets a single inheri
   app.previewKeys(down, "\r", "\x1b", "\x1b");
   await app.command();
   assert.equal(confirmations, 2);
-  assert.match(app.menus.at(-1)!, /Save draft · Mine/);
+  assert.match(app.menus.at(-1)!, /Unsaved draft · Mine/);
   assert.deepEqual(await readdir(dir), []);
   app.previewKeys(down, "\r", "\t", "\r", down, " ", save, ...currentModelKeys);
   await app.command();
@@ -1433,7 +1427,7 @@ test("the startup table, Startup and Live use the same extension declaration for
   await app.emit("session_start", { reason: "startup" });
   await app.emit("resources_discover");
   assert.match(app.savedText(), /Notebook/);
-  app.previewKeys("\t");
+  app.previewKeys("\r");
   await app.command();
   assert.match(app.menus[1], /Notebook/);
   await app.command("live");
@@ -1506,7 +1500,7 @@ test("confirmed edits use registered tool evidence, not overlapping instructions
     { path: join(dir, "CLAUDE.md"), content: "read" },
   ] });
   await app.emit("session_start");
-  app.previewKeys("\t", "a");
+  app.previewKeys("\r", "a");
   await app.command();
   const analysis = JSON.parse(app.requests[0].slice(app.requests[0].indexOf("\n\n[") + 2));
   assert.deepEqual(analysis[0].origins, [{ tool: "read", ...sourceInfo }]);
@@ -1695,7 +1689,7 @@ test("preset Extensions switches to an allowlist without changing global setting
   const preset = { name: "Manager", models: ["test/model"], agents: "off", rules: [], disabled: [], disabledExtensions: [] };
   await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
   await app.emit("session_start");
-  app.previewKeys("\t", "\t", "\t", "a", "\x13");
+  app.previewKeys("\r", "\t", "\t", "a", "\x13");
   await app.command();
   const [saved] = (await loadPreferences(path)).presets!;
   assert.ok("agents" in saved && saved.allowedExtensions?.includes("builtin:codemode"));
@@ -1730,7 +1724,7 @@ test("a rule change that breaks an exclusion warns, and undo restores it", async
   await app.emit("session_start");
   const down = "\x1b[B";
   // Turn on the first rule, look at Startup, then undo from there.
-  app.previewKeys("\t", "\t", "\r", down, " ", "\x1b[Z", "z", "\x1b", "\x1b");
+  app.previewKeys("\r", "\t", "\r", down, " ", "\x1b[Z", "z", "\x1b", "\x1b");
   await app.command();
   // An excluded rule adds its own warning.
   const mixed = setup(dir);
@@ -1739,7 +1733,7 @@ test("a rule change that breaks an exclusion warns, and undo restores it", async
     disabled: [...disabled, { source: "section:rules", text: `- ${rule.choices[0].text}\n`, occurrence: 0, count: 1 }] }] }));
   mixed.ctx.getSystemPrompt = () => system;
   await mixed.emit("session_start");
-  mixed.previewKeys("\t", "\t", "\x1b", "\x1b");
+  mixed.previewKeys("\r", "\t", "\x1b", "\x1b");
   await mixed.command();
   assert.match(mixed.lastView("Instructions"), /⚠ 1 rule is on but not sent[^]*⚠ Exclusion no longer applies: Rules changed/);
   await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
@@ -1748,7 +1742,7 @@ test("a rule change that breaks an exclusion warns, and undo restores it", async
   again.ctx.getSystemPrompt = () => system;
   await again.emit("session_start");
   // Exclude the changed Rules, restore them, then save.
-  again.previewKeys("\t", "\t", "\r", down, " ", "\x1b[Z", down, down, " ", " ", "\x13");
+  again.previewKeys("\r", "\t", "\r", down, " ", "\x1b[Z", down, down, " ", " ", "\x13");
   await again.command();
   assert.match(again.menus.find(screen => /› +▸ Rules +━/.test(screen))!, /≈ 30 tokens/);
   assert.ok(again.menus.filter(screen => /› +▸ Rules +━/.test(screen)).every(screen => !screen.includes("no longer applies")));
@@ -1778,7 +1772,7 @@ test("a preset can be used from its row, and later saves offer one reload per ex
     return choices.find(choice => choice === "Later" || choice === "Use for test/model") ?? choices[0];
   };
   const down = "\x1b[B";
-  app.previewKeys("\x1b[H", down, "u", "\t", "\x1b[F", "\r", "\x13", "\x1b");
+  app.previewKeys("\x1b[H", down, "u", "\r", "\x1b[F", "\r", "\x13", "\x1b");
   app.ctx.ui.editor = async () => "read";
   await app.command();
   assert.match(app.menus.join("\n"), /› +Lean[^]*u use for test\/model/);
@@ -1850,7 +1844,7 @@ test("rules that are on but excluded in Startup are marked as not sent", async t
   const app = setup(dir);
   app.ctx.getSystemPrompt = () => system;
   await app.emit("session_start");
-  app.previewKeys("\t", "\t", "\r", "\x1b[B", "\x1b", "\x1b");
+  app.previewKeys("\r", "\t", "\r", "\x1b[B", "\x1b", "\x1b");
   await app.command();
   const view = app.menus.filter(menu => menu.includes("[Instructions]")).join("\n");
   assert.match(view, /⚠ 2 rules are on but not sent: excluded in Startup\./);
@@ -1868,13 +1862,13 @@ test("rules that are on but excluded in Startup are marked as not sent", async t
   app.ctx.getSystemPromptOptions = () => ({ cwd: dir, customPrompt: "Custom" });
   await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [
     { ...preset, bundledRules: [], disabled: [{ source: "section:model_rules", text: "- Not sent\n", occurrence: 0, count: 2 }] }] }));
-  app.previewKeys("\t", "\t", "\x1b", "\x1b");
+  app.previewKeys("\r", "\t", "\x1b", "\x1b");
   await app.command();
   assert.match(app.menus.findLast(menu => menu.includes("[Startup]"))!, /Partial/);
   assert.doesNotMatch(app.lastView("Instructions"), /[Nn]ot sent/);
 
   await writeFile(join(dir, "model-rules", "sent.md"), "Invalid");
-  app.previewKeys("\t", "\t", "\x1b", "\x1b");
+  app.previewKeys("\r", "\t", "\x1b", "\x1b");
   await app.command();
   assert.match(app.lastView("Instructions"), /⚠ Rule files not applied: sent\.md:1[^]* unsent\.md.*⚠ Not sent/);
 });
@@ -2528,18 +2522,19 @@ test("presets open first and split preview and tab navigation share selection", 
   const dir = await mkdtemp(join(tmpdir(), "pi-tabs-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const app = setup(dir);
-  app.previewKeys("\t", "p", "\t", "\t", "\t", "\t", "\t", "\t", "\t", "p");
+  app.previewKeys("\r", "p", "\t", "\t", "\t", "p", "\x1b", "\t", "\t", "\t", "\t");
   await app.command();
-  const [presets, startup, below, model, extensions, capture, live, settings, , back, restored] = app.menus;
+  const [presets, startup, below, model, extensions, back, restored, closed, capture, live, settings, wrapped] = app.menus;
+  assert.equal(wrapped, closed);
   assert.match(settings, /\[Settings\][\s\S]*Bottom bar/);
   assert.match(live, /\[Live\][\s\S]*No messages in context/);
   assert.doesNotMatch(live, /hide preview|↑↓ move/);
-  assert.match(presets, /\[Presets\] +Startup +Instructions +Extensions +Capture +Live/);
+  assert.match(presets, /\[Presets\] +Capture +Live +Settings\n/);
   assert.match(presets, /PRESETS.*vs base/);
   assert.match(presets, /Default.*✓ Active.*4 +base/);
   assert.match(presets, /MODEL ASSIGNMENTS[\s\S]*test\/model +Current +Default/);
   assert.match(startup, /Ctrl\+S save as preset/);
-  assert.match(startup, /\[Startup\].*Instructions.*Extensions.*Capture/);
+  assert.match(startup, /Presets › \[Startup\] +Instructions +Extensions\n/);
   assert.match(startup, /≈ 4 tokens/);
   assert.match(startup, /━━/);
   assert.match(startup, /│.*Startup rules/);
@@ -2715,7 +2710,7 @@ test("equivalent agent directory forms apply the same global choices to Startup,
       await app.command();
       const exported = JSON.stringify(await exportedStartup(app, output, "Choice"));
       app.menus.length = 0;
-      app.previewKeys("\x1b[B", "\r", "\t", "\t", "\x1b", "\x1b");
+      app.previewKeys("\r");
       await app.command();
       const startup = app.menus.filter(menu => menu.includes("[Startup]")).join("\n");
       for (const text of [exported, startup]) {
@@ -3060,6 +3055,37 @@ test("copies suggest a free name, start without New rules, still confirm automat
   assert.match(titles.at(-1)!, /Leave blank for Minimal \(2\)$/);
 });
 
+test("a bundled preset can be used after one question that lists its automatic actions", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-adopt-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const other = { name: "Minimal", models: ["test/model", "test/other"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [other] }));
+  const app = setup(dir);
+  await app.emit("session_start");
+  const prompts: string[] = [];
+  app.ctx.ui.select = async (prompt, choices) => {
+    prompts.push(prompt);
+    assert.deepEqual(choices, ["Cancel", "Use Minimal (2)"]);
+    return choices[prompts.length - 1];
+  };
+  const use = ["\x1b[H", "\x1b[B", "\x1b[B", "u"];
+  app.previewKeys(...use);
+  await app.command();
+  assert.match(app.menus.at(-1)!, /› +Bundled · Minimal[^]*u use for test\/model +Enter create linked copy/);
+  assert.deepEqual((await loadPreferences(path)).presets, [other]);
+  app.previewKeys(...use);
+  await app.command();
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /^Use Bundled · Minimal for test\/model\?\nSaves your own copy "Minimal \(2\)"\. It follows package updates\.\nGlobal AGENTS\.md: off\.\nLaunch tools: Pi defaults\.\nThe agent may then, without asking:\n· /);
+  const [previous, copy] = (await loadPreferences(path)).presets!;
+  assert.deepEqual(previous.models, ["test/other"]);
+  assert.deepEqual([copy.name, copy.models, copy.link?.bundle, copy.link?.overrides], ["Minimal (2)", ["test/model"], "minimal", []]);
+  const approved = copy.link!.approved.length;
+  assert.ok(approved && prompts[1].split("\n· ").length === approved + 1, "every approved action is listed");
+  assert.match(app.menus.at(-1)!, /› .*Minimal \(2\) +✓ Active +0 overrides/);
+});
+
 test("every tab shows the unsaved draft and Esc returns to Presets", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-draft-tabs-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -3070,12 +3096,26 @@ test("every tab shows the unsaved draft and Esc returns to Presets", async t => 
   app.previewKeys(...newPresetKeys, escape, back, escape, back, back, escape, back, back, back, escape);
   await app.command();
   for (const tab of ["Settings", "Live", "Capture"]) {
-    const view = app.menus.find((menu, i) => menu.includes(`[${tab}]`) && /\[Presets\][\s\S]*● Mine unsaved[\s\S]*Save draft · Mine[\s\S]*Esc close/.test(app.menus[i + 1] ?? ""));
+    const view = app.menus.find((menu, i) => menu.includes(`[${tab}]`) && /\[Presets\][\s\S]*● Mine unsaved[\s\S]*Unsaved draft · Mine[\s\S]*Esc close/.test(app.menus[i + 1] ?? ""));
     assert.match(view ?? "", /● Mine unsaved[\s\S]*Ctrl\+S save preset[\s\S]*Esc presets/, tab);
   }
 
-  // Recording doesn't touch the draft, so only saving waits for the response.
-  app.previewKeys(...newPresetKeys, back, back, back, back);
+  // Esc selects the draft, and Enter continues it. Other rows name it in their actions.
+  app.ctx.ui.select = async (_, choices) => {
+    if (choices[0] === "Keep editing") return "Discard changes";
+    assert.deepEqual(choices, ["New from Default", "Save draft · Mine", "Discard draft · Mine"]);
+    return undefined;
+  };
+  const before = app.menus.length;
+  app.previewKeys(...newPresetKeys, escape, "\r", escape, "\x1b[H", "\x1b[B", "a");
+  await app.command();
+  const views = app.menus.slice(before);
+  assert.match(views[4], /Editing preset {2}Mine/);
+  const reopened = views.findIndex(view => /› +Unsaved draft · Mine[^]*Enter continue editing +Ctrl\+S save preset/.test(view)) + 1;
+  assert.match(views[reopened], /\[Startup\][^]*Editing preset {2}Mine/);
+
+  // Recording and opening a preset don't change the context. Saving and editing wait for the response.
+  app.previewKeys(...newPresetKeys, escape, back, back, back);
   let idle = true;
   app.ctx.isIdle = () => idle;
   const { custom } = app.ctx.ui;
@@ -3083,12 +3123,13 @@ test("every tab shows the unsaved draft and Esc returns to Presets", async t => 
     const menu = factory(...args);
     if (menu.render(160).join("\n").includes("[Capture]") && idle) {
       idle = false;
-      app.previewKeys("\x13", "\x1b[H", "\r");
+      app.previewKeys("\x13", "\x1b[H", "\r", escape, "\r", " ");
     }
     return menu;
   })) as typeof custom;
   await app.command();
-  assert.match(app.notices.join("\n"), /Wait for the current response/);
+  assert.equal(app.notices.filter(notice => /Wait for the current response/.test(notice)).length, 2);
+  assert.match(app.menus.slice(app.menus.indexOf(app.lastView("Capture"))).join("\n"), /\[Startup\]/);
   assert.match(app.lastView("Capture"), /● Recording +● Mine unsaved/);
   assert.deepEqual(await readdir(dir), []);
 

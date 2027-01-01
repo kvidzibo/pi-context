@@ -38,7 +38,7 @@ test("wide menus keep the selection and summary compact when preview opens", asy
     const render = (width: number) => {
       const lines = menu.render(width).map(stripVTControlCharacters);
       assert.ok(lines.every(line => visibleWidth(line) <= width), `${tab} at ${width}`);
-      return { header: lines.find(s => s.includes("Summary"))!, row: lines.find(s => s.includes("›"))!, lines };
+      return { header: lines.find(s => s.includes("Summary"))!, row: lines.find(s => /^ *›/.test(s))!, lines };
     };
     const wide = render(252);
     assert.ok(visibleWidth(wide.row) <= 102 && wide.row.includes("Sample 界"), tab);
@@ -111,7 +111,7 @@ test("automatic previews use spare width without squeezing the list and follow r
     const below = render(threshold - 1);
     assert.match(below, /\n  First excerpt\n/);
     const beside = render(threshold);
-    assert.ok(beside.includes(below.split("\n").find(line => line.includes("›"))! + "  │"));
+    assert.ok(beside.includes(below.split("\n").find(line => /^ *›/.test(line))! + "  │"));
     assert.match(beside, /│  First excerpt/);
     assert.match(beside, /p preview below/);
     assert.equal(beside.match(/fixture/g)?.length, 1);
@@ -256,9 +256,10 @@ test("Startup previews follow selection, preserve notes and switch to the side w
     assert.ok(lines.length <= 32 && lines.every(line => visibleWidth(line) <= width));
     return lines.map(stripVTControlCharacters).join("\n");
   };
-  const narrow = render(48);
-  assert.match(narrow, /Pres \[Start\] Rules Ext Rec Live/);
+  const narrow = render(49);
+  assert.match(narrow, /Presets › \[Startup\]  Instructions  Extensions/);
   assert.match(narrow, /Excluded from startup[\s\S]*Excluded text\\u001b\[2J[\s\S]*界…[\s\S]*Tab section +p full view/);
+  assert.match(render(48), /^ +\[Startup\] *$/m);
   menu.handleInput!("\x1b[B");
   assert.match(render(100), /\n  Replacement\n/);
   assert.doesNotMatch(render(100), /Original|Excluded text/);

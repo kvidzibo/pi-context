@@ -22,9 +22,9 @@ Requires Node.js 22.19+ and Pi 1.5.0+. Restart Pi after installing. After editin
 
 ## Usage
 
-Run **`/pi-context`** to open Presets. **Tab** and **Shift+Tab** switch sections, **↑/↓** move, **v** reads the full selection and **Esc** goes back to Presets, then closes. **p** toggles the side preview; see [Menu, startup table and bottom bar](docs/menu.md#preview-pane).
+Run **`/pi-context`** to open Presets. **Enter** opens a preset, with its own Startup, Instructions and Extensions tabs. **Tab** and **Shift+Tab** switch tabs, **↑/↓** move, **v** reads the full selection and **Esc** goes back to Presets, then closes. **p** toggles the side preview; see [Menu, startup table and bottom bar](docs/menu.md#preview-pane).
 
-- **Trim startup context:** press **Enter** on **Bundled · Minimal** to make a linked copy, or choose **+ New preset**. Save with **Ctrl+S**, then assign it under **Model assignments**. The footer shows the estimated change from Default.
+- **Trim startup context:** press **u** on **Bundled · Minimal** to use it for the current model. To change it first, press **Enter**, or choose **+ New preset**, then save with **Ctrl+S** and assign it. The footer shows the estimated change from Default.
 - **See what fills the context:** run `/pi-context live` to rank the current session’s messages and tool results.
 - **Export a preset’s startup context:** run `pi-context export --preset Default --output context.yml` in the project directory, or `/pi-context export` in Pi.
 - **Record provider requests:** open **Capture** and choose **Start recording**. Providers that expose no request, such as SDK bridges, get [Pi’s transcript](docs/capture.md#request-capture) instead.

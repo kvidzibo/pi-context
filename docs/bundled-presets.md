@@ -31,8 +31,15 @@ Use a dedicated named copy on launch and resume, not a model assignment shared w
 
 After updating Pi Context, run `/reload` to pick up bundled presets and their rules together in the current session. Saved assignments and updated bundled presets and rules take effect on the next agent launch without a reload. If the session’s loaded code can’t read the updated files, the launch stops before starting a child and asks for `/reload`. A child whose resolved preset still differs is rejected; reload the parent and retry. To keep a rule off across wording changes, disable it in **Instructions** rather than excluding its exact text in **Startup**.
 
-Bundles are read-only templates, not assignable presets. The list shows what each one is for and its launch tools; an empty **Tools** cell means Pi’s defaults. **Enter** on a bundle asks for a name and starts a linked draft. If the bundle includes automatic Git actions, as Minimal does, you review and approve them first. Press **a** for these actions:
+## Use or customize a bundle
 
+Bundles are read-only templates, not assignable presets. The list shows what each one is for and its launch tools; an empty **Tools** cell means Pi’s defaults.
+
+Press **u** on a bundle to use it for the current model. One question shows the name of your copy, its global AGENTS.md setting, its launch tools and everything the agent may then do without asking. Confirming saves a linked copy and assigns it. If extensions change, pi-context then offers a reload.
+
+To change settings first, press **Enter**. It asks for a name and starts a linked draft. If the bundle includes automatic Git actions, as Minimal does, you review and approve them first. Press **a** for these actions:
+
+- **Use for** the current model does the same as **u**.
 - **View** opens the template without creating a copy.
 - **Customize** starts the same linked draft as **Enter**. Name it, edit it, press **Ctrl+S** and assign it to a model. For example, changing the Codemode limit and disabling one rule leaves all other settings, including new rules, linked to Minimal.
 - **Duplicate** makes an independent copy of the current settings. Existing local presets stay independent. Duplicating or exporting a linked preset uses its effective settings, not the link.
