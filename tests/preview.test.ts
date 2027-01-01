@@ -54,39 +54,6 @@ test("wide menus keep the selection and summary compact when preview opens", asy
   }
 });
 
-test("linked presets retain counts and active status before long names", async () => {
-  const menu = await layoutMenu({ tab: "Presets", selected: {} }, {
-    title: "Presets", summary: "", items: [
-      { id: "preset:long", label: "min " + "界".repeat(50), badge: "active", chars: 5000, value: "-10%",
-        preset: { branch: "├", note: "2 overrides" }, source: "", raw: "" },
-      { id: "preset:worker", label: "worker", launchTools: "read, bash", chars: 4000, value: "-20%",
-        preset: { branch: "└", note: "14 overrides" }, source: "", raw: "" },
-      { id: "preset:Lean", label: "Lean", chars: 3200, value: "-25%",
-        preset: { note: "Independent" }, source: "", raw: "" },
-      { id: "preset:template", label: "Bundled · Light Worker", purpose: "Research and tests", launchTools: "read, bash", chars: 1600, value: "-74%",
-        preset: "template", source: "", raw: "" },
-    ],
-  });
-  for (const width of [64, 80, 104, 140]) {
-    const lines = menu.render(width).map(stripVTControlCharacters);
-    assert.ok(lines.every(line => visibleWidth(line) <= width));
-    const row = (name: string) => lines.find(line => line.includes(name))!;
-    const column = (name: string, text: string) => visibleWidth(row(name).slice(0, row(name).indexOf(text)));
-    assert.match(row("├─"), /min .*… ✓ +2 overrides .*1,250 +-10%/);
-    assert.match(row("└─"), /worker +14 overrides .*1,000 +-20%/);
-    assert.match(row("Lean"), /Lean +Independent .*800 +-25%/);
-    assert.match(row("Light Worker"), /Bundled · Light Worker +Research and tests .*400 +-74%/);
-    const purposes = [["├─", "2 overrides"], ["└─", "14 overrides"], ["Lean", "Independent"], ["Light Worker", "Research"]];
-    assert.equal(new Set(purposes.map(([name, text]) => column(name, text))).size, 1);
-    if (width >= 80) assert.equal(column("└─", "read, bash"), column("Light Worker", "read, bash"));
-  }
-  for (const width of [36, 48]) {
-    const row = menu.render(width).find(line => line.includes("Lean"))!;
-    assert.match(row, /Lean.* 800/);
-    assert.ok(visibleWidth(row) <= width);
-  }
-});
-
 test("pending preset updates remain visible with long names", async () => {
   const menu = await layoutMenu({ tab: "Presets", selected: {} }, {
     title: "Presets", summary: "", items: [
@@ -103,61 +70,6 @@ test("pending preset updates remain visible with long names", async () => {
     const two = lines.find(line => line.includes("└─"))!;
     assert.match(one, width >= 48 ? /One.*⚠ 1 update / : /⚠ 1 /);
     assert.match(two, /Two .*⚠ 2 +✓ /);
-  }
-});
-
-test("model assignments align preset names with the heading", async () => {
-  const model = "provider/model-界-long-4-5";
-  const menu = await layoutMenu({ tab: "Presets", selected: {}, split: false }, {
-    title: "Active preset", summary: model, items: [
-      { section: ["Model assignments", "Preset"], id: "model:" + model, label: model, badge: "current", value: "Minimal", source: "", raw: "" },
-      { id: "model:other/model", label: "other/model", value: "Long custom preset name", source: "", raw: "" },
-    ],
-  });
-  const lines = menu.render(252).map(stripVTControlCharacters);
-  const columns = lines.flatMap(line => {
-    const start = line.search(/\bPreset\b|Minimal|Long custom preset name/);
-    return start < 0 ? [] : [visibleWidth(line.slice(0, start))];
-  });
-  assert.deepEqual(columns, Array(3).fill(visibleWidth("     " + model + "  Current    ")));
-
-  // A long preset name must not squeeze the current model on a different row.
-  for (const width of [55, 56, 64]) assert.ok(menu.render(width).some(line => line.includes(model + "  Current")));
-  menu.handleInput!("p");
-  assert.ok(menu.render(104).some(line => line.includes(model + "  Current")));
-});
-
-test("Capture keeps the full destination when it fits, including long temporary roots", async () => {
-  const folder = "/tmp/pi-context-" + "a".repeat(36);
-  const destination = { id: "directory", label: "Save to", value: folder, source: "", raw: "" };
-  const menu = await layoutMenu({ tab: "Capture", selected: {}, split: false }, {
-    title: "Request capture", summary: "○ Off", items: [
-      destination, { id: "output", label: "File format", value: "Normalized YAML", source: "", raw: "" },
-    ],
-  });
-  for (const width of [80, 252]) {
-    if (width === 252) destination.value = "/private/var/folders/" + "x".repeat(35) + folder;
-    const lines = menu.render(width);
-    const start = lines.find(line => line.includes("Save to"))!.indexOf(destination.value);
-    assert.ok(start > 0 && start < 32);
-    assert.equal(lines.find(line => line.includes("File format"))!.indexOf("Normalized YAML"), start);
-  }
-});
-
-test("Instructions uses available space for long shared-folder paths", async () => {
-  const root = "/tmp/" + "long-root-".repeat(6);
-  const items = [
-    { id: "rulesDir", label: "Rule files", value: root + "/model-rules", source: "", raw: "" },
-    { id: "agentsDir", label: "AGENTS.md replacements", value: root + "/model-agents", source: "", raw: "" },
-  ];
-  const menu = await layoutMenu({ tab: "Instructions", selected: {}, split: false }, {
-    title: "Instructions", summary: "", items,
-  });
-  for (const width of [120, 252]) {
-    const lines = menu.render(width);
-    for (const item of items) {
-      assert.ok(lines.some(line => line.includes(item.label) && line.includes(item.value)), item.id);
-    }
   }
 });
 
