@@ -2,7 +2,7 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
 import { createAgentSession, createCodemodeExtension, createEventBus, DefaultResourceLoader, initTheme, ModelRuntime, SessionManager, SettingsManager,
@@ -127,12 +127,13 @@ test("a captured transcript has the tools and prompt that were sent", async t =>
   const force = { name: "force", factory: (pi: ExtensionAPI) => { pi.on("before_agent_start", () => ({ systemPrompt: "Forced prompt" })); } };
   for (const [model, extension] of [[listed, undefined], [other, force], [listed, force]] as const) {
     const { session, send } = await open(model, "on", ["read", "bash", "edit", "write", "codemode"], extension);
+    let directory = "";
     const capture = async (choices: number[]) => {
       const keys = [..."\x1b[Z,\x1b[Z,\x1b[Z".split(","), ...choices.flatMap(choice => ["\x1b[H", ...Array(choice).fill("\x1b[B"), "\r"])];
       const base = session.extensionRunner.createCommandContext();
       const theme = { fg: (_: string, text: string) => text, bg: (_: string, text: string) => text, bold: (text: string) => text };
       const ctx = Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(base), mode: { value: "tui" }, ui: { value: { ...base.ui, theme,
-        setWidget() {}, custom: async (factory: any) => {
+        setWidget(_: string, bar: any) { if (bar) directory = / saved · (.+\/pi-context-[\da-f-]{36}) {3}open in /.exec(bar({}, theme).render(500)[0])![1]; }, custom: async (factory: any) => {
           let closed = false, result: unknown;
           const menu = factory({ requestRender() {}, terminal: { rows: 40, columns: 160 } }, theme, getKeybindings(), (value: unknown) => { closed = true; result = value; });
           while (!closed) { menu.render(160); menu.handleInput(keys.shift() ?? "\x1b"); }
@@ -140,12 +141,14 @@ test("a captured transcript has the tools and prompt that were sent", async t =>
         } } } });
       await session.extensionRunner.getCommand("pi-context")!.handler("", ctx as ExtensionCommandContext);
     };
+    const files = new Set<string>();
     for (const [choices, read] of [[[0], undefined], [[1], (text: string) => parse(text)], [[1], (text: string) => JSON.parse(text)]] as const) {
       await capture([...choices]);
       const messages = await send();
-      const saved = session.sessionManager.getEntries().flatMap(e => e.type === "custom" && e.customType === "context-saved" ? (e.data as { paths: string[] }).paths : []);
-      const text = await readFile(saved.at(-1)!, "utf8");
-      t.after(() => rm(dirname(saved.at(-1)!), { recursive: true, force: true }));
+      t.after(() => rm(directory, { recursive: true, force: true }));
+      const saved = (await readdir(directory)).find(file => !files.has(file))!;
+      files.add(saved);
+      const text = await readFile(join(directory, saved), "utf8");
       const sent = messages.filter(m => m.role === "system");
       const expected = sent.map(m => ({ content: m.content, sections: m.sections, tools: m.toolsAdded?.map((tool: any) => tool.name) }));
       if (read) {

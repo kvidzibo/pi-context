@@ -228,8 +228,8 @@ test("tool totals count children once, group exclusions are exact and do not dis
 test("shared folder edits from two open panels both survive, and a conflict is reported", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-context-folders-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  let input = "";
-  const ctx = { getSystemPromptOptions: () => ({}), getSystemPrompt: () => "", ui: { input: async () => input } } as unknown as ExtensionCommandContext;
+  let input = "", field: string | undefined;
+  const ctx = { getSystemPromptOptions: () => ({}), getSystemPrompt: () => "", ui: { editor: async (_title: string, value: string) => { field = value; return input; } } } as unknown as ExtensionCommandContext;
   const open = async () => {
     const { items } = await modelPanel(ctx, dir);
     return (id: string, path: string) => { input = path; return items.find(item => item.id === id)!.enter!(); };
@@ -242,6 +242,7 @@ test("shared folder edits from two open panels both survive, and a conflict is r
   [a, b] = [await open(), await open()];
   await a("rulesDir", "");
   await b("agentsDir", "/b2");
+  assert.equal(field, "/b1");
   assert.deepEqual(await saved(), { agentsDir: "/b2" });
   await assert.rejects(async () => a("agentsDir", "/a2"), /changed in another session/);
   assert.deepEqual(await saved(), { agentsDir: "/b2" });

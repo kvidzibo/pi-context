@@ -21,7 +21,9 @@ const shortTabs: Record<Tab, string> = {
 const currentBadge = "  Current";
 const home = homedir() + sep;
 const shortPath = (path: string) => path.startsWith(home) ? "~" + sep + path.slice(home.length) : path;
-const fit = (s: string, width: number) => truncateToWidth(s, Math.max(1, width), "…");
+// truncateToWidth closes with a full reset, which would also end the selected row's background.
+const fit = (s: string, width: number) => truncateToWidth(s, Math.max(1, width), "…").replaceAll("\x1b[0m", "\x1b[22;39m");
+const notSent = "⚠ Not sent";
 const spaces = (n: number) => " ".repeat(Math.max(0, n));
 const align = (s: string, width: number) => spaces(width - visibleWidth(s)) + s;
 
@@ -152,7 +154,7 @@ export function renderList(list: List): { lines: string[]; height: number; split
     const beside = summaryWidth - visibleWidth(heading);
     if (visibleWidth(marker) + 3 <= beside) header.push(heading + align(marker, beside)); else header.push(heading, marker);
   } else header.push(heading);
-  if (panel.warning) header.push(...wrapTextWithAnsi(warn("⚠ " + terminalSafe(panel.warning)), inner).slice(0, 2));
+  if (panel.warning) header.push(...panel.warning.split("\n").flatMap(line => wrapTextWithAnsi(warn("⚠ " + terminalSafe(line)), inner).slice(0, 2)));
   if (panel.banner) {
     const banner = panel.banner.split("\n").map(line => tab === "Capture" ? warn("!  " + line) : muted(line));
     header.push(...banner.flatMap(line => wrapTextWithAnsi(line, inner).slice(0, 2)));
@@ -202,6 +204,10 @@ export function renderList(list: List): { lines: string[]; height: number; split
   }
   // Too narrow for both rule costs: keep the one that is sent.
   const showAll = left >= 60;
+  // Rule choices such as "Automatic after review" are longer than On and Off. One width keeps the token counts in columns,
+  // but leaves room for the margins, a short label and the costs of every row.
+  const ruleStatus = Math.max(9, Math.min(left - (showAll ? 29 : 21), Math.max(...rows.map(({ item }) =>
+    tab !== "Instructions" || item.chars === undefined ? 0 : visibleWidth(item.unsent ? notSent : item.value ?? "")))));
 
   function rowLine({ item, depth }: Row, active: boolean) {
     const tree = tab === "Startup" || tab === "Extensions" || (live && !live.flat) || (tab === "Instructions" && item.chars !== undefined);
@@ -216,7 +222,8 @@ export function renderList(list: List): { lines: string[]; height: number; split
     if (item.state === "off" || (tab === "Extensions" && depth)) label = muted(label);
     let value = terminalSafe(item.value ?? "");
     const toggle = tab === "Settings" || tab === "Extensions" || (tab === "Instructions" && item.space);
-    if (toggle && value === "on") value = good("● On");
+    if (item.unsent) value = warn(item.children ? "⚠ " + value : notSent);
+    else if (toggle && value === "on") value = good("● On");
     else if (toggle && value === "off") value = muted("○ Off");
     else if (toggle && value === "new") value = accent("○ New");
     else if (tab === "Instructions") value = shortPath(value);
@@ -225,7 +232,7 @@ export function renderList(list: List): { lines: string[]; height: number; split
       const chars = tab === "Instructions" ? item.selectedChars : item.chars;
       let cost = chars || (tab === "Extensions" && chars === 0) ? tokens(chars) : "—";
       if (tab === "Instructions" && showAll) cost += muted(tokens(item.chars ?? 0).padStart(8));
-      const statusWidth = tab === "Instructions" ? 9 : left >= 50 ? 15 : item.override ? 0 : 12;
+      const statusWidth = tab === "Instructions" ? ruleStatus : left >= 50 ? 15 : item.override ? 0 : 12;
       value = cost + " " + align(value, statusWidth);
     } else if (live && item.liveTokens !== undefined) {
       const cost = item.liveTokens;
@@ -244,7 +251,8 @@ export function renderList(list: List): { lines: string[]; height: number; split
         value = cost + (left < 68 ? " " + delta : align(delta, 9));
       } else {
         const state = item.changed ? "⚠ Sent again" : item.inherited ? "Inherited" : item.state === "off" ? "Excluded" : item.state === "mixed" ? "Partial" : "";
-        value = (state ? warn(state) + (bar ? "   " : " ") : "") + cost;
+        const shown = item.savedChars ? bar + muted(("−" + tokens(item.savedChars)).padStart(bar ? 8 : 4)) : cost;
+        value = (state ? warn(state) + (bar ? "   " : " ") : "") + shown;
       }
     }
     const width = left - 4; // cursor and trailing space
@@ -301,7 +309,8 @@ export function renderList(list: List): { lines: string[]; height: number; split
   if (panel.reset) {
     shortcuts(["↑↓", "move"], ["Space", "toggle"], ["r", "restore defaults"], ["Ctrl+S", panel.save && "save preset"], ["Tab", "section"], ["Esc", back]);
   } else {
-    shortcuts(["s", live && current && (live.flat ? "group by source" : "largest first")], ["e", current?.description && "edit description"], ["u", current?.use && current.useLabel], ["Enter", enter], ["Space", current?.space && current.spaceLabel],
+    shortcuts(["s", live && current && (live.flat ? "group by source" : "largest first")], ["e", current?.description && "edit description"], ["u", current?.use && current.useLabel], ["Enter", enter],
+      ...(current?.pick ? [["1–" + current.ruleOptions!.length, "choose"], ["0", "turn off"]] : [["Space", current?.space && current.spaceLabel]]) as [string, string | undefined][],
       ["Ctrl+S", panel.save && (panel.saveLabel ?? "save preset")], ["z", panel.undo && "undo"], ["a", panel.actions && (panel.actionsLabel ?? "actions")]);
     const previewLabel = width < 80 ? "full view" : hasExcerpt ? (split ? "preview below" : "side preview")
       : split ? "hide preview" : "preview";
@@ -357,7 +366,7 @@ export function renderList(list: List): { lines: string[]; height: number; split
       if (body.length && separate) body.push("");
       const [name, columns] = item.section;
       const heading = tab === "Settings" ? (left >= 56 ? "Current      Show " : "Show ") : live && left < 32 ? "≈ Tokens"
-        : tab === "Instructions" && !showAll ? (columns ?? "").replace(/ +All/, "") : columns ?? "";
+        : tab === "Instructions" ? (showAll ? columns ?? "" : (columns ?? "").replace(/ +All/, "")).replace(/ +Status$/, "Status".padStart(ruleStatus + 1)) : columns ?? "";
       const section = theme.bold(name.toUpperCase());
       body.push(muted(alignAssignments && assignment(item.id) ? "   " + fields(section, heading)
         : pair("   " + (columns && presets.length && !assignment(item.id) ? presetCells(section, "For", "Tools").trimEnd() : section), heading + " ", left)));

@@ -30,6 +30,7 @@ export async function editDescription(ctx: ExtensionCommandContext, item: Item, 
     const source = new Text(muted(original), 0, 0);
     const scroll = new ScrollView(source, { overscroll: "contain" });
     let reading = false;
+    let leaving = false;
     let focused = false;
     return {
       capturesViewportInput: true,
@@ -55,7 +56,8 @@ export async function editDescription(ctx: ExtensionCommandContext, item: Item, 
         const foot = [
           ...wrapTextWithAnsi(`Tool ≈ ${tokens(item.raw.length)} → ${tokens(chars)}   ${status}   Preset ≈ ${tokens(total)} tokens`, inner),
           theme.fg("dim", "─".repeat(inner)),
-          ...wrapTextWithAnsi(reading ? `${accent("↑↓ PgUp/PgDn")} scroll   ${accent("Tab")} edit   ${accent("Esc")} cancel`
+          ...wrapTextWithAnsi(leaving ? `${warn("Your rewrite is not applied yet.")}   ${accent("Esc")} discard it   ${accent("Ctrl+Enter/F2")} apply to draft   ${accent("Ctrl+S")} save preset\n${muted("Any other key continues editing.")}`
+            : reading ? `${accent("↑↓ PgUp/PgDn")} scroll   ${accent("Tab")} edit   ${accent("Esc")} cancel`
             : compact ? `${accent("F2")} apply   ${accent("Ctrl+S")} save   ${accent("Esc")} cancel\n${accent("Tab")} original   ${accent("F3")} clear   ${accent("F4")} restore`
             : `${accent("Ctrl+Enter/F2")} apply to draft   ${accent("Ctrl+S")} save preset   ${accent("F4")} restore original   ${accent("Esc")} cancel\n${accent("Tab")} original   ${accent("F3")} clear   ${muted("Parameters and grammar unchanged.")}`, inner),
         ];
@@ -76,7 +78,14 @@ export async function editDescription(ctx: ExtensionCommandContext, item: Item, 
         return [...edges, ...[...lines, ...foot].map(line => "  " + truncateToWidth(line, inner)), ...edges];
       },
       handleInput(data: string) {
-        if (keys.matches(data, "tui.select.cancel")) return done(undefined);
+        if (keys.matches(data, "tui.select.cancel")) {
+          if (leaving || editor.getExpandedText() === current) return done(undefined);
+          leaving = true;
+          reading = false;
+          editor.focused = focused;
+          return tui.requestRender();
+        }
+        leaving = false;
         if (keys.matches(data, "tui.input.tab")) {
           reading = !reading;
           editor.focused = focused && !reading;

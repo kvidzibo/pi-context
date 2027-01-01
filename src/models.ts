@@ -7,6 +7,7 @@ import { terminalSafe } from "./capture.ts";
 import { defaultFolder, resolveRulesDir, saveFolder, type Folder } from "./config.ts";
 import { loadProfile, type Profile } from "./profile.ts";
 import { matches } from "./rules.ts";
+import { ask } from "./ask.ts";
 import type { Item, Panel } from "./preview.ts";
 import { flatten, holdsFile, type Branch } from "./startup.ts";
 
@@ -164,10 +165,10 @@ function bundledItems(ctx: ExtensionCommandContext, preset: Preset): Item[] {
   const known = knownRules(preset.knownBundledRules);
   const isNew = (rule: BundledRule) => !selected.has(rule.id) && !known.has(rule.id);
   const { groups } = instructionLibrary();
-  async function change(targets: BundledRule[], action: "enable" | "disable" | "cycle") {
+  async function change(targets: BundledRule[], action: "enable" | "disable" | "cycle" | number) {
     const changes = targets.map(rule => {
       const current = selected.get(rule.id);
-      const next = action === "disable" ? undefined
+      const next = typeof action === "number" ? rule.choices[action] : action === "disable" ? undefined
         : action === "enable" || !current ? current ?? rule.choices[0]
         : rule.choices[rule.choices.indexOf(current) + 1];
       return { rule, current, next };
@@ -212,7 +213,8 @@ function bundledItems(ctx: ExtensionCommandContext, preset: Preset): Item[] {
       return { id: "rule:" + rule.id, label: rule.label, value,
         source: group.path, raw, ruleOptions, chars: (choice ?? rule.choices[0]).text.length + 3,
         selectedChars: choice ? choice.text.length + 3 : 0,
-        enterLabel: action, enter: cycle, spaceLabel: action, space: cycle };
+        enterLabel: action, enter: cycle, spaceLabel: action, space: cycle,
+        pick: variants ? (n: number) => change([rule], n ? n - 1 : "disable") : undefined };
     });
     const count = group.rules.filter(rule => selected.has(rule.id)).length;
     const targets = group.rules.filter(rule => !isNew(rule));
@@ -255,7 +257,7 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
       } });
     for (const rule of p.rules) {
       const on = files.includes(rule.file);
-      items.push({ id: "file:" + rule.file, label: "  " + rule.file, value: on ? "on" : "off",
+      items.push({ id: "file:" + rule.file, label: "  " + rule.file, value: on ? "on" : "off", unsent: on && !!p.rulesError,
         raw: p.active.find(a => a.file === rule.file)?.rules.join("\n") ?? rule.pattern, source: join(p.rulesDir, rule.file),
         spaceLabel: on ? "exclude" : "include", space: () => {
           preset.rules = on ? files.filter(file => file !== rule.file) : [...files, rule.file];
@@ -294,11 +296,12 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
   for (const key of ["rulesDir", "agentsDir"] as const) {
     const label = key === "rulesDir" ? "Rule files" : "AGENTS.md replacements";
     const change = async (key: Folder) => {
-      const input = await ctx.ui.input(`${label}  ·  Shared folder for all presets\nCurrent: ${terminalSafe(p[key])}\n` +
-        "Enter a trusted absolute path or ~/ path. Leave blank to reset.");
-      if (input === undefined) return;
-      const next = resolveRulesDir(input);
-      if (input.trim() && !next) throw new Error("Use an absolute path or ~/ path.");
+      let next: string | undefined;
+      if (!await ask(ctx, `${label}  ·  Shared folder for all presets`,
+        "Enter a trusted absolute path or ~/ path. Clear the field for the default folder.", p[key], input => {
+          next = resolveRulesDir(input);
+          if (input && (!next || /[\r\n]/.test(input))) throw new Error("Use an absolute path or ~/ path.");
+        })) return;
       await saveFolder(agentDir, p.folders, key, next === defaultFolder(agentDir, key) ? undefined : next);
     };
     items.push({ section: key === "rulesDir" ? ["Shared folders", preset ? "Read-only in presets" : "All presets"] : undefined,
@@ -306,8 +309,9 @@ export async function modelPanel(ctx: ExtensionCommandContext, agentDir: string,
       raw: (key === "rulesDir" ? p.rules : p.agents).map(rule => rule.file + "  ·  " + rule.pattern).join("\n") || "No instruction files." });
   }
   return { title: "Default  ·  Original instructions", summary: ctx.model ? ctx.model.provider + "/" + ctx.model.id : "No model", items, expanded,
-    note: errors(p) || (ctx.getSystemPromptOptions().forceSystemPrompt !== undefined ? "Forced prompt overrides these rules."
-      : previewOnly ? "Preview only · Pi did not load a global AGENTS.md to replace." : undefined),
+    warning: errors(p) || undefined,
+    note: ctx.getSystemPromptOptions().forceSystemPrompt !== undefined ? "Forced prompt overrides these rules."
+      : previewOnly ? "Preview only · Pi did not load a global AGENTS.md to replace." : undefined,
     hint: preset ? "Bundled rules add to your instructions. Group toggles skip New rules."
       : "To choose rules or replace global instructions, edit a preset." };
 }

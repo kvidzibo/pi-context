@@ -1,9 +1,8 @@
 import { mkdir, realpath } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { getAgentDir, SettingsManager, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
 import { extensionsPanel } from "./extensions.ts";
 import { checkPinnedPi, requirePackaged } from "./pinned.ts";
 import { namedPreset, presetNames, readCatalog, unlessUnused } from "./catalog.ts";
@@ -39,12 +38,12 @@ export default function contextInspector(pi: ExtensionAPI) {
   // so a write still in flight cannot count towards the next one.
   let recording = { saved: 0 };
   let refreshCapture: (() => void) | undefined;
+  let refreshLive: (() => Promise<void>) | undefined;
   let redrawBar: (() => void) | undefined;
   // Incremented per session, so a late editor failure is not reported to a replaced session.
   let session = 0;
   let directory = suggestedDirectory();
   let format: SaveFormat = "Normalized YAML";
-  let savedPaths: string[] = [];
   // Transcript of the latest model call, kept until its provider request arrives.
   let pending: { payload: unknown; directory: string; format: SaveFormat } | undefined;
   let promptOptions: { forceSystemPrompt?: string } | undefined;
@@ -55,7 +54,6 @@ export default function contextInspector(pi: ExtensionAPI) {
     menuOpen = false;
     directory = suggestedDirectory();
     format = "Normalized YAML";
-    savedPaths = [];
     setCapturing(false, ctx);
   }
   function setCapturing(on: boolean, ctx: ExtensionContext) {
@@ -89,10 +87,9 @@ export default function contextInspector(pi: ExtensionAPI) {
     return realpath(resolved);
   }
   async function save(payload: unknown, target: string, output: SaveFormat, prefix: string | undefined, ctx: ExtensionContext) {
-    const paths = savedPaths;
     const counter = recording;
     try {
-      paths.push(await saveRequest(payload, target, output, prefix));
+      await saveRequest(payload, target, output, prefix);
       counter.saved++;
       redrawBar?.();
     } catch (error) {
@@ -105,25 +102,24 @@ export default function contextInspector(pi: ExtensionAPI) {
     pending = undefined;
     if (transcript) await save(transcript.payload, transcript.directory, transcript.format, "transcript", ctx);
   }
-  async function reportSaved(_event: unknown, ctx: ExtensionContext) {
-    await saveTranscript(ctx);
-    if (savedPaths.length) pi.appendEntry("context-saved", { paths: savedPaths.splice(0) });
-  }
-
-  pi.registerEntryRenderer<{ paths: string[] }>("context-saved", (entry, _options, theme) =>
-    new Text(theme.fg("dim", (entry.data?.paths ?? []).map((path) =>
-      `Context ${/(^|-)transcript-/.test(basename(path)) ? "transcript" : "request"} saved: ${terminalSafe(path)}`).join("\n")), 1, 0));
   pi.on("session_start", async (event, ctx) => {
     reset(event, ctx);
     // The startup controls already report an unreadable settings file.
     editor = (await loadPreferences(settingsPath).catch(() => undefined))?.editor ?? DEFAULT_EDITOR;
   });
   pi.on("session_shutdown", reset);
-  pi.on("turn_end", reportSaved);
-  pi.on("agent_end", reportSaved);
+  pi.on("turn_end", async (_event, ctx) => {
+    await saveTranscript(ctx);
+    await refreshLive?.();
+  });
+  pi.on("agent_end", (_event, ctx) => saveTranscript(ctx));
   // Keep Pi's own object: extensions loaded later can still force a prompt for this run.
   pi.on("before_agent_start", event => { promptOptions = event.systemPromptOptions; });
-  pi.on("agent_settled", () => { promptOptions = undefined; });
+  pi.on("agent_settled", () => {
+    promptOptions = undefined;
+    return refreshLive?.();
+  });
+  pi.on("session_compact", () => refreshLive?.());
   // Registered after the startup controls, so the transcript reflects their exclusions.
   pi.on("context_with_system", async (event, ctx) => {
     await saveTranscript(ctx);
@@ -231,25 +227,37 @@ export default function contextInspector(pi: ExtensionAPI) {
         let finished = false;
         const finish = () => { finished = true; };
         const editor = presetEditor(pi, ctx, controls, nav, finish);
+        const build = async () => {
+          const panel = nav.tab === "Presets" ? await editor.overview()
+            : nav.tab === "Startup" ? await controls.panel(ctx, finish, editor.draft, editor.draft ? editor.folds : undefined)
+            : nav.tab === "Live" ? livePanel(controls.applyPreset(ctx.sessionManager.buildSessionProjection().messages), ctx.getContextUsage(), nav, contextSources(pi.events), pi.getAllTools(),
+              hiddenTools(pi, ctx.model, controls.codemodeOnly), window => controls.contextLimit(ctx, window))
+            : nav.tab === "Instructions" ? await modelPanel(ctx, agentDir, editor.draft, instructionFolds)
+            : nav.tab === "Extensions" ? await extensionsPanel(pi, ctx, agentDir, expanded, editor.draft, controls.codemodeOnly)
+            : nav.tab === "Settings" ? controls.settings(ctx)
+            : capturePanel(ctx);
+          await editor.decorate(panel);
+          if (direct) panel.back = undefined;
+          return panel;
+        };
         while (!finished) {
           direct &&= nav.tab === "Live";
           try {
-            const panel = nav.tab === "Presets" ? await editor.overview()
-              : nav.tab === "Startup" ? await controls.panel(ctx, finish, editor.draft, editor.draft ? editor.folds : undefined)
-              : nav.tab === "Live" ? livePanel(controls.applyPreset(ctx.sessionManager.buildSessionProjection().messages), ctx.getContextUsage(), nav, contextSources(pi.events), pi.getAllTools(),
-                hiddenTools(pi, ctx.model, controls.codemodeOnly), window => controls.contextLimit(ctx, window))
-              : nav.tab === "Instructions" ? await modelPanel(ctx, agentDir, editor.draft, instructionFolds)
-              : nav.tab === "Extensions" ? await extensionsPanel(pi, ctx, agentDir, expanded, editor.draft, controls.codemodeOnly)
-              : nav.tab === "Settings" ? controls.settings(ctx)
-              : capturePanel(ctx);
-            await editor.decorate(panel);
-            if (direct) panel.back = undefined;
+            const panel = await build();
+            if (nav.tab === "Live") panel.watch = show => {
+              const refresh = async () => {
+                const next = await build();
+                // The tab can close while the new panel is built.
+                if (refreshLive === refresh) show(next);
+              };
+              refreshLive = refresh;
+            };
             const action = await preview(ctx, nav, panel);
             if (!action) { if (await editor.discard()) return; continue; }
             try { await action(); }
             catch (error) { ctx.ui.notify(terminalSafe(reason(error)), "error"); }
           } finally {
-            refreshCapture = undefined;
+            refreshCapture = refreshLive = undefined;
           }
         }
       } finally {

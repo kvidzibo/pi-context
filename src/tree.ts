@@ -5,6 +5,21 @@ import { tokens, type Item, type Panel } from "./preview.ts";
 import { coreTool, startupSources, type Owner, type Sources } from "./sources.ts";
 import { emptyToolSummary, flatten, matchKey, overrideCost, type Branch } from "./startup.ts";
 
+interface Declaration {
+  name: string;
+  description?: string;
+  parameters?: { required?: string[]; properties?: Record<string, { type?: string; description?: string }> };
+}
+/** What a tool tells the model, without its JSON. */
+function describe(raw: string, brief = false) {
+  const { name, description = "", parameters }: Declaration = JSON.parse(raw);
+  // "e.g. foo" does not end a sentence.
+  if (brief) return name + "\n" + description.trim().split(/(?<=[.!?])\s+(?=\p{Lu})|\n/u)[0];
+  const list = Object.entries(parameters?.properties ?? {}).map(([key, p]) =>
+    `· ${key}${parameters?.required?.includes(key) ? "" : " (optional)"}${p.description || p.type ? ": " + (p.description || p.type) : ""}`);
+  return [description, list.length && "Parameters\n" + list.join("\n")].filter(Boolean).join("\n\n");
+}
+
 export function extensionName(path: string) {
   const file = basename(path);
   if (!/^index\.[cm]?[jt]s$/.test(file)) return file.replace(/\.[cm]?[jt]s$/, "");
@@ -102,6 +117,7 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
     const item: Item = {
       id: node.id, label: title(node), source: node.source, raw: node.raw, chars, children: visible, inherited,
       state: excluded ? "off" : mixed ? "mixed" : "on", spaceLabel: excluded ? "restore" : "exclude",
+      savedChars: excluded ? node.override?.chars ?? node.raw.length : undefined,
     };
     moved.set(item, children.reduce((sum, child, i) =>
       sum + moved.get(child)! + (owners.has(node.children[i]) ? child.chars! : 0), 0));
@@ -136,7 +152,9 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
   for (const root of roots) {
     const item = visit(root);
     if (owners.has(root)) continue;
-    const tool = root.source.startsWith("tool:") ? byName.get(root.source.slice(5)) : undefined;
+    const isTool = root.source.startsWith("tool:");
+    if (isTool) item.preview = describe(root.raw);
+    const tool = isTool ? byName.get(root.source.slice(5)) : undefined;
     if (!tool) { items.push(item); continue; }
     const source = tool.sourceInfo;
     const group = coreTool(tool.name, source) ? "builtin:" : source.path;
@@ -169,7 +187,9 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
       raw: children.map(child => child.raw).join("\n"), children,
       chars, state: excluded ? "off" : included.length < children.length ? "mixed" : "on",
       override: overrides.length ? overrideCost(chars, originalChars) : undefined,
-      preview: overrides.length ? overrides.map(child => child.label + " · " + child.preview).join("\n\n") : undefined,
+      preview: overrides.length ? overrides.map(child => child.label + " · " + child.preview).join("\n\n")
+        : children.map(child => describe(child.raw, true)).join("\n\n"),
+      savedChars: excluded ? children.reduce((sum, child) => sum + child.savedChars!, 0) : undefined,
       hint: overrides.length ? "Tool overrides. Expand to inspect tools. v reads the originals." : undefined,
       spaceLabel: excluded ? "restore tools" : "exclude tools",
       space: disabled && (() => {
@@ -186,10 +206,12 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
   }
   for (const [owner, children] of contributions) {
     const chars = children.reduce((sum, child) => sum + child.chars!, 0);
+    const excluded = children.every(child => child.state === "off");
     items.push({
       id: "extension:" + owner.id, label: owner.name, source: owner.path, children, chars,
       raw: children.map(child => child.raw).join("\n\n"),
-      state: children.every(child => child.state === "on") ? "on" : children.every(child => child.state === "off") ? "off" : "mixed",
+      state: excluded ? "off" : children.every(child => child.state === "on") ? "on" : "mixed",
+      savedChars: excluded ? children.reduce((sum, child) => sum + child.savedChars!, 0) : undefined,
     });
   }
   if (items.length) items[0].section = [captured ? "Captured snapshot" : "Provisional startup", "≈ Tokens"];
