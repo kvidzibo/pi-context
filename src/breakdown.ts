@@ -134,7 +134,7 @@ export function renderBreakdown(data: Breakdown, width: number, theme: Pick<Them
   const prefix = inner >= 48 ? theme.bold(accent("pi-context")) + muted("  /  ") : "";
   const title = prefix + theme.bold("Startup") + muted("  · " + terminalSafe(data.preset));
   const total = theme.bold("≈ " + count(sum(data.extensions) + sum(data.prompt)) + " tokens");
-  const hint = accent("/pi-context") + muted(" then ") + accent("Tab") + muted(" to inspect");
+  const hint = accent("/pi-context") + muted(" then ") + accent("Enter") + muted(data.pending ? " to reload" : " to inspect");
   const note = data.pending ? theme.fg("warning", "Preset estimate · reload extensions") : muted((inner >= 38 ? "Before first request · " : "") + `≈ ${data.ratio} chars/token`);
   const footer = inner >= 72 ? [pair(hint, note, inner)] : [hint, note];
   return [pair(title, total, inner), "", ...body, "", ...footer].map(line => line ? margin + truncateToWidth(line, inner) : "");

@@ -15,9 +15,6 @@ export function overrideBadge(theme: Pick<Theme, "fg">, delta: number | undefine
 const listWidths: Record<Tab, number> = {
   Presets: 100, Startup: 88, Instructions: 80, Extensions: 80, Capture: 84, Live: 92, Settings: 86,
 };
-const shortTabs: Record<Tab, string> = {
-  Presets: "Pres", Startup: "Start", Instructions: "Rules", Extensions: "Ext", Capture: "Rec", Live: "Live", Settings: "Set",
-};
 const currentBadge = "  Current";
 const home = homedir() + sep;
 const shortPath = (path: string) => path.startsWith(home) ? "~" + sep + path.slice(home.length) : path;
@@ -57,11 +54,10 @@ export function ruleText(theme: Theme, options: RuleOption[], compact = false) {
 }
 
 export function menuHeader(theme: Theme, tabs: readonly Tab[], tab: Tab, width: number) {
-  if (width < 40) return theme.fg("accent", theme.bold(`[${tab}]`));
-  const strip = tabs.map(t => {
-    const name = width >= 67 ? t : shortTabs[t];
-    return t === tab ? theme.fg("accent", theme.bold(`[${name}]`)) : theme.fg("muted", name);
-  }).join(width >= 79 ? "   " : " ");
+  const current = theme.fg("accent", theme.bold(`[${tab}]`));
+  const strip = (tabs.includes("Presets") ? "" : theme.fg("muted", "Presets") + theme.fg("dim", " › "))
+    + tabs.map(t => t === tab ? current : theme.fg("muted", t)).join(width >= 79 ? "   " : "  ");
+  if (visibleWidth(strip) > width - 4) return current;
   return (width >= 96 ? theme.bold("pi-context") + theme.fg("dim", "   │   ") : "") + strip;
 }
 

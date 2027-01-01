@@ -8,6 +8,9 @@ import { safeLines, terminalSafe } from "./capture.ts";
 
 export const tabs = ["Presets", "Startup", "Instructions", "Extensions", "Capture", "Live", "Settings"] as const;
 export type Tab = typeof tabs[number];
+const presetTabs: readonly Tab[] = ["Startup", "Instructions", "Extensions"];
+/** Tab stays within the menu's own tabs, or within those of an open preset. */
+export const tabsBeside = (tab: Tab): readonly Tab[] => tabs.filter(t => presetTabs.includes(t) === presetTabs.includes(tab));
 /** Tabs that don't edit the preset draft. */
 export const isUtility = (tab: Tab) => tab === "Capture" || tab === "Live" || tab === "Settings";
 export interface Navigation {
@@ -192,8 +195,9 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
       }
       done(action);
     };
+    const siblings = tabsBeside(nav.tab);
     const changeTab = (step: number) => done(() => {
-      nav.tab = tabs[(tabs.indexOf(nav.tab) + step + tabs.length) % tabs.length];
+      nav.tab = siblings[(siblings.indexOf(nav.tab) + step + siblings.length) % siblings.length];
     });
 
     return {
@@ -202,7 +206,7 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
         const row = rows[index];
         if (detail && row) return reader(width, row).map(line => fit(line, width));
         const edges = border.render(width);
-        const list = renderList({ theme, nav, tabs, panel, rows, index, expanded, max, width,
+        const list = renderList({ theme, nav, tabs: siblings, panel, rows, index, expanded, max, width,
           available: tui.terminal.rows - 4 - 2 * edges.length });
         height = list.height;
         split = list.split;
@@ -240,7 +244,7 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
           else nav.split = !(nav.split ?? split);
         } else if (matchesKey(data, "s") && panel.live && item) return done(panel.live.sort);
         else if (matchesKey(data, "e") && item?.description && panel.save) {
-          return activate(() => editDescription(ctx, item, panel, tabs));
+          return activate(() => editDescription(ctx, item, panel, siblings));
         } else if (matchesKey(data, "a") && panel.actions) return activate(() => panel.actions!(item?.id));
         else if (matchesKey(data, "z") && panel.undo) return activate(panel.undo);
         else if (matchesKey(data, "u") && item?.use) return activate(item.use);
