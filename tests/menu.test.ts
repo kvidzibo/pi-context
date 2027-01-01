@@ -973,7 +973,6 @@ test("legacy Minimal assignments use a distinct linked copy and migrate only on 
   assert.match(rows[start + 4], /Bundled · Reviewer +Code reviews/);
   assert.match(rows[start + 5], /└─ reviewer +0 overrides/);
   assert.match(rows[start + 6], /Bundled · Light Worker +Research and tests +read, bash/);
-  assert.match(rows[start + 7], /Bundled · Manager +Queue and merge PRs +read, bash/);
   assert.doesNotMatch(app.menus[0], /pi-helper|pi-review|\/agent\//);
   assert.equal(await readFile(path, "utf8"), original);
   const resumed = setup(dir);
@@ -1686,7 +1685,7 @@ test("preset Extensions switches to an allowlist without changing global setting
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "context-settings.json");
   const app = setup(dir);
-  const preset = { name: "Manager", models: ["test/model"], agents: "off", rules: [], disabled: [], disabledExtensions: [] };
+  const preset = { name: "Allowlist", models: ["test/model"], agents: "off", rules: [], disabled: [], disabledExtensions: [] };
   await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
   await app.emit("session_start");
   app.previewKeys("\r", "\t", "\t", "a", "\x13");
