@@ -160,7 +160,7 @@ test("portable presets retain exact extension and Pi identities without local as
       { source: "/private/index.ts", name: "tool", text: "private" }],
     disabled: [...minimal.disabled, { source: "file:/private", text: "sensitive", count: 1, occurrence: 0 },
       { source: "section:rules", text: "Use /private/file", count: 1, occurrence: 0 },
-      { source: "section:pinote_task_offers", text: "<pinote_task_offers>\nprivate\n</pinote_task_offers>", count: 1, occurrence: 0 }] }, "/agent");
+      { source: "section:pinote_task_offers", text: "<pinote_task_offers>\nWhile no Pinote task is selected: Do not offer Pinote tasks. Use pinote_propose only when the user explicitly asks for a task.\n</pinote_task_offers>", count: 1, occurrence: 0 }] }, "/agent");
   assert.equal(omitted.length, 7);
   assert.doesNotMatch(JSON.stringify(data), /private|sensitive|one\/model|\/agent\/|knownBundledRules/);
   assert.equal(data.agents, "original");
@@ -402,7 +402,7 @@ test("legacy assignments become linked locals only on an explicit catalog save",
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "context-settings.json");
   const bundledModels = {
-    minimal: ["test/model", "/agent/other"], reviewer: ["/agent/old"], worker: ["fixture/worker"], "light-worker": ["fixture/light"], manager: ["fixture/manager"],
+    minimal: ["test/model", "/agent/other"], reviewer: ["/agent/old"], worker: ["fixture/worker"], "light-worker": ["fixture/light"],
   };
   const locals = [{ ...preset(), name: "MiNiMaL" }, { ...preset(), name: "MINIMAL (2)", models: [] }];
   const contents = JSON.stringify({ version: 1, disabled: [], presets: locals, bundledModels });
@@ -473,12 +473,30 @@ test("unknown, malformed or conflicting bundle assignments do not hide locals or
 });
 
 test("retired rules stay inert in saved presets without invalidating other rules", () => {
-  const retired = ["communication/suggest-pinote-follow-ups", "environment/android-resource-management"];
+  const retired = ["communication/suggest-pinote-follow-ups", "environment/android-resource-management", "manager/queue"];
   const active = "communication/number-questions";
   const bundledRules = [...retired, active];
   assert.ok(validPresets([{ ...preset(), bundledRules }]));
   assert.deepEqual(bundledTexts(bundledRules), bundledTexts([active]));
   for (const id of retired) assert.equal(validPresets([{ ...preset(), bundledRules: [id, id] }]), false);
+});
+
+test("copies of a removed bundle load as independent presets and can be saved", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-retired-bundle-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const linked = { name: "Queue", models: ["test/model"], link: { bundle: "manager", approved: ["old"], overrides: [
+    { kind: "allowedExtensions", value: ["/one"] }, { kind: "rule", id: "manager/queue", value: null },
+    { kind: "rule", id: "git/merge-prs", value: "git/merge-prs/approval" }] } };
+  const source = JSON.stringify({ version: 1, disabled: [], presets: [linked] });
+  await writeFile(path, source);
+  const catalog = await readCatalog(path, dir);
+  const queue = { ...defaultPreset(), name: "Queue", models: ["test/model"], agents: "off", launchTools: ["read", "bash"],
+    allowedExtensions: ["/one"], bundledRules: ["git/merge-prs/approval"] };
+  assert.deepEqual(catalog.presets[0], queue);
+  assert.equal(await readFile(path, "utf8"), source);
+  await saveCatalog(path, catalog, catalog.presets);
+  assert.deepEqual((await loadPreferences(path)).presets, [queue]);
 });
 
 test("preset writes retain global preferences and reject conflicting edits or unsafe files", async t => {

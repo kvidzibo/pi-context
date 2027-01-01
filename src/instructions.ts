@@ -29,7 +29,7 @@ export function bundledProfileText(path: string) {
   return profileTexts.get(path)!;
 }
 
-const groups = ["Development", "Reasoning", "Communication", "Verification", "Git", "Environment", "Security", "Delegation", "Worker", "Reviewer", "Manager"];
+const groups = ["Development", "Reasoning", "Communication", "Verification", "Git", "Environment", "Security", "Delegation", "Worker", "Reviewer"];
 
 // Frozen at the introduction of New. Older presets already treated these IDs
 // as On or Off. Do not extend this list when adding rules.
@@ -101,9 +101,13 @@ export const bundlePurposes: Record<string, string> = {
   worker: "Delegated coding",
   reviewer: "Code reviews",
   "light-worker": "Research and tests",
-  manager: "Queue and merge PRs",
 };
 export const bundleIds = Object.keys(bundlePurposes);
+
+/** Removed bundles. Copies linked to one become independent, keeping only their overrides and these limits. */
+export const retiredBundles: Record<string, Partial<Preset>> = {
+  manager: { agents: "off", launchTools: ["read", "bash"] },
+};
 
 // A package update can add a rule and enable it in a preset. Snapshot both
 // together, even if a local preset needs the rule library before the catalog.
@@ -205,7 +209,9 @@ export function selectedRules(ids: string[] = []) {
 }
 
 // Older independent presets can still list each retired rule once. They render no text.
-const retiredRules = ["communication/suggest-pinote-follow-ups", "environment/android-resource-management"];
+const retiredRules = ["communication/suggest-pinote-follow-ups", "environment/android-resource-management",
+  ...["coordinate-only", "create-requested-tasks", "queue", "prioritize", "dispatch", "recovery", "worker-replies",
+    "human-input", "validate-delivery", "human-sign-off", "updates"].map(key => "manager/" + key)];
 
 export function validBundledRules(ids: unknown) {
   if (!Array.isArray(ids)) return false;

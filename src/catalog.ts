@@ -1,6 +1,7 @@
 import { loadBundles, uniqueName } from "./bundles.ts";
+import { retiredBundles } from "./instructions.ts";
 import { customize, resolveLink, stored, storedOverrideKey } from "./links.ts";
-import { describeInvalid, describeUnsupported, loadPreferences, savePreferences, type BundleModels, type LinkedPreset, type Override, type Preset,
+import { defaultPreset, describeInvalid, describeUnsupported, loadPreferences, savePreferences, type BundleModels, type LinkedPreset, type Override, type Preset,
   type StoredPreset, type UnsupportedPreset } from "./preferences.ts";
 import { reason } from "./profile.ts";
 import { emptyToolSummary, exclusionKey, textBranch } from "./startup.ts";
@@ -61,6 +62,12 @@ export async function readCatalog(settingsPath: string, agentDir: string,
     for (const p of custom) {
       if ("agents" in p) { resolved.push(p); continue; }
       const base = shipped.find(b => b.id === p.link.bundle);
+      if (!base && Object.hasOwn(retiredBundles, p.link.bundle)) {
+        legacy ??= structuredClone({ previous: custom, previousBundles: config.bundledModels ?? {} });
+        const { link, ...independent } = resolveLink(p, { ...defaultPreset(), ...retiredBundles[p.link.bundle] }).preset;
+        resolved.push(independent);
+        continue;
+      }
       if (!base) {
         saveError = `Missing bundle for ${p.name}. Run /reload or update pi-context before saving presets.`;
         report(saveError, [p]);

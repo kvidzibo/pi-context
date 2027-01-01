@@ -58,8 +58,8 @@ test("linked edits follow other bundle changes without freezing lists or losing 
 });
 
 test("linked launch tools follow the bundle until overridden or explicitly cleared", () => {
-  const base = loadBundles("/agent", []).find(b => b.id === "manager")!.preset;
-  const draft = customize(base, "manager", "Queue");
+  const base = loadBundles("/agent", []).find(b => b.id === "light-worker")!.preset;
+  const draft = customize(base, "light-worker", "Mine");
   assert.deepEqual(draft.launchTools, ["read", "bash"]);
   draft.launchTools = ["read"];
   const saved = editedLink(draft, base);
@@ -152,17 +152,6 @@ test("non-automatic variants need no consent and do not authorize a later switch
   assert.deepEqual(preset.bundledRules!.filter(id => manual.bundledRules.includes(id)), manual.bundledRules);
   saved.link.overrides = [];
   assert.deepEqual(resolveLink(saved, base).pending, automation(base));
-});
-
-test("Manager holds back automatic PR merging without consent", () => {
-  const base = loadBundles("/agent", []).find(b => b.id === "manager")!.preset;
-  assert.deepEqual(automation(base).map(a => a.id), ["git/merge-prs"]);
-  const local = editedLink(customize(base, "manager", "Queue"), base);
-  local.link.approved = [];
-  const { preset, pending } = resolveLink(local, base);
-  assert.deepEqual(pending, automation(base));
-  assert.ok(!preset.bundledRules!.includes("git/merge-prs/automatic"));
-  assert.ok(preset.bundledRules!.includes("git/no-direct-push"));
 });
 
 test("new automation stays pending across unrelated edits; other new rules are inherited", () => {

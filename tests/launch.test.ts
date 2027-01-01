@@ -93,7 +93,7 @@ test("allowlists select enabled user identities, not new, moved or project exten
   const settings = JSON.stringify({ extensions: ["-extensions/off.ts", "-builtin:mcp"] });
   await writeFile(join(dir, "settings.json"), settings);
   for (const path of [self, keep, off, local]) await writeFile(path, "export default () => {};");
-  const preset = { ...defaultPreset(), name: "Manager", models: ["demo/model"], allowedExtensions: [] as string[] };
+  const preset = { ...defaultPreset(), name: "Allowlist", models: ["demo/model"], allowedExtensions: [] as string[] };
   const plan = () => launchPlan({ cwd: dir, preset: "Default", model: "demo/model" }, dir, [preset], p => p === self);
   const empty = await plan();
   assert.deepEqual(empty!.extensions, [self]);

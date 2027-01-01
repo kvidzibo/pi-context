@@ -2,7 +2,7 @@
 
 Use the **Instructions** tab of `/pi-context` to choose bundled rules, rule files and the global AGENTS.md per preset.
 
-**Bundled rules** are off by default. Edit a named preset, open **Instructions** and press **Enter** to expand a [group](../instructions/): Development, Reasoning, Communication, Verification, Git, Environment, [Security](../instructions/security.md), Delegation, [Worker](../instructions/worker.md), [Reviewer](../instructions/reviewer.md) or [Manager](../instructions/manager.md). Highlight a rule to preview it beside or below the list, or press **v** for the full text. **≈ Selected** estimates the rules that are on, or shows **—** when none are. **All** estimates the entire row, even when off, and is hidden on narrow screens. The preset total reflects your selections.
+**Bundled rules** are off by default. Edit a named preset, open **Instructions** and press **Enter** to expand a [group](../instructions/): Development, Reasoning, Communication, Verification, Git, Environment, [Security](../instructions/security.md), Delegation, [Worker](../instructions/worker.md) or [Reviewer](../instructions/reviewer.md). Highlight a rule to preview it beside or below the list, or press **v** for the full text. **≈ Selected** estimates the rules that are on, or shows **—** when none are. **All** estimates the entire row, even when off, and is hidden on narrow screens. The preset total reflects your selections.
 
 **⚠ Not sent** marks rules that are on but excluded in Startup, for example with the whole **Rules** section, and rule files that can't be applied. Their group shows **⚠**, and a warning above the list explains why. To send the rules, restore **Rules** in Startup and exclude single lines instead.
 
