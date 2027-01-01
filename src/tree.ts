@@ -117,7 +117,7 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
     const item: Item = {
       id: node.id, label: title(node), source: node.source, raw: node.raw, chars, children: visible, inherited,
       state: excluded ? "off" : mixed ? "mixed" : "on", spaceLabel: excluded ? "restore" : "exclude",
-      savedChars: excluded ? node.raw.length : undefined,
+      savedChars: excluded ? node.override?.chars ?? node.raw.length : undefined,
     };
     moved.set(item, children.reduce((sum, child, i) =>
       sum + moved.get(child)! + (owners.has(node.children[i]) ? child.chars! : 0), 0));
@@ -189,7 +189,7 @@ export function startupPanel(roots: Branch[], tools: ToolInfo[], disabled: Exclu
       override: overrides.length ? overrideCost(chars, originalChars) : undefined,
       preview: overrides.length ? overrides.map(child => child.label + " · " + child.preview).join("\n\n")
         : children.map(child => describe(child.raw, true)).join("\n\n"),
-      savedChars: excluded ? children.reduce((sum, child) => sum + child.raw.length, 0) : undefined,
+      savedChars: excluded ? children.reduce((sum, child) => sum + child.savedChars!, 0) : undefined,
       hint: overrides.length ? "Tool overrides. Expand to inspect tools. v reads the originals." : undefined,
       spaceLabel: excluded ? "restore tools" : "exclude tools",
       space: disabled && (() => {

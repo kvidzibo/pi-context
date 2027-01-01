@@ -6,7 +6,7 @@ import type { Item, Navigation, Panel } from "./preview.ts";
 
 const format = (n: number) => n.toLocaleString("en-US");
 const firstLine = (text: string) => text.trimStart().slice(0, 120).split("\n", 1)[0];
-interface Part { owner: Owner; label: string; raw: string; chars: number }
+interface Part { id: string; owner: Owner; label: string; raw: string; chars: number }
 type LiveItem = Item & { liveTokens: number };
 const IMAGE_TOKENS = 1200;
 const bySize = (a: LiveItem, b: LiveItem) => b.liveTokens - a.liveTokens;
@@ -42,10 +42,10 @@ export function liveSources(messages: SessionContext["messages"], sources?: Sour
   // Keep each ID when the session grows or compacts, so a refresh finds the selected row again.
   const ids = new Map<string, number>();
   let turn = 0, message: number | undefined;
-  function add(source: string, label: string, raw: string, tokens: number, owner?: Owner) {
+  function add(source: string, label: string, raw: string, tokens: number, owner?: Owner, part = label) {
     const key = owner ? "extension:" + owner.id : source;
     const group = groups.get(key) ?? { name: owner?.name ?? source, children: [] };
-    const id = `entry:${message ?? label}:${key}`;
+    const id = `entry:${message ?? part}:${key}`;
     const copy = ids.get(id) ?? 0;
     ids.set(id, copy + 1);
     group.children.push({ id: `${id}:${copy}`, label, raw, liveTokens: tokens,
@@ -59,7 +59,7 @@ export function liveSources(messages: SessionContext["messages"], sources?: Sour
     let used = 0;
     for (const [i, part] of parts.entries()) {
       const next = !rest && i === parts.length - 1 ? total : used + part.chars;
-      add(part.owner.name, part.label, part.raw, toTokens(next) - toTokens(used), part.owner);
+      add(part.owner.name, part.label, part.raw, toTokens(next) - toTokens(used), part.owner, part.id);
       used = next;
     }
     if (rest) add("Startup", label, rest, toTokens(total) - toTokens(used));
@@ -76,12 +76,12 @@ export function liveSources(messages: SessionContext["messages"], sources?: Sour
         if (!raw) continue;
         const claim = sources?.sections.get(key);
         if (claim) {
-          parts.push({ ...claim, raw, chars: raw.length });
+          parts.push({ id: "section:" + key, ...claim, raw, chars: raw.length });
           delete sections[key];
         } else if (sources && key === "rules") {
           sections[key] = raw.split("\n").filter(line => {
             const rule = ruleSource(sources, line);
-            if (rule) parts.push({ ...rule, raw: line, chars: line.length });
+            if (rule) parts.push({ id: "rule:" + line, ...rule, raw: line, chars: line.length });
             return !rule;
           }).join("\n");
         }
@@ -94,7 +94,7 @@ export function liveSources(messages: SessionContext["messages"], sources?: Sour
       const parts: Part[] = [];
       const rest = declared.filter(tool => {
         const owner = sources?.paths.get(byName.get(tool.name) ?? "");
-        if (owner) parts.push({ owner, label: tool.name, raw: JSON.stringify(tool, null, 2), chars: JSON.stringify(tool).length });
+        if (owner) parts.push({ id: "tool:" + tool.name, owner, label: tool.name, raw: JSON.stringify(tool, null, 2), chars: JSON.stringify(tool).length });
         return !owner;
       });
       split(JSON.stringify(declared).length, "Tool declarations", rest.length ? JSON.stringify(rest, null, 2) : "", parts);

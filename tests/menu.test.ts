@@ -1577,6 +1577,7 @@ test("edit a preset tool description, project its cost and override only matchin
   await resumed.command();
   const excluded = (await loadPreferences(path)).presets![0];
   assert.ok("agents" in excluded);
+  assert.match(resumed.menus.join("\n"), new RegExp(`› +codemode +Excluded .*−${Math.ceil(projected / 4)}\\b`), "the override is what the exclusion saves");
   assert.equal(excluded.descriptions![0].text, text, "cancel and exclusion keep the saved description");
   const exact = { ...system, toolsAdded: [original] };
   assert.deepEqual((await resumed.emit("context_with_system", { messages: [exact] })).messages[0].toolsAdded, []);
@@ -1731,6 +1732,18 @@ test("a rule change that breaks an exclusion warns, and undo restores it", async
   // Turn on the first rule, look at Startup, then undo from there.
   app.previewKeys("\t", "\t", "\r", down, " ", "\x1b[Z", "z", "\x1b", "\x1b");
   await app.command();
+  // An excluded rule adds its own warning.
+  const mixed = setup(dir);
+  const rule = instructionLibrary().groups[0].rules.find(rule => rule.choices.length === 1)!;
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [{ ...preset, bundledRules: [rule.id],
+    disabled: [...disabled, { source: "section:rules", text: `- ${rule.choices[0].text}\n`, occurrence: 0, count: 1 }] }] }));
+  mixed.ctx.getSystemPrompt = () => system;
+  await mixed.emit("session_start");
+  mixed.previewKeys("\t", "\t", "\x1b", "\x1b");
+  await mixed.command();
+  assert.match(mixed.lastView("Instructions"), /⚠ 1 rule is on but not sent[^]*⚠ Exclusion no longer applies: Rules changed/);
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+
   const again = setup(dir);
   again.ctx.getSystemPrompt = () => system;
   await again.emit("session_start");

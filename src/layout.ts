@@ -154,7 +154,7 @@ export function renderList(list: List): { lines: string[]; height: number; split
     const beside = summaryWidth - visibleWidth(heading);
     if (visibleWidth(marker) + 3 <= beside) header.push(heading + align(marker, beside)); else header.push(heading, marker);
   } else header.push(heading);
-  if (panel.warning) header.push(...wrapTextWithAnsi(warn("⚠ " + terminalSafe(panel.warning)), inner).slice(0, 2));
+  if (panel.warning) header.push(...panel.warning.split("\n").flatMap(line => wrapTextWithAnsi(warn("⚠ " + terminalSafe(line)), inner).slice(0, 2)));
   if (panel.banner) {
     const banner = panel.banner.split("\n").map(line => tab === "Capture" ? warn("!  " + line) : muted(line));
     header.push(...banner.flatMap(line => wrapTextWithAnsi(line, inner).slice(0, 2)));

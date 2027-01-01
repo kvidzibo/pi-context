@@ -75,7 +75,7 @@ function ruleLines(items: Item[], excluded: boolean): string[] {
     : /^section:(model_)?rules$/.test(item.source) && (item.state === "off") === excluded ? item.raw.split("\n") : []);
 }
 
-/** Marks the rules that are on but excluded in Startup, and says so above the list. */
+/** Marks the rules that are on but excluded in Startup, and returns a warning about them. */
 function markUnsent(panel: Panel, startup: Item[]) {
   // Two rule files can hold the same rule. Excluding one copy still sends the other.
   const sent = new Set(ruleLines(startup, false));
@@ -94,7 +94,7 @@ function markUnsent(panel: Panel, startup: Item[]) {
     if (item.children?.some(rule => rule.unsent)) item.unsent = true;
   }
   const [are, them] = count === 1 ? ["rule is", "it"] : ["rules are", "them"];
-  if (count) panel.warning ??= `${count} ${are} on but not sent: excluded in Startup. Turn ${them} off, or restore Rules there and exclude lines.`;
+  if (count) return `${count} ${are} on but not sent: excluded in Startup. Turn ${them} off, or restore Rules there and exclude lines.`;
 }
 
 /** Only rules that a later update adds are New. */
@@ -548,8 +548,8 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         // Toggling a rule here can bring back a Rules group excluded in Startup.
         if (!readOnly) {
           const startup = await controls.panel(ctx, finish, draft, folds);
-          if (nav.tab === "Instructions") markUnsent(panel, startup.items);
-          panel.warning ??= startup.warning;
+          const unsent = nav.tab === "Instructions" && markUnsent(panel, startup.items);
+          panel.warning = [panel.warning, unsent, startup.warning].filter(Boolean).join("\n") || undefined;
         }
         // Extensions shows live registration sizes, not projected preset costs.
         if (nav.tab === "Extensions" && overridden.size) {
