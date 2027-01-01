@@ -277,7 +277,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     }
     nav.tab = "Presets";
     const offer = currentModel();
-    ctx.ui.notify("Saved " + name + (next.models.length || offer ? "." : ". Assign it to a model or select it in a launcher."), "info");
+    ctx.ui.notify("Saved " + name + (offer ? "." : ". Assign it to a model or select it in a launcher."), "info");
     if (offer) await offerAssignment(name, offer);
     await offerReload();
   }
@@ -471,7 +471,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       items.push({ id: "save", enterLabel: "continue editing", badge: "warning", label: "Unsaved draft · " + draft.name, chars: estimate.chars, value: "Ctrl+S",
         hint: ["Unsaved changes.", toolChanges(estimate.overridden)].filter(Boolean).join(" "),
         source: "Unsaved changes", raw: `Launch tools: ${launchToolsValue(draft)}\nSave before assigning to a model.`,
-        enter: () => { nav.tab = "Startup"; } });
+        opens: true, enter: () => { nav.tab = "Startup"; } });
     }
     // Keep the saved order within each group. A matching name alone is not a link.
     const isBundled = (p: Preset) => catalog.bundles.has(p.name);
@@ -524,7 +524,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         raw: describe(extensions), preview: describe(extensions.map(extensionName)),
         use: usable(catalog, p.name, current) ? () => use(catalog, p.name, current) : undefined,
         useLabel: "use for " + terminalSafe(current),
-        enter: () => bundled ? edit(catalog, p, "Customize") : edit(catalog, i ? p : undefined) });
+        opens: !bundled, enter: () => bundled ? edit(catalog, p, "Customize") : edit(catalog, i ? p : undefined) });
     });
     items[firstPreset].section = ["Presets", "≈ Tokens  vs base"];
     items.push({ id: "new", enterLabel: "create", badge: "action", label: "+ New preset", source: "Start from Default", raw: "Edit Startup, Instructions and Extensions, then Ctrl+S to save.", enter: () => edit(catalog, undefined, "Duplicate") });

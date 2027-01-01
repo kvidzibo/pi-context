@@ -3114,7 +3114,7 @@ test("every tab shows the unsaved draft and Esc returns to Presets", async t => 
   const reopened = views.findIndex(view => /› +Unsaved draft · Mine[^]*Enter continue editing +Ctrl\+S save preset/.test(view)) + 1;
   assert.match(views[reopened], /\[Startup\][^]*Editing preset {2}Mine/);
 
-  // Recording doesn't touch the draft, so only saving waits for the response.
+  // Recording and opening a preset don't change the context. Saving and editing wait for the response.
   app.previewKeys(...newPresetKeys, escape, back, back, back);
   let idle = true;
   app.ctx.isIdle = () => idle;
@@ -3123,12 +3123,13 @@ test("every tab shows the unsaved draft and Esc returns to Presets", async t => 
     const menu = factory(...args);
     if (menu.render(160).join("\n").includes("[Capture]") && idle) {
       idle = false;
-      app.previewKeys("\x13", "\x1b[H", "\r");
+      app.previewKeys("\x13", "\x1b[H", "\r", escape, "\r", " ");
     }
     return menu;
   })) as typeof custom;
   await app.command();
-  assert.match(app.notices.join("\n"), /Wait for the current response/);
+  assert.equal(app.notices.filter(notice => /Wait for the current response/.test(notice)).length, 2);
+  assert.match(app.menus.slice(app.menus.indexOf(app.lastView("Capture"))).join("\n"), /\[Startup\]/);
   assert.match(app.lastView("Capture"), /● Recording +● Mine unsaved/);
   assert.deepEqual(await readdir(dir), []);
 

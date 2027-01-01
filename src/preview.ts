@@ -61,6 +61,8 @@ export interface Item {
   changed?: boolean;
   children?: Item[];
   enter?: Action;
+  /** Enter only opens a preset's tabs, which is safe during a response. */
+  opens?: boolean;
   space?: Action;
   spaceLabel?: string;
   use?: Action;
@@ -188,7 +190,9 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
     }
     const activate = (action: Action) => {
       // Capture, Live and Settings work during a response. Only saving the draft has to wait.
-      const waits = isUtility(nav.tab) ? action === panel.save : startup || panel.save || nav.tab === "Presets";
+      const item = rows[index]?.item;
+      const waits = isUtility(nav.tab) ? action === panel.save
+        : nav.tab === "Presets" ? !(item?.opens && action === item.enter) : startup || panel.save;
       if (waits && !ctx.isIdle()) {
         ctx.ui.notify("Wait for the current response before changing context.", "warning");
         return;
