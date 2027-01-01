@@ -48,6 +48,12 @@ export interface Item {
   liveTokens?: number;
   state?: "on" | "off" | "mixed";
   inherited?: boolean;
+  /** Characters an exclusion saves. */
+  savedChars?: number;
+  /** Turned on, but the preset leaves its text out of the request. */
+  unsent?: boolean;
+  /** Choose an option by its number. 0 turns the rule off. */
+  pick?: (n: number) => void | Promise<void>;
   /** An exclusion covered this text until it changed. */
   changed?: boolean;
   children?: Item[];
@@ -83,6 +89,8 @@ export interface Panel {
   reset?: Action;
   undo?: Action;
   back?: Action;
+  /** Receives a callback that shows a newer version of this panel. */
+  watch?: (show: (next: Panel) => void) => void;
 }
 export { tokens } from "./layout.ts";
 
@@ -107,13 +115,15 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
     // Include collapsed rows so expanding keeps the scale.
     const scale = (items: Item[]): number => items.reduce((max, item) =>
       Math.max(max, item.liveTokens ?? item.chars ?? 0, item.children ? scale(item.children) : 0), 1);
-    const max = startup || nav.tab === "Presets" || panel.live ? scale(panel.items) : 1;
+    const largest = () => startup || nav.tab === "Presets" || panel.live ? scale(panel.items) : 1;
+    let max = largest();
     let rows: Row[] = [];
     let index = 0;
     let detail = false;
     let normalized = false;
     let height = 1;
     let split = false;
+    let newer: Panel | undefined;
     const select = (at: number) => {
       index = Math.max(0, Math.min(rows.length - 1, at));
       nav.selected[nav.tab] = rows[index]?.item.id;
@@ -131,6 +141,15 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
       select(rows.findIndex(row => row.item.id === nav.selected[nav.tab]));
     };
     rebuild();
+    function show(next: Panel) {
+      panel = next;
+      newer = undefined;
+      max = largest();
+      rebuild();
+      tui.requestRender();
+    }
+    // Updating in place keeps another extension's dialog on top. An open entry stays until it closes.
+    panel.watch?.(next => { if (detail) newer = next; else show(next); });
     function fold(item: Item) {
       if (expanded.has(item.id)) expanded.delete(item.id); else expanded.add(item.id);
       panel.onExpand?.();
@@ -201,7 +220,9 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
         const row = rows[index];
         const item = row?.item;
         if (keys.matches(data, "tui.select.cancel")) {
-          if (detail) detail = false; else return done(panel.back);
+          if (!detail) return done(panel.back);
+          detail = false;
+          if (newer) show(newer);
         } else if (detail) {
           if (startup && keys.matches(data, "tui.input.tab")) read(item, !normalized);
           else if (keys.matches(data, "tui.select.up")) scroll.scrollBy(-1);
@@ -232,6 +253,7 @@ export async function preview(ctx: ExtensionCommandContext, nav: Navigation, pan
         else if (matchesKey(data, "end")) select(rows.length - 1);
         else if (item) {
           if (matchesKey(data, "space") && item.space) return activate(item.space);
+          if (item.pick && /^\d$/.test(data) && Number(data) <= item.ruleOptions!.length) return activate(() => item.pick!(Number(data)));
           if (matchesKey(data, "v")) read(item);
           else if (matchesKey(data, "left") || keys.matches(data, "app.tree.foldOrUp")) {
             if (item.children?.length && expanded.has(item.id)) fold(item);

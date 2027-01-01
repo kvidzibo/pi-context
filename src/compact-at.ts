@@ -1,5 +1,6 @@
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import { estimateTokens, SettingsManager, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { ask } from "./ask.ts";
 import { compactAtValue, minCompactAt, validCompactAt, type Preset } from "./preferences.ts";
 import type { Item } from "./preview.ts";
 
@@ -118,13 +119,14 @@ export function compactAtItem(ctx: ExtensionCommandContext, p: Preset): Item {
     id: "compact-at", section: ["Compaction"], label: "Compact at", value, source: "Pi compaction",
     hint, raw: `Compact at: ${value}\n${hint}\nModels with a smaller context window keep Pi's setting.`, enterLabel: "edit limit",
     enter: async () => {
-      const input = (await ctx.ui.input(`Compact at · ${value}\n${hint}\nLeave blank for Pi's setting.`, "e.g. 200k"))?.trim();
-      if (input === undefined) return;
-      if (!input) { delete p.compactAt; return; }
-      const [, digits, k] = /^(\d+|\d{1,3}(?:,\d{3})+)(k?)$/i.exec(input) ?? [];
-      const limit = Number(digits?.replaceAll(",", "")) * (k ? 1000 : 1);
-      if (!validCompactAt(limit)) throw new Error(`Enter at least ${minCompactAt.toLocaleString("en-US")} tokens, e.g. 200k.`);
-      p.compactAt = limit;
+      const now = p.compactAt === undefined ? "" : p.compactAt % 1000 ? String(p.compactAt) : p.compactAt / 1000 + "k";
+      await ask(ctx, "Compact at", `${hint}\nFor example 200k. Clear the field to use Pi's setting.`, now, input => {
+        if (!input) { delete p.compactAt; return; }
+        const [, digits, k] = /^(\d+|\d{1,3}(?:,\d{3})+)(k?)$/i.exec(input) ?? [];
+        const limit = Number(digits?.replaceAll(",", "")) * (k ? 1000 : 1);
+        if (!validCompactAt(limit)) throw new Error(`Enter at least ${minCompactAt.toLocaleString("en-US")} tokens.`);
+        p.compactAt = limit;
+      });
     },
   };
 }

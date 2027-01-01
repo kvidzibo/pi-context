@@ -598,7 +598,7 @@ test("invalid matching rules preserve automatic and explicit file choices throug
     sessionManager: SessionManager.inMemory(dir), ui: { select: async () => "Select files", setStatus() {}, notify: (message: string) => warnings.push(message) } } as unknown as ExtensionCommandContext;
   const draft = preset();
   const panel = await modelPanel(ctx, dir, draft);
-  assert.match(panel.note!, /Rule files not applied: one__model\.md:1/);
+  assert.match(panel.warning!, /Rule files not applied: one__model\.md:1/);
   assert.equal(panel.items.find(row => row.id === "file:*.md")?.value, "on");
   await panel.items.find(row => row.id === "mode")!.enter!();
   assert.deepEqual(draft.rules, ["*.md", "one__model.md"]);
@@ -613,7 +613,7 @@ test("invalid matching rules preserve automatic and explicit file choices throug
   const [saved] = (await loadPreferences(path)).presets!;
   assert.ok("agents" in saved);
   assert.deepEqual(saved.rules, files);
-  assert.match((await modelPanel(ctx, dir, saved)).note!, /one__model\.md:1/);
+  assert.match((await modelPanel(ctx, dir, saved)).warning!, /one__model\.md:1/);
 
   let inject!: (event: any, ctx: ExtensionCommandContext) => Promise<void>;
   modelRules({ on: (_: string, handler: typeof inject) => { inject = handler; } } as unknown as ExtensionAPI, dir, () => saved);
@@ -622,7 +622,7 @@ test("invalid matching rules preserve automatic and explicit file choices throug
   assert.deepEqual(options.promptGuidelines, []);
   assert.match(warnings[0], /Rule files not applied: one__model\.md:1/);
   await writeFile(join(rules, "one__model.md"), "- Repaired");
-  assert.equal((await modelPanel(ctx, dir, saved)).note, undefined);
+  assert.equal((await modelPanel(ctx, dir, saved)).warning, undefined);
   await inject({ systemPromptOptions: options }, ctx);
   assert.deepEqual(options.promptGuidelines, ["Common", "Extra", "Repaired"]);
   assert.equal(warnings.length, 1);

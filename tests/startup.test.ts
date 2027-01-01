@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { normalize } from "../src/normalize.ts";
 import { branches, filterStartup, flatten } from "../src/startup.ts";
+import { startupPanel } from "../src/tree.ts";
+import type { ToolInfo } from "@earendil-works/pi-coding-agent";
 
 test("guideline previews preserve the warning and scope of an ambiguous prompt", () => {
   const base = "<rules>\n- Review\n</rules>\n\n<project_context>\n```\n</project_context>";
@@ -204,4 +206,27 @@ test("fences opened on list marker lines stay opaque without disabling other exc
   const open = wrap("- ```\n  # Example\nOmit\n");
   assert.match(branches(open)[0].label, /ambiguous source delimiters/);
   assert.deepEqual(filterStartup(open, [saved]), open);
+});
+
+test("tools read as text and exclusions show what they save", () => {
+  const browser = { path: "/ext/browser.ts" } as ToolInfo["sourceInfo"];
+  const tools = [
+    { name: "open", description: "Open a page, e.g. a URL. Then wait.", parameters: { required: ["url"], properties: { url: { description: "Absolute URL." }, wait: { type: "number" } } } },
+    { name: "close", description: "Close it.", parameters: {} },
+  ];
+  const roots = branches([{ role: "system", content: "<rules>\n- One\n</rules>", toolsAdded: tools }]);
+  const disabled = roots.map(root => root.exclusion);
+  const owner = { id: "browser", name: "Browser", path: browser.path };
+  const sources = { paths: new Map([[browser.path, owner]]), messages: new Map(), sections: new Map(), rules: new Map() };
+  for (const attributed of [undefined, sources]) {
+    const { items } = startupPanel(roots, tools.map(tool => ({ ...tool, sourceInfo: browser }) as unknown as ToolInfo), disabled, new Set(), () => {}, false,
+      undefined, undefined, attributed);
+    const size = roots[1].raw.length + roots[2].raw.length;
+    assert.deepEqual(items.map(item => [item.chars, item.savedChars]), [[0, roots[0].raw.length], [0, size]]);
+    const group = attributed ? items[1].children![0] : items[1];
+    assert.equal(group.preview, "open\nOpen a page, e.g. a URL.\n\nclose\nClose it.");
+    const [open] = group.children!;
+    assert.equal(open.preview, "Open a page, e.g. a URL. Then wait.\n\nParameters\n· url: Absolute URL.\n· wait (optional): number");
+    assert.equal(open.raw, JSON.stringify(tools[0]));
+  }
 });

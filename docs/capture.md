@@ -14,7 +14,7 @@ While capture is on, a bar below the editor shows `● capture`, the number of f
 
 Some providers, such as SDK bridges, expose no request payload. For those, capture saves a `transcript` file instead of a `request` file: Pi's own transcript (system prompt, tool declarations and messages) before provider conversion, with `source: context_with_system`. Tools that codemode only hides are left out, and a prompt forced by another extension replaces Pi’s, as in the request. Message changes made by extensions loaded after pi-context are not included. It is not the provider's request body, and can include entries Pi never sends to the model, such as `!!` shell output.
 
-At each turn's end, a display-only transcript entry lists saved paths. These entries never enter model context. Write errors are reported without blocking requests or claiming success.
+Captures add nothing to the chat. Write errors are reported without blocking requests, and failed files are not counted as saved.
 
 ## Context change log
 

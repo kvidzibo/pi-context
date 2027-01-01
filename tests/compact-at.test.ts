@@ -131,14 +131,25 @@ test("a preset limit replaces Pi's compaction threshold for its session only", (
   assert.equal(overrideCompaction({ getSettings: () => sealed.getSettings() } as ExtensionAPI, context, () => limit), undefined);
 });
 
-test("Compact at accepts token counts and k, and clears when blank", async () => {
+test("Compact at starts with the current value, keeps a rejected one in the field and clears when empty", async () => {
   const preset = defaultPreset();
-  const enter = (input?: string) => compactAtItem({ ui: { input: async () => input } } as unknown as ExtensionCommandContext, preset).enter!();
+  let fields: string[][] = [];
+  const enter = (...inputs: (string | undefined)[]) => {
+    fields = [];
+    return compactAtItem({ ui: { editor: async (...field: string[]) => { fields.push(field); return inputs.shift(); } } } as unknown as ExtensionCommandContext, preset).enter!();
+  };
   for (const [input, expected] of [["200k", 200_000], ["150,000", 150_000], [undefined, 150_000]] as const) {
     await enter(input);
     assert.equal(preset.compactAt, expected);
   }
-  for (const input of ["9999", "1.5k", "12,5k", "lots"]) await assert.rejects(async () => enter(input), /at least 10,000/);
+  for (const input of ["9999", "1.5k", "12,5k", "lots"]) {
+    await enter(input, undefined);
+    assert.equal(fields[0][1], "150k");
+    assert.doesNotMatch(fields[0][0], /⚠/);
+    assert.match(fields[1][0], /⚠ Enter at least 10,000/);
+    assert.equal(fields[1][1], input);
+    assert.equal(preset.compactAt, 150_000);
+  }
   await enter(" ");
   assert.ok(!Object.hasOwn(preset, "compactAt"));
 });

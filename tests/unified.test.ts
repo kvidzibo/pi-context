@@ -229,7 +229,7 @@ test("shared folder edits from two open panels both survive, and a conflict is r
   const dir = await mkdtemp(join(tmpdir(), "pi-context-folders-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   let input = "";
-  const ctx = { getSystemPromptOptions: () => ({}), getSystemPrompt: () => "", ui: { input: async () => input } } as unknown as ExtensionCommandContext;
+  const ctx = { getSystemPromptOptions: () => ({}), getSystemPrompt: () => "", ui: { editor: async () => input } } as unknown as ExtensionCommandContext;
   const open = async () => {
     const { items } = await modelPanel(ctx, dir);
     return (id: string, path: string) => { input = path; return items.find(item => item.id === id)!.enter!(); };

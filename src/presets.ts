@@ -15,6 +15,7 @@ import { reloadExtensions, selfPaths } from "./reload.ts";
 import { globalExtensionPlan, hasExtensionUndo } from "./global-extensions.ts";
 import { extensionName } from "./tree.ts";
 import { terminalSafe } from "./capture.ts";
+import { ask } from "./ask.ts";
 
 type Controls = ReturnType<typeof startupControls>;
 
@@ -39,13 +40,13 @@ function launchToolsItem(ctx: ExtensionCommandContext, p: Preset): Item {
     hint: launchToolsScope, raw: `Launch tools: ${value}\n${launchToolsScope}`, enterLabel: "edit launch tools",
     enter: async () => {
       const names = launchToolNames.join(", ");
-      const input = (await ctx.ui.input(`Launch tools · ${value}\n${launchToolsScope}\n` +
-        `Enter comma-separated tools (${names}), or leave blank for Pi defaults.`))?.trim();
-      if (input === undefined) return;
-      if (!input) { delete p.launchTools; return; }
-      const tools = input.split(",").map(tool => tool.trim());
-      if (!validLaunchTools(tools)) throw new Error(`Enter distinct tool names from: ${names}.`);
-      p.launchTools = tools;
+      await ask(ctx, "Launch tools", `${launchToolsScope}\nSeparate tools with commas: ${names}. Clear the field for Pi defaults.`,
+        p.launchTools?.join(", ") ?? "", input => {
+          if (!input) { delete p.launchTools; return; }
+          const tools = input.split(",").map(tool => tool.trim());
+          if (!validLaunchTools(tools)) throw new Error(`Enter distinct tool names from: ${names}.`);
+          p.launchTools = tools;
+        });
     },
   };
 }
@@ -66,6 +67,40 @@ function bundle({ presets, bundles }: Catalog, id: string) {
   const base = presets.find(p => bundles.get(p.name) === id);
   if (!base) throw new Error("Missing bundled preset: " + id);
   return base;
+}
+
+/** Lines of the rules sections that the preset excludes in Startup. */
+function excludedRules(items: Item[]): string[] {
+  return items.flatMap(item => [
+    ...item.state === "off" && /^section:(model_)?rules$/.test(item.source) ? item.raw.split("\n") : [],
+    ...excludedRules(item.children ?? []),
+  ]);
+}
+
+/** Marks the rules that are on but excluded in Startup, and says so above the list. */
+function markUnsent(panel: Panel, startup: Item[]) {
+  const excluded = new Set(excludedRules(startup));
+  let count = 0;
+  // A rule file joins several rules. Mark it only when none of them is sent.
+  function mark(item: Item, rules: string[]) {
+    if (!rules.every(rule => ("- " + rule).split("\n").every(line => excluded.has(line)))) return;
+    item.unsent = true;
+    item.hint = "On, but excluded in Startup. The model never sees it.";
+    count += rules.length;
+  }
+  for (const item of panel.items) {
+    if (item.id.startsWith("file:") && item.value === "on" && !item.unsent) mark(item, item.raw.split("\n"));
+    for (const rule of item.children ?? []) if (rule.selectedChars) mark(rule, [rule.raw]);
+    if (item.children?.some(rule => rule.unsent)) item.unsent = true;
+  }
+  const [are, them] = count === 1 ? ["rule is", "it"] : ["rules are", "them"];
+  if (count) panel.warning ??= `${count} ${are} on but not sent: excluded in Startup. Turn ${them} off, or restore Rules there and exclude lines.`;
+}
+
+/** Only rules that a later update adds are New. */
+function knowAllRules(preset: Preset) {
+  preset.knownBundledRules = [...new Set([...preset.knownBundledRules ?? [], ...instructionLibrary().rules.map(rule => rule.id)])];
+  return preset;
 }
 
 function toolChanges(overridden: Map<string, string>) {
@@ -160,11 +195,18 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     if (!changes || key === postponed) { postponed = key; return; }
     const names = (paths: string[]) => paths.slice(0, 5).map(path => terminalSafe(extensionName(path))).join(", ") +
       (paths.length > 5 ? ` and ${paths.length - 5} more` : "");
-    const preset = controls.active?.name ?? "Default";
-    const answer = await ctx.ui.select([`Reload to apply extension changes from ${preset}?`,
+    const { active } = controls;
+    const everywhere = "Reload and turn off for all models…";
+    const again = changes.off.length > 1 ? "them" : changes.off.length ? "it" : active?.allowedExtensions && "the other extensions";
+    // Allowlists and an earlier global change have no one-step global equivalent.
+    const lasting = changes.off.length && active?.disabledExtensions.length && !hasExtensionUndo(ctx.cwd, controls.agentDir);
+    const answer = await ctx.ui.select([`Reload to apply extension changes from ${active?.name ?? "Default"}?`,
       changes.off.length && "Newly excluded: " + names(changes.off), changes.on.length && "No longer excluded: " + names(changes.on),
-      "Capture resets in this session. Your conversation stays."].filter(Boolean).join("\n"), ["Reload now", "Later"]);
-    if (answer !== "Reload now") { postponed = key; return; }
+      again && `Every new session loads ${again} again until you reload there.`,
+      "Capture resets in this session. Your conversation stays."].filter(Boolean).join("\n"), ["Reload now", ...(lasting ? [everywhere] : []), "Later"]);
+    const confirmed = answer === everywhere
+      ? await disableGlobally(active!, "To undo: Presets → a → Restore previous extension settings") : answer === "Reload now";
+    if (!confirmed) { postponed = key; return; }
     // A model switch while the prompt was open can select another preset.
     if (reloadKey() !== key) return offerReload();
     return reload();
@@ -202,10 +244,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
       draft = { ...structuredClone(preset ?? defaultPreset()), name, models: [] };
       delete draft.link;
     } else draft = structuredClone(preset);
-    // The copy's author sees today's rules, so only later additions are New.
-    if (copy && preset && draft) {
-      draft.knownBundledRules = [...new Set([...draft.knownBundledRules ?? [], ...instructionLibrary().rules.map(rule => rule.id)])];
-    }
+    if (copy && draft) knowAllRules(draft);
     draftCatalog = catalog;
     folds.clear();
     nav.tab = "Startup";
@@ -214,7 +253,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
   async function save() {
     if (!draft) draftCatalog = controls.catalog; // Default has no draft until Save as.
     const previous = saved();
-    const value = draft ?? defaultPreset();
+    const value = draft ?? knowAllRules(defaultPreset());
     const name = draft?.name ?? await askName(draftCatalog, "Save a named copy · Default stays unchanged");
     if (!name) return;
     if (previous?.models.length && !await ctx.ui.confirm(`Save changes to ${previous.name}?`,
@@ -301,6 +340,15 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     nav.tab = "Startup";
     delete nav.selected.Startup;
   }
+  async function disableGlobally(p: Preset, when = "Applies on next startup or /reload") {
+    const plan = await globalExtensionPlan(ctx.cwd, controls.agentDir, selfPaths(pi), p.disabledExtensions);
+    if (!plan) { ctx.ui.notify("No enabled user extensions to disable.", "info"); return false; }
+    const prompt = [`Disable globally from ${terminalSafe(p.name)}?`, "All models and projects · " + when,
+      ...plan.paths.map(path => "Disable: " + terminalSafe(path))].join("\n");
+    if (!await confirmAction(ctx, prompt, "Disable globally")) return false;
+    await plan.save();
+    return true;
+  }
   async function manage(catalog: Catalog, id?: string) {
     const p = catalog.presets.find(item => "preset:" + item.name === id);
     const target = id === "save" || (p && resume(catalog, p)) ? draft : p;
@@ -327,14 +375,16 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
     if (choice === use) return assign(current, name, catalog);
     if (choice === apply || choice === restore) {
       if (dirty()) throw new Error("Save or discard the draft before changing global extension settings.");
-      const applying = choice === apply;
-      const plan = await globalExtensionPlan(ctx.cwd, controls.agentDir, selfPaths(pi), applying ? p!.disabledExtensions : undefined);
-      if (!plan) return ctx.ui.notify(applying ? "No enabled user extensions to disable." : "No global extension changes to restore.", "info");
-      const question = applying ? `Disable globally from ${terminalSafe(p!.name)}?` : "Undo the last global preset application?";
-      const prompt = [question, "All models and projects · Applies on next startup or /reload",
-        ...plan.paths.map(path => (applying ? "Disable: " : "Remove exclusion: ") + terminalSafe(path))].join("\n");
-      if (!await confirmAction(ctx, prompt, applying ? "Disable globally" : "Restore globally")) return;
-      await plan.save();
+      if (choice === apply) {
+        if (!await disableGlobally(p!)) return;
+      } else {
+        const plan = await globalExtensionPlan(ctx.cwd, controls.agentDir, selfPaths(pi));
+        if (!plan) return ctx.ui.notify("No global extension changes to restore.", "info");
+        const prompt = ["Undo the last global preset application?", "All models and projects · Applies on next startup or /reload",
+          ...plan.paths.map(path => "Remove exclusion: " + terminalSafe(path))].join("\n");
+        if (!await confirmAction(ctx, prompt, "Restore globally")) return;
+        await plan.save();
+      }
       ctx.ui.notify("Global extension settings saved. Run /reload to apply here.", "info");
       return;
     }
@@ -380,9 +430,9 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         id: "reload", label: "Apply extension changes", value: "Reload required", source: "Active preset · " + active,
         raw: "Reload user extensions in this Pi session only. Capture resets. Global Pi settings stay unchanged.",
         enter: async () => {
-          const prompt = `Reload extensions for ${active}?\nCapture resets in this session. Other sessions stay unchanged.`;
-          if (!await discard() || !await confirmAction(ctx, prompt, "Reload this session")) return;
-          await reload();
+          if (!await discard()) return;
+          postponed = undefined;
+          await offerReload();
         } });
     }
     const firstPreset = items.length;
@@ -483,6 +533,7 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         return;
       }
       if (nav.tab === "Startup" && controls.showingSnapshot && !draft) return;
+      const readOnly = !!draft && draftCatalog.bundles.has(draft.name);
       if (draft) {
         panel.title = "Editing preset  " + draft.name;
         panel.unsaved = dirty();
@@ -495,7 +546,11 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
         const { chars, overridden } = await controls.estimate(ctx, draft);
         panel.summary = "≈ " + tokens(chars) + " startup tokens" + (draft.launchTools ? " with launch tools" : "");
         // Toggling a rule here can bring back a Rules group excluded in Startup.
-        panel.warning = (await controls.panel(ctx, finish, draft, folds)).warning;
+        if (!readOnly) {
+          const startup = await controls.panel(ctx, finish, draft, folds);
+          if (nav.tab === "Instructions") markUnsent(panel, startup.items);
+          panel.warning ??= startup.warning;
+        }
         // Extensions shows live registration sizes, not projected preset costs.
         if (nav.tab === "Extensions" && overridden.size) {
           for (const group of panel.items) {
@@ -510,15 +565,16 @@ export function presetEditor(pi: ExtensionAPI, ctx: ExtensionCommandContext, con
           }
         }
       }
-      if (draft && draftCatalog.bundles.has(draft.name)) {
+      if (draft && readOnly) {
         panel.title = draft.name + "  ·  Read-only";
         panel.banner = "Presets → Enter to create a linked copy, or a → Duplicate for an independent copy.";
-        panel.hint = panel.actions = panel.warning = undefined;
-        function readOnly(item: Item) {
-          item.enter = item.space = item.description = undefined;
-          item.children?.forEach(readOnly);
+        panel.hint = panel.actions = undefined;
+        if (nav.tab === "Startup") panel.warning = undefined;
+        function lock(item: Item) {
+          item.enter = item.space = item.pick = item.description = undefined;
+          item.children?.forEach(lock);
         }
-        panel.items.forEach(readOnly);
+        panel.items.forEach(lock);
       } else if (draft || nav.tab === "Startup") {
         if (draft && nav.tab === "Startup") panel.items.push(compactAtItem(ctx, draft), compactParametersItem(draft), launchToolsItem(ctx, draft));
         panel.save = save;

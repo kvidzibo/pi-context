@@ -39,11 +39,16 @@ function messageTokens(message: Parameters<typeof estimateTokens>[0]) {
 export function liveSources(messages: SessionContext["messages"], sources?: Sources, tools: ToolInfo[] = [], hidden = new Set<string>()) {
   const groups = new Map<string, { name: string; children: LiveItem[] }>();
   const calls = new Map<string, string>();
-  let turn = 0, index = 0;
+  // Keep each ID when the session grows or compacts, so a refresh finds the selected row again.
+  const ids = new Map<string, number>();
+  let turn = 0, message = "startup";
   function add(source: string, label: string, raw: string, tokens: number, owner?: Owner) {
     const key = owner ? "extension:" + owner.id : source;
     const group = groups.get(key) ?? { name: owner?.name ?? source, children: [] };
-    group.children.push({ id: `entry:${index++}`, label, raw, liveTokens: tokens,
+    const id = `entry:${message}:${key}`;
+    const copy = ids.get(id) ?? 0;
+    ids.set(id, copy + 1);
+    group.children.push({ id: `${id}:${copy}`, label, raw, liveTokens: tokens,
       source: source + (turn ? ` · Turn ${turn}` : "") });
     groups.set(key, group);
   }
@@ -98,10 +103,11 @@ export function liveSources(messages: SessionContext["messages"], sources?: Sour
   for (const original of messages) {
     if (original.role === "system") continue;
     // Use Pi's conversion for summaries, custom messages and ! / !! executions.
-    const [message] = convertToLlm([original]);
-    if (!message || message.role === "system") continue;
-    if (message.role === "assistant") turn++;
-    const raw = typeof message.content === "string" ? message.content : message.content.map(block => {
+    const [converted] = convertToLlm([original]);
+    if (!converted || converted.role === "system") continue;
+    message = String(original.timestamp);
+    if (converted.role === "assistant") turn++;
+    const raw = typeof converted.content === "string" ? converted.content : converted.content.map(block => {
       switch (block.type) {
         case "text": return block.text;
         case "image": return `[Image · ${block.mimeType}]`;
@@ -113,7 +119,7 @@ export function liveSources(messages: SessionContext["messages"], sources?: Sour
         }
       }
     }).join("\n");
-    const tokens = messageTokens(message);
+    const tokens = messageTokens(converted);
     const label = firstLine(raw) || "(empty)";
     switch (original.role) {
       case "assistant": {

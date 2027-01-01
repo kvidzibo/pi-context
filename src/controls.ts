@@ -1,6 +1,4 @@
-import { stringify } from "yaml";
 import { type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
 import { terminalSafe } from "./capture.ts";
 import { overrideCompaction, type AutoCompact } from "./compact-at.ts";
 import { createFooter } from "./footer.ts";
@@ -290,8 +288,6 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
     await recorded;
     return { messages };
   });
-  pi.registerEntryRenderer<{ report: string }>("context-analysis", (entry, _options, theme) =>
-    new Text(theme.fg("dim", (entry.data?.report ?? "").split("\n").map(terminalSafe).join("\n")), 1, 0));
 
   const sources = () => ({ base, forced: forcedOriginal !== undefined, snapshot, omitted: loadout.omitted, codemodeOnly });
   // The menu shows a preset with launch tools as its launches see it. The footer, table and exports describe this session.
@@ -354,26 +350,20 @@ export function startupControls(pi: ExtensionAPI, settingsPath: string, agentDir
       return result;
     }
     result.delta = startupDelta(result.startupChars!, (await estimate(ctx)).chars).difference;
-    result.actionsLabel = "exclusions";
     const disabled = preset.disabled;
+    if (!disabled.length) return result;
+    result.actionsLabel = "ask model to edit sources";
     result.actions = async () => {
-      const actions = ["Analyse disabled lines  ·  add a local report to this session", "Ask model to edit source files…"];
-      const action = await ctx.ui.select(`${preset.name}  /  Exclusions · ${disabled.length} disabled`, actions);
-      if (!action) return;
-      if (!disabled.length) { ctx.ui.notify("No disabled branches.", "info"); return; }
+      if (!await confirmAction(ctx, `Send ${disabled.length} exclusion${disabled.length === 1 ? "" : "s"} to the model?\n` +
+        "This closes the menu, discards unsaved changes and asks the model to edit the original files.", "Send and request edits")) return;
       const known = new Set(flatten(roots).map((node) => matchKey(node.exclusion)));
       // The panel may show a remembered replacement rather than the live core tool.
       const registered = new Map([...pi.getAllTools(), ...tools].map(tool => [tool.name, tool]));
       const report = (await analyse(disabled, ctx.getSystemPromptOptions(), [...registered.values()], replacement)).map((item, index) => ({
         ...item, startupMatch: known.has(matchKey(disabled[index])) ? "exact" : "unmatched — source changed or unavailable",
       }));
-      if (action === actions[0]) {
-        pi.appendEntry("context-analysis", { report: stringify(report, { lineWidth: 0 }) });
-      } else if (await confirmAction(ctx, "Send excluded text to the model?\n" +
-        "This closes the menu, discards unsaved changes and asks the model to edit the original files.", "Send and request edits")) {
-        pi.sendUserMessage(removalRequest(report));
-        finish();
-      }
+      pi.sendUserMessage(removalRequest(report));
+      finish();
     };
     return result;
   }

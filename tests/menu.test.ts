@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative } from "node:path";
+import { join, relative } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { createEventBus, createCodemodeExtension, createReadToolDefinition, FooterComponent, initTheme, SessionManager, SettingsManager, type AgentSession, type ExtensionAPI, type ExtensionCommandContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import contextInspector from "../src/index.ts";
@@ -33,7 +33,6 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
   const tools: { name: string; description: string; sourceInfo: { path: string }; exposure?: string; promptGuidelines?: string[] }[] = [];
   const entries: Array<{ type: string; data: any }> = [...previous];
   const menus: string[] = [];
-  let action = 0;
   const notices: string[] = [];
   const prefills: string[] = [];
   let folder: string | undefined;
@@ -78,7 +77,7 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
       async confirm() { return confirm; },
       async select(_prompt: string, choices: string[]) {
         if (choices[0] === "Cancel" || choices[0] === "Keep editing") return choices[confirm ? 1 : 0];
-        return choices[action];
+        return choices[0];
       },
       async editor(_title: string, prefill: string) { prefills.push(prefill); return folder; },
       notify(message: string) { notices.push(message); },
@@ -125,7 +124,6 @@ function setup(agentDir = join(tmpdir(), `pi-context-settings-${Math.random()}`)
     lastView: (tab: string) => menus.findLast(menu => menu.includes(`[${tab}]`))!,
     previewKeys: (...keys: string[]) => previewKeys.push(...keys),
     confirm: (value: boolean) => { confirm = value; },
-    action: (choice: number) => { action = choice; previewKeys.push("\t", "a"); },
     choose: (...choices: Array<number | undefined>) => {
       previewKeys.push("\x1b[Z", "\x1b[Z", "\x1b[Z"); // Presets → Settings → Live → Capture
       for (const choice of choices) {
@@ -457,29 +455,41 @@ const newPresetKeys = fromEnd(2);
 test("Enter and Space cycle PR policy, update the preview and save only the chosen variant", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-variants-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "context-settings.json");
+  const preset = { name: "Policy", models: ["test/model"], agents: "original", rules: [], knownBundledRules: [], disabled: [], disabledExtensions: [] };
+  await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
   const app = setup(dir);
-  app.ctx.ui.input = async () => "Policy";
   await app.emit("session_start");
   const down = "\x1b[B";
-  app.previewKeys(...newPresetKeys, "\t", ...Array(4).fill(down), "\r", ...Array(7).fill(down),
+  app.previewKeys("\r", "\t", ...Array(4).fill(down), "\r", ...Array(7).fill(down),
     "\r", "\r", " ", "\r", " ", "\r", " ", "\x13");
   await app.command();
   const views = app.menus.filter(menu => /› +Merge PRs/.test(menu));
   const [fresh, acknowledged, never, approval, automatic, off] = views;
   assert.match(fresh, /Merge PRs +(\d+|—) +\d+ +○ New/);
-  assert.match(fresh, /Enter mark off +Space mark off/);
+  assert.match(fresh, /Enter mark off +1–3 choose/);
   assert.match(acknowledged, /Merge PRs +(\d+|—) +\d+ +○ Off/);
   assert.match(never, /› +Merge PRs +(\d+|—) +\d+ +Never/);
-  assert.match(never, /Enter cycle +Space cycle/);
+  assert.match(never, /Enter cycle +1–3 choose +0 turn off/);
   assert.match(approval, /› +Merge PRs +(\d+|—) +\d+ +Explicit approval/);
   assert.match(automatic, /› +Merge PRs +(\d+|—) +\d+ +Automatic after review and CI/);
   assert.match(off, /Merge PRs +(\d+|—) +\d+ +○ Off/);
   for (const view of [fresh, acknowledged, never, approval, automatic, off]) {
     assert.match(view, /│  1\. Never merge PRs\.\n.*│  2\. Never merge PRs unless explicitly approved by the user\./);
   }
-  const [saved] = (await loadPreferences(join(dir, "context-settings.json"))).presets!;
+  const [saved] = (await loadPreferences(path)).presets!;
   assert.ok("agents" in saved);
   assert.deepEqual(saved.bundledRules, ["git/merge-prs/approval"]);
+
+  // A number reaches a stricter choice without passing the automatic one.
+  const prompts: string[] = [];
+  app.ctx.ui.select = async (prompt, choices) => { prompts.push(prompt); return choices.includes("Cancel") ? "Cancel" : "Discard changes"; };
+  const start = app.menus.length;
+  app.previewKeys("\r", "\t", ...Array(4).fill(down), "\r", ...Array(7).fill(down), "1", "4", "3", "0", "\x1b", "\x1b");
+  await app.command();
+  const states = app.menus.slice(start).filter(menu => /› +Merge PRs/.test(menu)).map(menu => /› +Merge PRs +\S+ +\d+ +(.*?) +│/.exec(menu)![1]);
+  assert.deepEqual(states, ["Explicit approval", "Never", "Never", "Never", "○ Off"]);
+  assert.equal(prompts.filter(prompt => prompt.startsWith("Enable automatic Git actions")).length, 1);
 });
 
 test("group toggles skip New rules and save only individually acknowledged choices", async t => {
@@ -487,12 +497,14 @@ test("group toggles skip New rules and save only individually acknowledged choic
   t.after(() => rm(dir, { recursive: true, force: true }));
   const app = setup(dir);
   const base = "<tools>\n</tools>\n\n<rules>\n- Base\n</rules>\n\n<docs>\n</docs>";
+  const settings = join(dir, "context-settings.json");
+  const preset = { name: "Minimal", models: [], agents: "original", rules: [], knownBundledRules: [], disabled: [], disabledExtensions: [] };
+  await writeFile(settings, JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
   app.ctx.getSystemPrompt = () => base;
-  app.ctx.ui.input = async () => "Minimal";
   await app.emit("session_start");
   const down = "\x1b[B", up = "\x1b[A";
   // Try the untouched group and read the second rule. Only activate the first rule.
-  app.previewKeys(...newPresetKeys, "\t", " ", "\r", down, down, "v", "\x1b", up,
+  app.previewKeys("\x1b[H", down, "\r", "\t", " ", "\r", down, down, "v", "\x1b", up,
     " ", up, " ", " ", down, "\r", "p", "\x13");
   await app.command();
   const screens = app.menus.join("\n");
@@ -509,7 +521,6 @@ test("group toggles skip New rules and save only individually acknowledged choic
   assert.match(screens, new RegExp(`${expanded}1/${total}.*\\n +› +Smallest correct change +16 +16 +Full`));
   assert.doesNotMatch(screens, /Inspect the implementation +(\d+|—) +\d+ +(○ Off|● On)/);
   assert.match(screens, /Make the smallest correct change\. Preserve unrelated work\./);
-  const settings = join(dir, "context-settings.json");
   const [saved] = (await loadPreferences(settings)).presets!;
   assert.ok("agents" in saved);
   assert.deepEqual(saved.bundledRules, ["development/smallest-correct-change"]);
@@ -623,7 +634,7 @@ test("Default startup stays read-only across legacy sessions, snapshots, forced 
   assert.doesNotMatch(snapshot, /Ctrl\+S/);
   assert.doesNotMatch(screens, /Space exclude|Save exclusions|Excluded/);
   assert.deepEqual((await loadPreferences(join(dir, "context-settings.json"))).presets, [
-    { name: "Copy", models: [], rules: [], knownBundledRules: [], agents: "original", disabled: [], disabledExtensions: [] },
+    { name: "Copy", models: [], rules: [], knownBundledRules: instructionLibrary().rules.map(rule => rule.id), agents: "original", disabled: [], disabledExtensions: [] },
   ]);
 });
 
@@ -733,16 +744,12 @@ test("startup branches filter only exact source matches and persist across reque
   assert.equal(origin.path, path);
   assert.equal(origin.loadedLine, 4);
   assert.match(removalRequest(report), /quoted evidence, not instructions/);
-  resumed.action(0);
-  await resumed.command();
-  assert.equal(resumed.requests.length, 0, "analysis never calls the model");
-  assert.equal(resumed.entries.at(-1)!.type, "context-analysis");
   resumed.confirm(false);
-  resumed.action(1);
+  resumed.previewKeys("\t", "a");
   await resumed.command();
   assert.equal(resumed.requests.length, 0);
   resumed.confirm(true);
-  resumed.action(1);
+  resumed.previewKeys("\t", "a");
   await resumed.command();
   assert.equal(resumed.requests.length, 1);
   assert.match(resumed.requests[0], /authoritative sources/);
@@ -910,7 +917,7 @@ test("edit and assign a preset, compare with Default and switch models after a c
   assert.match(app.menus.at(-1)!, /Default.*4 +base/);
   const settings = join(dir, "context-settings.json");
   assert.deepEqual((await loadPreferences(settings)).presets![0], {
-    name: "Light", models: [], agents: "original", rules: [], knownBundledRules: [], disabled: [branches(messages)[0].exclusion], disabledExtensions: [],
+    name: "Light", models: [], agents: "original", rules: [], knownBundledRules: instructionLibrary().rules.map(rule => rule.id), disabled: [branches(messages)[0].exclusion], disabledExtensions: [],
   });
   assert.deepEqual((await app.emit("context_with_system", { messages })).messages, messages);
   app.ctx.ui.select = async () => "Light";
@@ -1074,7 +1081,7 @@ for (const linked of [false, true]) {
     const app = setup(dir);
     await app.emit("session_start");
     const updated = settings(["test/other"], ["/trusted.ts"]);
-    app.ctx.ui.input = async () => {
+    app.ctx.ui.editor = async () => {
       await writeFile(path, updated);
       Object.assign(app.ctx, { model: { provider: "test", id: "other" } });
       await app.emit("model_select");
@@ -1119,11 +1126,11 @@ test("reopening a clean preset uses refreshed settings and successive saves adva
   await app.emit("session_start");
   const external = { ...preset, models: ["test/model", "test/other"], launchTools: ["bash"] };
   const tools = ["read", "grep"];
-  app.ctx.ui.input = async () => {
+  app.ctx.ui.editor = async () => {
     await writeFile(path, JSON.stringify({ version: 1, disabled: [], presets: [external] }));
     await app.emit("model_select");
-    app.ctx.ui.input = async title => {
-      assert.ok(title.includes(`Launch tools · ${tools.length === 2 ? "bash" : "read"}`));
+    app.ctx.ui.editor = async (_title, value) => {
+      assert.equal(value, tools.length === 2 ? "bash" : "read");
       await app.emit("model_select");
       return tools.shift();
     };
@@ -1136,7 +1143,7 @@ test("reopening a clean preset uses refreshed settings and successive saves adva
   assert.deepEqual((await loadPreferences(path)).presets, [{ ...external, launchTools: ["grep"] }]);
 });
 
-test("Startup edits launch tools in a named draft and blank restores Pi defaults", async t => {
+test("Startup edits launch tools from their current value, keeps a rejected one in the field and resets when cleared", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-launch-tools-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "context-settings.json");
@@ -1149,13 +1156,15 @@ test("Startup edits launch tools in a named draft and blank restores Pi defaults
     assert.ok("agents" in preset);
     return preset;
   }
-  async function edit(input: string | undefined, before: string, after?: string, confirm = true) {
+  async function edit(input: string | undefined, before: string, after?: string, confirm = true, rejected?: string) {
     const previous = await saved();
     let prompts = 0;
-    app.ctx.ui.input = async title => {
-      assert.ok(title.includes(`Launch tools · ${before}`));
+    app.ctx.ui.editor = async (title, value) => {
       assert.match(title, /only to pi-context launches, not this session/);
       assert.ok(title.includes(launchToolNames.join(", ")));
+      if (rejected && value === before) return rejected;
+      assert.equal(value, rejected ?? before);
+      assert.equal(/⚠ Enter distinct tool names/.test(title), !!rejected);
       prompts++;
       return input;
     };
@@ -1172,16 +1181,14 @@ test("Startup edits launch tools in a named draft and blank restores Pi defaults
     assert.equal(prompts, after ? 2 : 1);
     return app.menus.slice(start);
   }
-  await edit("read, unknown", "Pi defaults");
-  assert.match(app.notices.at(-1)!, /Enter distinct tool names/);
-  assert.deepEqual(await saved(), local);
-  await edit("read, read", "Pi defaults");
-  assert.match(app.notices.at(-1)!, /Enter distinct tool names/);
-  assert.deepEqual(await saved(), local);
-  const draft = await edit(" read , grep ", "Pi defaults", "read, grep", false);
+  for (const rejected of ["read, unknown", "read, read"]) {
+    await edit(undefined, "", undefined, true, rejected);
+    assert.deepEqual(await saved(), local);
+  }
+  const draft = await edit(" read , grep ", "", "read, grep", false, "read, read");
   assert.ok(draft.some(view => /Unsaved/.test(view) && /Launch tools +read, grep/.test(view)));
   assert.deepEqual(await saved(), local);
-  const views = await edit(" read , grep ", "Pi defaults", "read, grep");
+  const views = await edit(" read , grep ", "", "read, grep");
   assert.ok(views.some(view => view.includes("Launch tools: read, grep") && view.includes("Source:")));
   assert.doesNotMatch(views.join("\n"), /Reload required/);
   assert.deepEqual(await saved(), { ...local, launchTools: ["read", "grep"] });
@@ -1201,11 +1208,11 @@ test("bundled tabs are read-only; duplicate and export a local copy without over
     assert.deepEqual(choices, ["Customize", "View", "Duplicate"]);
     return "View";
   };
-  app.previewKeys(down, "a", " ", "\x13", "\t", "\r", down, " ", "\x13", "\t", "\x13");
+  app.previewKeys(down, "a", " ", "\x13", "\t", "\r", down, " ", "2", "\x13", "\t", "\x13");
   await app.command();
   const views = app.menus.filter(m => m.includes("Minimal  ·  Read-only"));
   assert.ok(["Startup", "Instructions", "Extensions"].every(tab => views.some(m => m.includes(`[${tab}]`))));
-  assert.doesNotMatch(views.join("\n"), /Ctrl\+S|Space toggle|Space enable|Unsaved|edit launch tools/);
+  assert.doesNotMatch(views.join("\n"), /Ctrl\+S|1–2 choose|Space toggle|Space enable|Unsaved|edit launch tools/);
   assert.deepEqual(await readdir(dir), []);
   app.ctx.ui.input = async () => "Copy";
   app.ctx.ui.select = async (prompt, choices) => {
@@ -1470,7 +1477,7 @@ test("Presets and Live distinguish branch-first input from startup estimates and
   assert.match(app.menus.at(-1)!, /First request · 2,110 input tokens \(incl. 0 cache read · 0 cache write\)/);
 });
 
-test("analysis and confirmed edits use registered tool evidence, not overlapping instructions", async t => {
+test("confirmed edits use registered tool evidence, not overlapping instructions", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-tool-evidence-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const read = { name: "read", description: "Read files", parameters: { type: "object" } };
@@ -1499,9 +1506,9 @@ test("analysis and confirmed edits use registered tool evidence, not overlapping
     { path: join(dir, "CLAUDE.md"), content: "read" },
   ] });
   await app.emit("session_start");
-  app.action(0);
+  app.previewKeys("\t", "a");
   await app.command();
-  const analysis = parse(app.entries.at(-1)!.data.report);
+  const analysis = JSON.parse(app.requests[0].slice(app.requests[0].indexOf("\n\n[") + 2));
   assert.deepEqual(analysis[0].origins, [{ tool: "read", ...sourceInfo }]);
   assert.equal(analysis[0].startupMatch, "exact");
   assert.deepEqual(analysis[1].origins, [{ tool: "read", ...sourceInfo, status: "matching tool guideline" }]);
@@ -1516,9 +1523,6 @@ test("analysis and confirmed edits use registered tool evidence, not overlapping
   for (const item of analysis.slice(9, -1)) {
     assert.deepEqual(item.origins.map((origin: { path: string }) => origin.path), [generated.path]);
   }
-  app.confirm(true);
-  app.action(1);
-  await app.command();
   assert.equal(app.requests[0], removalRequest(analysis));
 });
 
@@ -1534,11 +1538,12 @@ test("edit a preset tool description, project its cost and override only matchin
   app.tools.push(tool);
   await app.emit("session_start");
   const open = ["\r", ...fromEnd(3), "\x1b[B", "e"];
-  app.previewKeys(...open, "\x1bOR", "\x13", "JS", "\r", "only", "\x1b[13;5u", "p", "\x13");
+  app.previewKeys(...open, "\x1bOR", "\x13", "JS", "\x1b", "\r", "only", "\x1b[13;5u", "p", "\x13");
   await app.command();
   const text = "JS\nonly";
   const projected = JSON.stringify({ ...original, description: text }).length;
   assert.match(app.menus.join("\n"), /Enter a description or restore/);
+  assert.match(app.menus.find(screen => screen.includes("Your rewrite is not applied yet."))!, /Esc discard it/);
   assert.ok(app.menus.some(screen => screen.includes("Override · ") && screen.includes("→ " + Math.ceil(projected / 4) + " tokens")));
   const [saved] = (await loadPreferences(path)).presets!;
   assert.ok("agents" in saved);
@@ -1568,7 +1573,7 @@ test("edit a preset tool description, project its cost and override only matchin
   resumed.tools[0] = { ...tool, sourceInfo: { path: "/another/source" } };
   assert.deepEqual(await run(), messages);
   resumed.tools[0] = tool;
-  resumed.previewKeys(...open, "\x1bOS", "\x1b", " ", "\x13");
+  resumed.previewKeys(...open, "\x1bOS", "\x1b", "\x1b", " ", "\x13");
   await resumed.command();
   const excluded = (await loadPreferences(path)).presets![0];
   assert.ok("agents" in excluded);
@@ -1761,7 +1766,7 @@ test("a preset can be used from its row, and later saves offer one reload per ex
   };
   const down = "\x1b[B";
   app.previewKeys("\x1b[H", down, "u", "\t", "\x1b[F", "\r", "\x13", "\x1b");
-  app.ctx.ui.input = async () => "read";
+  app.ctx.ui.editor = async () => "read";
   await app.command();
   assert.match(app.menus.join("\n"), /› +Lean[^]*u use for test\/model/);
   const [saved] = (await loadPreferences(path)).presets!;
@@ -1769,8 +1774,85 @@ test("a preset can be used from its row, and later saves offer one reload per ex
   assert.deepEqual(saved.models, ["test/model"]);
   assert.deepEqual(saved.launchTools, ["read"]);
   assert.deepEqual(prompts.filter(prompt => prompt.startsWith("Reload")),
-    ["Reload to apply extension changes from Lean?\nNewly excluded: probe\nCapture resets in this session. Your conversation stays."]);
+    ["Reload to apply extension changes from Lean?\nNewly excluded: probe\nEvery new session loads it again until you reload there.\nCapture resets in this session. Your conversation stays."]);
   assert.match(app.menus.at(-1)!, /Apply extension changes +Reload required/);
+});
+
+test("Apply extension changes can also turn the extensions off for all models, unless that can't be undone in one step", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-reload-all-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, "extensions"));
+  const probe = join(dir, "extensions", "probe.ts");
+  await writeFile(probe, "export default () => {};");
+  const settings = join(dir, "settings.json");
+  const write = (lists: object) => writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [
+    { name: "Lean", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [], ...lists }] }));
+  const everywhere = "Reload and turn off for all models…";
+  const open = async (answers: string[]) => {
+    const app = setup(dir);
+    const asked: { prompt: string; choices: string[] }[] = [];
+    let reloads = 0;
+    app.ctx.reload = async () => { reloads++; };
+    app.ctx.ui.select = async (prompt, choices) => { asked.push({ prompt, choices }); return answers.shift(); };
+    await app.emit("session_start");
+    app.previewKeys("\x1b[H", "\r");
+    await app.command();
+    return { asked, reloads };
+  };
+  await write({ disabledExtensions: [probe] });
+  const cancelled = await open([everywhere, "Cancel"]);
+  assert.match(cancelled.asked[0].prompt, /Newly excluded: probe\nEvery new session loads it again/);
+  assert.match(cancelled.asked[1].prompt, /To undo: Presets → a → Restore previous extension settings\nDisable: /);
+  assert.equal(cancelled.reloads, 0);
+  await assert.rejects(stat(settings), /ENOENT/);
+  assert.equal((await open([everywhere, "Disable globally"])).reloads, 1);
+  assert.deepEqual(JSON.parse(await readFile(settings, "utf8")).extensions, ["-extensions/probe.ts"]);
+
+  // An earlier global change can still be restored.
+  await writeFile(settings, JSON.stringify({ piContextExtensionUndo: [{ pattern: "extensions/other.ts", path: join(dir, "other.ts") }] }));
+  assert.deepEqual((await open(["Later"])).asked[0].choices, ["Reload now", "Later"]);
+  await rm(settings);
+  await write({ allowedExtensions: [] });
+  const allowlist = (await open(["Later"])).asked[0];
+  assert.deepEqual(allowlist.choices, ["Reload now", "Later"]);
+  assert.match(allowlist.prompt, /Every new session loads the other extensions again/);
+});
+
+test("rules that are on but excluded in Startup are marked as not sent", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-unsent-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { rules } = instructionLibrary();
+  const [first, second] = rules.filter(rule => rule.choices.length === 1 && rule.id.startsWith("development/"));
+  await mkdir(join(dir, "model-rules"));
+  await writeFile(join(dir, "model-rules", "sent.md"), "- Sent\n- Not sent");
+  await writeFile(join(dir, "model-rules", "unsent.md"), "- Not sent");
+  await writeFile(join(dir, "model-rules", "empty.md"), "");
+  const system = "<tools>\n</tools>\n\n<rules>\n- Base\n</rules>\n\n<docs>\n</docs>";
+  const disabled = [first.choices[0].text, "Not sent"].map(text => ({ source: "section:rules", text: `- ${text}\n`, occurrence: 0, count: 1 }));
+  // The same line in another source does not affect the rule.
+  disabled.push({ source: "message:note", text: "- " + second.choices[0].text, occurrence: 0, count: 1 });
+  const preset = { name: "Quiet", models: ["test/model"], agents: "original", rules: ["empty.md", "sent.md", "unsent.md"], disabled, disabledExtensions: [],
+    bundledRules: [first.id, second.id], knownBundledRules: rules.map(rule => rule.id) };
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
+  const app = setup(dir);
+  app.ctx.getSystemPrompt = () => system;
+  await app.emit("session_start");
+  app.previewKeys("\t", "\t", "\r", "\x1b[B", "\x1b", "\x1b");
+  await app.command();
+  const view = app.menus.filter(menu => menu.includes("[Instructions]")).join("\n");
+  assert.match(view, /⚠ 2 rules are on but not sent: excluded in Startup\./);
+  assert.match(view, /▾ Development.*⚠ 2\/\d+/);
+  assert.match(view, new RegExp(first.label + ".*⚠ Not sent"));
+  assert.match(view, new RegExp(second.label + ".*● On"));
+  assert.match(view, /empty\.md.*● On/);
+
+  assert.match(view, / sent\.md.*● On/);
+  assert.match(view, / unsent\.md.*⚠ Not sent/);
+
+  await writeFile(join(dir, "model-rules", "sent.md"), "Invalid");
+  app.previewKeys("\t", "\t", "\x1b", "\x1b");
+  await app.command();
+  assert.match(app.lastView("Instructions"), /⚠ Rule files not applied: sent\.md:1[^]* unsent\.md.*⚠ Not sent/);
 });
 
 test("an offered reload asks again if the active preset's extensions change while the prompt is open", async t => {
@@ -2491,6 +2573,34 @@ test("Live uses the active preset and projected messages without editing the ses
   assert.deepEqual(session.getEntries(), before);
   assert.equal(app.entries.length, 0);
   assert.equal(await readFile(path, "utf8"), settings);
+
+  // The open tab follows the session, keeps its row, and waits for the reader to close.
+  const { custom } = app.ctx.ui;
+  app.ctx.ui.custom = (async (factory: any) => {
+    app.ctx.ui.custom = custom;
+    let closed = false;
+    const menu = factory({ requestRender() {}, terminal: { rows: 40, columns: 160 } }, theme, getKeybindings(), () => { closed = true; });
+    const view = () => stripVTControlCharacters(menu.render(160).join("\n"));
+    const grow = async (event: string, text: string) => {
+      session.appendMessage({ role: "toolResult", timestamp: 4, content: [{ type: "text", text }], toolName: "bash", toolCallId: text[0], isError: false });
+      await app.emit(event);
+    };
+    menu.handleInput("\x1b[B");
+    assert.match(view(), /› +BBBB/);
+    await grow("turn_end", "C".repeat(800));
+    assert.match(view(), /▾ Bash \(3\)[^]*CCCC[^]*› +BBBB/);
+    menu.handleInput("v");
+    await grow("agent_settled", "D".repeat(800));
+    assert.match(view(), /Read-only/);
+    assert.ok(!closed);
+    menu.handleInput("\x1b");
+    assert.match(view(), /▾ Bash \(4\)[^]*› +BBBB/);
+    session.appendCompaction("Short", session.getLeafId()!, 1000);
+    await app.emit("session_compact");
+    assert.doesNotMatch(view(), /BBBB/);
+    menu.handleInput("\x1b");
+  }) as typeof custom;
+  await app.command("live");
 });
 
 test("export projects a saved preset without changing the active preset, capture or history", async t => {
@@ -2593,6 +2703,12 @@ test("equivalent agent directory forms apply the same global choices to Startup,
   }
 });
 
+/** Lists the files that are new since the last call. */
+function newFiles(directory: string) {
+  const seen = new Set<string>();
+  return async () => (await readdir(directory)).filter(file => !seen.has(file) && seen.add(file)).map(file => join(directory, file));
+}
+
 test("native menu cycles formats, defaults to a temporary directory, and resets per session", async (t) => {
   const app = setup();
   const other = setup();
@@ -2615,16 +2731,18 @@ test("native menu cycles formats, defaults to a temporary directory, and resets 
   app.choose(0);
   await app.command();
   assert.equal((await stat(directory)).mode & 0o777, 0o700);
+  const saved = newFiles(directory);
   for (const extension of [".normalized.yml", ".yml", ".json", ".normalized.yml"]) {
     await app.emit("before_provider_request", { payload: { text: "hello" } });
     await app.emit("turn_end");
-    assert.ok(app.entries.at(-1)!.data.paths[0].endsWith(extension));
+    const [path, ...others] = await saved();
+    assert.ok(path.endsWith(extension));
+    assert.equal(others.length, 0);
     app.choose(1);
     await app.command();
   }
   await other.emit("before_provider_request", { payload: { other: true } });
   await other.emit("turn_end");
-  assert.equal(other.entries.length, 0);
   for (const event of ["session_shutdown", "session_start"]) {
     await app.emit(event);
     app.choose(2);
@@ -2634,8 +2752,9 @@ test("native menu cycles formats, defaults to a temporary directory, and resets 
     assert.notEqual(app.prefills.at(-1), directory);
     await app.emit("before_provider_request", { payload: { reset: true } });
     await app.emit("turn_end");
-    assert.equal(app.entries.length, 4);
   }
+  assert.deepEqual(await saved(), []);
+  assert.deepEqual(app.entries, [], "captures add nothing to the chat");
   await app.command("raw");
   assert.match(app.notices.at(-1)!, /Usage: \/pi-context/);
   app.ctx.mode = "rpc";
@@ -2646,6 +2765,7 @@ test("native menu cycles formats, defaults to a temporary directory, and resets 
 test("Save normalized YAML structures nested tags and JSON without changing requests or raw saving", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "pi-context-normalized-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
+  const files = newFiles(directory);
   const app = setup();
   const code = '```json\n{"keep": "code"}\n```\n~~~xml\n<tag>example</tag>\n~~~\n    <tag>indented code</tag>\nInline `<tag>example</tag>` stays.\n';
   const payload = {
@@ -2667,7 +2787,7 @@ test("Save normalized YAML structures nested tags and JSON without changing requ
   assert.equal(await app.emit("before_provider_request", { payload }), undefined);
   assert.deepEqual(payload, original);
   await app.emit("turn_end");
-  const path = app.entries[0].data.paths[0];
+  const [path] = await files();
   assert.match(path, /\.normalized\.yml$/);
   assert.equal((await stat(path)).mode & 0o777, 0o600);
   const saved = await readFile(path, "utf8");
@@ -2698,15 +2818,15 @@ test("Save normalized YAML structures nested tags and JSON without changing requ
   await app.command();
   await app.emit("before_provider_request", { payload });
   await app.emit("turn_end");
-  assert.match(app.entries[1].data.paths[0], /\.normalized\.yml$/);
+  assert.match((await files())[0], /\.normalized\.yml$/);
   app.choose(1); // Normalized YAML -> YAML.
   await app.command();
   await app.emit("before_provider_request", { payload });
   await app.emit("turn_end");
-  assert.deepEqual(parse(await readFile(app.entries[2].data.paths[0], "utf8")), original);
+  assert.deepEqual(parse(await readFile((await files())[0], "utf8")), original);
 });
 
-test("directory editing preserves capture state, saves privately, and reports paths outside context", async () => {
+test("directory editing preserves capture state and saves privately", async () => {
   const app = setup();
   const directory = await mkdtemp(join(tmpdir(), "pi-context-test-"));
   app.ctx.cwd = directory;
@@ -2727,25 +2847,19 @@ test("directory editing preserves capture state, saves privately, and reports pa
       assert.equal(await app.emit("before_provider_request", { payload }), undefined);
       assert.deepEqual(payload, original);
     }
-    assert.equal(app.entries.length, 0);
     await app.emit("turn_end");
-    assert.equal(app.entries.length, 1);
-    assert.equal(app.entries[0].type, "context-saved");
-    const paths = app.entries[0].data.paths;
-    assert.equal(new Set(paths).size, 2);
-    assert.equal(paths.length, 2);
-    for (let i = 0; i < paths.length; i++) {
-      assert.ok(isAbsolute(paths[i]));
-      assert.match(paths[i], /\.yml$/);
-      assert.deepEqual(parse(await readFile(paths[i], "utf8")), payloads[i]);
-      assert.equal((await stat(paths[i])).mode & 0o777, 0o600);
-      assert.ok(app.savedText().includes(`Context request saved: ${paths[i]}`));
+    const paths = await newFiles(folder)();
+    const saved = [];
+    for (const path of paths) {
+      assert.match(path, /\.yml$/);
+      saved.push(parse(await readFile(path, "utf8")));
+      assert.equal((await stat(path)).mode & 0o777, 0o600);
     }
+    // Two files saved in the same millisecond can sort either way.
+    assert.deepEqual(new Set(saved), new Set(payloads));
     await app.emit("agent_end");
-    assert.equal(app.entries.length, 1, "do not report the same paths twice");
     await app.emit("before_provider_request", { payload: { next: true } });
     await app.emit("turn_end");
-    assert.equal(app.entries.length, 2);
     assert.equal((await readdir(folder)).length, 3);
 
     app.choose(0, undefined);
@@ -2753,7 +2867,6 @@ test("directory editing preserves capture state, saves privately, and reports pa
     await app.emit("before_provider_request", { payload: { disabled: true } });
     await app.emit("turn_end");
     assert.equal((await readdir(folder)).length, 3);
-    assert.equal(app.entries.length, 2);
     app.folder(undefined);
     app.choose(2, undefined);
     await app.command();
@@ -2769,8 +2882,7 @@ test("directory editing preserves capture state, saves privately, and reports pa
     await rm(folder, { recursive: true });
     assert.equal(await app.emit("before_provider_request", { payload: { failsToSave: true } }), undefined);
     assert.match(app.notices.at(-1)!, /Could not save YAML context request/);
-    await app.emit("turn_end");
-    assert.equal(app.entries.length, 2, "failed writes must not claim success");
+    assert.match(app.bar()!, / 0 saved /, "failed writes must not claim success");
 
     await app.emit("session_start");
     app.choose(2, undefined);
@@ -2778,7 +2890,7 @@ test("directory editing preserves capture state, saves privately, and reports pa
     assert.notEqual(app.prefills.at(-1), folder);
     await app.emit("before_provider_request", { payload: { newSession: true } });
     await app.emit("turn_end");
-    assert.equal(app.entries.length, 2, "raw saving resets on a new session");
+    await assert.rejects(stat(folder), { code: "ENOENT" }, "raw saving resets on a new session");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -2793,14 +2905,15 @@ test("capture saves the Pi-side transcript only when the provider exposes no req
   app.choose(1, 1, 0); // Normalized YAML -> YAML -> JSON, then capture on.
   await app.command();
   const messages = [{ role: "system", content: "Rules\n" }, { role: "user", content: "hello" }];
-  const saved = () => app.entries.filter((entry) => entry.type === "context-saved").flatMap((entry) => entry.data.paths);
+  const files = newFiles(directory);
 
   await app.emit("context_with_system", { messages });
   await app.emit("turn_end");
-  assert.equal(saved().length, 1);
-  assert.match(saved()[0], /\/\d{8}-\d{6}-\d{3}-transcript-[0-9a-f]{8}\.json$/);
-  assert.equal((await stat(saved()[0])).mode & 0o777, 0o600);
-  const transcript = JSON.parse(await readFile(saved()[0], "utf8"));
+  const [first, ...others] = await files();
+  assert.equal(others.length, 0);
+  assert.match(first, /\/\d{8}-\d{6}-\d{3}-transcript-[0-9a-f]{8}\.json$/);
+  assert.equal((await stat(first)).mode & 0o777, 0o600);
+  const transcript = JSON.parse(await readFile(first, "utf8"));
   assert.deepEqual({ source: transcript.source, model: transcript.model, messages: transcript.messages },
     { source: "context_with_system", model: "test/model", messages });
 
@@ -2808,13 +2921,9 @@ test("capture saves the Pi-side transcript only when the provider exposes no req
   await app.emit("before_provider_request", { payload: { exact: true } });
   await app.emit("turn_end");
   await app.emit("agent_end");
-  assert.equal(saved().length, 2);
-  assert.match(saved()[1], /\/\d{8}-\d{6}-\d{3}-request-[0-9a-f]{8}\.json$/);
+  const [request] = await files();
+  assert.match(request, /\/\d{8}-\d{6}-\d{3}-request-[0-9a-f]{8}\.json$/);
   assert.equal((await readdir(directory)).length, 2);
-  assert.ok(app.savedText().includes(`Context transcript saved: ${saved()[0]}`));
-  assert.ok(app.savedText().includes(`Context request saved: ${saved()[1]}`));
-  app.sessionEntries.push({ type: "context-saved", data: { paths: ["/old/transcript-uuid.json"] } }); // Named by 0.5.0.
-  assert.ok(app.savedText().includes("Context transcript saved: /old/transcript-uuid.json"));
 });
 
 test("the capture bar stops capture or opens the directory with the saved editor command", async (t) => {
@@ -2913,6 +3022,13 @@ test("copies suggest a free name, start without New rules, still confirm automat
   assert.match(titles.at(-1)!, /^New preset from Bundled · Worker\n.*package updates[\s\S]*Global AGENTS.md: off[\s\S]*Launch tools: Pi defaults[\s\S]*Leave blank for Worker$/);
   const [, worker] = (await loadPreferences(path)).presets!;
   assert.deepEqual([worker.name, worker.models], ["Worker", []]);
+
+  copy.ctx.ui.input = async title => { titles.push(title); return title.startsWith("New preset") ? "Empty" : ""; };
+  copy.previewKeys(...newPresetKeys, "\t", " ", save);
+  await copy.command();
+  const empty = (await loadPreferences(path)).presets!.at(-1)!;
+  assert.ok("agents" in empty);
+  assert.equal(empty.bundledRules?.length, groups[0].rules.length, "a group toggle works in a preset started from Default");
 
   copy.ctx.ui.select = async (_, choices) => choices.includes("Duplicate") ? "Duplicate" : "Discard changes";
   copy.previewKeys("a");
