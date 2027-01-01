@@ -160,7 +160,7 @@ test("portable presets retain exact extension and Pi identities without local as
       { source: "/private/index.ts", name: "tool", text: "private" }],
     disabled: [...minimal.disabled, { source: "file:/private", text: "sensitive", count: 1, occurrence: 0 },
       { source: "section:rules", text: "Use /private/file", count: 1, occurrence: 0 },
-      { source: "section:pinote_task_offers", text: "<pinote_task_offers>\nprivate\n</pinote_task_offers>", count: 1, occurrence: 0 }] }, "/agent");
+      { source: "section:pinote_task_offers", text: "<pinote_task_offers>\nWhile no Pinote task is selected: Do not offer Pinote tasks. Use pinote_propose only when the user explicitly asks for a task.\n</pinote_task_offers>", count: 1, occurrence: 0 }] }, "/agent");
   assert.equal(omitted.length, 7);
   assert.doesNotMatch(JSON.stringify(data), /private|sensitive|one\/model|\/agent\/|knownBundledRules/);
   assert.equal(data.agents, "original");
