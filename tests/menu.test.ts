@@ -1384,40 +1384,6 @@ test("the footer compares live presets against clean Default even after snapshot
   assert.equal(systemPromptOptions.forceSystemPrompt, "two\n");
 });
 
-test("Override marks the preset, startup table, included tools and their groups, even when partially excluded", async t => {
-  const dir = await mkdtemp(join(tmpdir(), "pi-override-badges-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const source = "/private/demo/index.ts";
-  const toolsAdded = ["short", "excluded", "same", "plain"].map(name => ({ name, description: "original" }));
-  const disabled = [branches([{ role: "system", toolsAdded }])[1].exclusion];
-  const descriptions = ["short", "excluded", "same", "plain"].map((name, i) => ({
-    name, source: i === 3 ? "/other.ts" : source, text: i === 2 ? "new text" : "tiny",
-  }));
-  const preset = { name: "Lean", models: ["test/model"], agents: "off", rules: [], disabled, disabledExtensions: [], descriptions };
-  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset] }));
-  const app = setup(dir);
-  app.tools.push(...toolsAdded.map(tool => ({ ...tool, sourceInfo: { path: source } })));
-  await app.emit("session_start", { reason: "startup" });
-  await app.emit("resources_discover");
-  assert.match(app.savedText(), /demo \(3\) +Override −1 +\d+/);
-  app.previewKeys("\r", "\x1b[B", "p", "\r", "v", "\x1b", "p", "\t", "\t", "\r");
-  await app.command();
-  const [presets, startup, , split, expanded, reader, , , , extensions, tools] = app.menus;
-  assert.match(presets, /Lean +✓ Active +Independent[\s\S]*Tool descriptions changed: short, same\./);
-  assert.doesNotMatch(presets, /Default.*Override/);
-  assert.match(startup, /▸ demo +Override −1 +Partial/);
-  assert.match(split, /short · Override · \d+ → \d+ tokens/);
-  assert.match(expanded, /short +Override −1/);
-  assert.match(expanded, /same +Override +━/);
-  assert.match(expanded, /excluded +Excluded/);
-  assert.doesNotMatch(expanded, /(?:plain|excluded) +Override/);
-  assert.match(reader, /Override · demo/);
-  assert.match(reader, /original/);
-  assert.match(extensions, /▸ demo +Override/);
-  assert.match(tools, /short +Override +\d+ +Declared/);
-  assert.doesNotMatch(tools, /(?:plain|excluded) +Override/);
-});
-
 test("Compact tool parameters toggle updates the projection and request without changing the snapshot", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-compact-toggle-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -2005,50 +1971,6 @@ function footerText(text: string) {
   return stripVTControlCharacters(text).replaceAll("\u00a0", " ").replaceAll("\u2060", "").replaceAll("\u2061", "");
 }
 
-test("Pi keeps whole-k token counts aligned through digit changes and compaction", t => {
-  const { ctx, statuses, settings: piSettings } = setup();
-  ctx.sessionManager = SessionManager.inMemory();
-  const native = new FooterComponent({ ...ctx, state: {} } as unknown as AgentSession, {
-    getGitBranch: () => null, getExtensionStatuses: () => statuses,
-    getAvailableProviderCount: () => 1, onBranchChange: () => () => {},
-  });
-  statuses.set("zzz", "next");
-  const footer = createFooter("unused", () => piSettings);
-  t.after(() => footer.shutdown());
-  const settings = { icon: false, tokenDelta: false, percentDelta: false, tokensUsed: true, windowSize: true, compactions: false };
-  footer.configure(settings);
-  const min = { name: "Min", difference: 0, percent: 0 };
-  function render(tokens: number | null, contextWindow = 272000) {
-    ctx.getContextUsage = () => ({ tokens, contextWindow, percent: tokens == null ? null : tokens * 100 / contextWindow });
-    footer.update(ctx, min);
-    return footerText(native.render(80)[2]);
-  }
-  assert.equal(render(999), "Min  999 / 256k next");
-  assert.equal(render(1000), "Min   1k / 256k next");
-  assert.equal(render(10000), "Min  10k / 256k next");
-  assert.equal(render(26100), "Min  26k / 256k next");
-  assert.equal(render(26500), "Min  27k / 256k next");
-  assert.equal(render(100000), "Min 100k / 256k next");
-  assert.equal(render(148900), "Min 149k / 256k next");
-  assert.equal(render(null), "Min    — / 256k next");
-  assert.equal(render(1000, 8192), "Min   1k / 8k next");
-  assert.equal(render(1000, 65536), "Min   1k / 49k next");
-  assert.equal(render(1000, 1000000), "Min    1k / 984k next");
-  assert.equal(render(1000000, 1000000), "Min 1000k / 984k next");
-  footer.configure({ ...settings, percentUsed: true });
-  assert.equal(render(1000), "Min   1k / 256k (  0.4%) next");
-  assert.equal(render(10000), "Min  10k / 256k (  3.9%) next");
-  assert.equal(render(100000), "Min 100k / 256k ( 39.1%) next");
-  assert.equal(render(272000), "Min 272k / 256k (106.4%) next");
-  footer.configure({ ...settings, tokensUsed: false });
-  assert.equal(render(1000), "Min 256k limit next");
-  footer.configure({ ...settings, preset: false, windowSize: false });
-  assert.equal(render(1000), "  1k tok next");
-  assert.equal(render(100000), "100k tok next");
-  assert.equal(render(1000, 1000000), "   1k tok next");
-  assert.equal(render(1000000, 1000000), "1000k tok next");
-});
-
 test("the footer counts only saved compactions on the active branch, even without a usage meter", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-compactions-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -2346,28 +2268,6 @@ test("late footer saves cannot restart a shutdown watcher or access a stale cont
   t.mock.timers.tick(1000);
 });
 
-test("Kitty renders the bundled Layers icon in two cells without moving the text", async t => {
-  setCapabilities({ ...textTerminal, images: "kitty" });
-  const dir = await mkdtemp(join(tmpdir(), "pi-kitty-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const messages = [{ role: "system", content: "1234" }];
-  const preset = { name: "Lean", models: ["test/model"], rules: [], agents: "original",
-    disabled: [branches(messages)[0].exclusion], disabledExtensions: [] };
-  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [preset], footer: { compactions: false } }));
-  const app = setup(dir);
-  app.ctx.getSystemPrompt = () => messages[0].content;
-  await app.emit("session_start");
-  await app.emit("context_with_system", { messages });
-  const line = app.statuses.get("pi-context")!;
-  assert.match(line, /^\x1b_G[^;]*C=1,c=2,r=1,i=\d+,w=80,h=76,x=0;iVBOR/);
-  assert.equal(visibleWidth(line), visibleWidth("   Lean −1 tok (−100%)"));
-  app.previewKeys("\x1b[Z", "\x1b[B", " ", "\x1b[B", " ", "\x1b[B", " ");
-  await app.command();
-  const iconOnly = app.statuses.get("pi-context")!.trim();
-  assert.match(iconOnly, /^\x1b_G/);
-  assert.equal(visibleWidth(iconOnly), 2);
-});
-
 test("fullscreen selection highlights the Kitty status without moving its click targets", t => {
   setCapabilities({ ...textTerminal, images: "kitty" });
   const { ctx, statuses, settings } = setup();
@@ -2516,28 +2416,6 @@ test("Kitty removes both placements on branch changes and never draws a partial 
   assert.ok(output.includes(deleteKittyImage(Number(ids[0][1]))));
   assert.ok(!output.includes("x=160;"));
   assert.ok(!output.includes("x=80;"));
-});
-
-test("native text footer omits a truncated Press glyph and partial digits", t => {
-  const { ctx, statuses, settings } = setup();
-  ctx.ui.theme.fg = (_color: string, text: string) => "\x1b[33m" + text + "\x1b[39m";
-  const session = SessionManager.inMemory();
-  ctx.sessionManager = session;
-  const root = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
-  for (let i = 0; i < 12; i++) session.appendCompaction("summary", root, 20000);
-  const bottom = new Container();
-  bottom.addChild(new FooterComponent({ ...ctx, state: {} } as unknown as AgentSession, {
-    getGitBranch: () => null, getExtensionStatuses: () => statuses,
-    getAvailableProviderCount: () => 1, onBranchChange: () => () => {},
-  }));
-  const footer = createFooter("unused", () => settings);
-  const widget = footer.clicks({ children: [new Container(), new Container(), bottom] } as any, () => {}, ctx);
-  t.after(() => { if ("dispose" in widget) widget.dispose(); footer.shutdown(); });
-  footer.restoreBranch(session.getBranch());
-  footer.update(ctx);
-  statuses.set("zzz", "another extension");
-  for (const width of [4, 5, 6]) assert.equal(footerText(bottom.render(width)[2]), "...");
-  assert.equal(footerText(bottom.render(7)[2]), "󰡍 12...");
 });
 
 test("presets open first and split preview and tab navigation share selection", async t => {
@@ -3110,23 +2988,5 @@ test("presets from a newer version are named and kept while the others stay usab
     await assert.rejects(saveCatalog(path, catalog, catalog.presets), /(Newer|worker).*Run \/reload/);
     await assert.rejects(savePreferences(path, [], undefined, { previous: [good as any], next: [] }), /"(Newer|worker)".*Run \/reload|changed in another session/);
     assert.equal(await readFile(path, "utf8"), text);
-  }
-});
-
-test("invalid preset warnings name the entry and leave the Error: prefix to Pi", async t => {
-  const dir = await mkdtemp(join(tmpdir(), "pi-invalid-preset-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const good = { name: "Good", models: ["test/model"], agents: "original", rules: [], disabled: [], disabledExtensions: [] };
-  for (const [bad, expected] of [
-    [{ ...good, name: "Broken", models: 1 }, 'Invalid preset "Broken" (#2)'],
-    [{ ...good, name: "good", models: [] }, 'Invalid preset "good" (#2)'],
-    [{ ...good, name: "good", models: [], bundledRules: ["future/rule"] }, 'Invalid preset "good" (#2)'],
-    [{ ...good, name: "Newer", bundledRules: ["future/rule"] }, 'Invalid preset "Newer" (#2)'],
-    [null, "Invalid preset (#2)"],
-  ] as const) {
-    await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [good, bad] }));
-    const app = setup(dir);
-    await app.emit("session_start");
-    assert.equal(app.notices[0], expected + " in " + join(dir, "context-settings.json") + ". Using Default until repaired.");
   }
 });

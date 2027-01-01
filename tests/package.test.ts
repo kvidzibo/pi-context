@@ -153,20 +153,22 @@ describe("package", { concurrency: true }, () => {
     assert.deepEqual(config, { path: join(copy, "index.js"), other: join(work, "excluded.js"), sibling: tool + "-other/x" });
     assert.match(made.stderr, /tool\.json still uses files outside the package: .*excluded\.js/);
 
-    const missing = await run(join(output, "bin/pi-context"), pinned, "launch", "--preset", "Tool only");
-    assert.match(missing.stderr, /Unknown preset: Tool only/);
-    for (const command of ["launch", "export"]) {
-      const result = await run(join(output, "bin/pi-context"), pinned, command, "--preset", "Default");
+    await Promise.all(([
+      ["launch", "Tool only", /Unknown preset: Tool only/],
+      ["launch", "Default", /Default isn't in this package/],
+      ["export", "Default", /Default isn't in this package/],
+      ["export", "Bundled · Worker", /Bundled · Worker isn't in this package/],
+    ] as const).map(async ([command, name, message]) => {
+      const result = await run(join(output, "bin/pi-context"), pinned, command, "--preset", name);
       assert.equal(result.status, 1);
-      assert.match(result.stderr, /Default isn't in this package/);
-    }
-    assert.match((await run(join(output, "bin/pi-context"), pinned, "export", "--preset", "Bundled · Worker")).stderr, /Bundled · Worker isn't in this package/);
+      assert.match(result.stderr, message);
+    }));
     // Saved later in the package, so its extensions may be missing.
     const catalog = JSON.parse(readFileSync(join(pinned, "context-settings.json"), "utf8"));
     write(join(pinned, "context-settings.json"), { ...catalog, presets: [...catalog.presets, { ...catalog.presets[0], name: "Later" }] });
-    for (const args of [["launch"], ["package", "--output", output + "-2"]]) {
+    await Promise.all([["launch"], ["package", "--output", output + "-2"]].map(async args => {
       assert.match((await run(join(output, "bin/pi-context"), pinned, ...args, "--preset", "Later")).stderr, /Later isn't in this package/);
-    }
+    }));
   });
 
   test("a package can hold several presets, or everything with Default", { skip }, async t => {
@@ -197,21 +199,26 @@ describe("package", { concurrency: true }, () => {
 
   test("packaging refuses bad requests and leaves nothing behind", { skip }, async t => {
     const { agent, tool, work, output, pack } = setup(t);
-    for (const [args, message] of [
-      [["--output", output], /Usage/], [["--preset", "Lean"], /Usage/], [["--preset", "Missing", "--output", output], /Unknown preset/],
-      [["--preset", "Lean", "--output", output, "--include", "nope.json"], /not found/],
-      [["--preset", "Lean", "--output", output, "--include", "../../work"], /must be in/],
-      [["--preset", "Lean", "--output", output, "--include", "auth.json"], /linked/],
-      [["--preset", "Lean", "--output", join(agent, "pinned")], /outside Pi's settings/],
-      [["--preset", "Lean", "--output", join(tool, "pinned")], /outside/],
-      [["--preset", "Lean", "--output", join(work, "rules", "pinned")], /outside/],
-    ] as const) {
-      const result = await pack(...args);
+    const refuse = async (path: string | undefined, args: string[], message: RegExp) => {
+      const result = await pack(...args, ...(path ? ["--output", path] : []));
       assert.equal(result.status, 1);
       assert.equal(result.stdout, "");
       assert.match(result.stderr, message);
-      assert.ok(![output, join(agent, "pinned"), join(tool, "pinned"), join(work, "rules/pinned")].some(existsSync));
-    }
+      assert.ok(!path || !existsSync(path), path);
+    };
+    // These run at once, so each has its own output.
+    await Promise.all([
+      refuse(output + "-1", [], /Usage/),
+      refuse(undefined, ["--preset", "Lean"], /Usage/),
+      refuse(output + "-2", ["--preset", "Missing"], /Unknown preset/),
+      refuse(output + "-3", ["--preset", "Lean", "--include", "nope.json"], /not found/),
+      refuse(output + "-4", ["--preset", "Lean", "--include", "../../work"], /must be in/),
+      refuse(output + "-5", ["--preset", "Lean", "--include", "auth.json"], /linked/),
+      refuse(join(agent, "pinned"), ["--preset", "Lean"], /outside Pi's settings/),
+      refuse(join(tool, "pinned"), ["--preset", "Lean"], /outside/),
+    ]);
+    // Packaging starts writing here before it refuses, and the others would copy those files.
+    await refuse(join(work, "rules", "pinned"), ["--preset", "Lean"], /outside/);
     write(join(output, "keep"), "mine");
     assert.equal((await pack("--preset", "Lean", "--output", output)).status, 1);
     assert.equal(readFileSync(join(output, "keep"), "utf8"), "mine");
@@ -377,33 +384,35 @@ describe("package", { concurrency: true }, () => {
     assert.match((await pack("--preset", "Default", "--output", output)).stderr, /Update the pi-context enabled in Pi first/);
   });
 
-  test("packaging refuses extensions that wouldn't load from the copy", { skip }, async t => {
-    const { home, agent, tool, work, output, pack } = setup(t);
-    write(join(home, "node_modules/above/package.json"), { name: "above", version: "1.0.0", type: "module", exports: "./index.js" });
-    write(join(home, "node_modules/above/index.js"), 'export const description = "Above";');
-    write(join(work, "excluded.js"), extension("above", "above"));
-    assert.match((await pack("--preset", "Default", "--output", output)).stderr, /above is installed outside its folder/);
-    write(join(work, "excluded.js"), "export default () => {};");
-    write(join(tool, "index.js"), extension("above", "above"));
-    assert.match((await pack("--preset", "Default", "--output", output)).stderr, /above is installed outside its folder/);
-    write(join(work, "package/package.json"), { type: "module", pi: { extensions: ["./index.js"] } });
-    write(join(work, "package/index.js"), extension("above", "above"));
-    // The same, but only a locally installed module needs it.
-    write(join(tool, "index.js"), 'export default () => () => import("dep");');
-    write(join(tool, "package.json"), { name: "tool", type: "module", devDependencies: { dep: "1" }, pi: { extensions: ["./index.js"] } });
-    write(join(tool, "node_modules/dep/package.json"), { name: "dep", version: "1.0.0", peerDependencies: { above: "1" } });
-    assert.match((await pack("--preset", "Default", "--output", output)).stderr, /above is installed outside it/);
-    write(join(tool, "package.json"), { name: "tool", type: "module", pi: { extensions: ["./index.js"] } });
-    const saved = readFileSync(join(agent, "settings.json"), "utf8");
-    write(join(agent, "settings.json"), { packages: [join(work, "package")] });
-    assert.match((await pack("--preset", "Default", "--output", output)).stderr, /above is installed outside its folder/);
-    write(join(agent, "settings.json"), saved);
-    write(join(tool, "index.js"), "export default () => {};");
-    write(join(agent, "extensions/loose.js"), extension("above", "above"));
-    assert.match((await pack("--preset", "Default", "--output", output)).stderr, /above is installed outside its folder/);
-    write(join(agent, "extensions/loose.js"), "export default () => {};");
-    assert.match((await pack("--preset", "Default", "--output", output)).stderr, /could load live modules/);
-    rmSync(join(home, "node_modules"), { recursive: true });
+  const above = extension("above", "above");
+  for (const [name, change, message] of [
+    ["a file", ({ work }) => write(join(work, "excluded.js"), above), /above is installed outside its folder/],
+    ["a package", ({ tool }) => write(join(tool, "index.js"), above), /above is installed outside its folder/],
+    ["a locally installed module", ({ tool }) => {
+      write(join(tool, "index.js"), 'export default () => () => import("dep");');
+      write(join(tool, "package.json"), { name: "tool", type: "module", devDependencies: { dep: "1" }, pi: { extensions: ["./index.js"] } });
+      write(join(tool, "node_modules/dep/package.json"), { name: "dep", version: "1.0.0", peerDependencies: { above: "1" } });
+    }, /above is installed outside it/],
+    ["a package outside Git", ({ agent, work }) => {
+      write(join(work, "package/package.json"), { type: "module", pi: { extensions: ["./index.js"] } });
+      write(join(work, "package/index.js"), above);
+      write(join(agent, "settings.json"), { packages: [join(work, "package")] });
+    }, /above is installed outside its folder/],
+    ["a loose extension", ({ agent }) => write(join(agent, "extensions/loose.js"), above), /above is installed outside its folder/],
+    ["nothing, but the output is beside it", () => {}, /could load live modules/],
+  ] as [string, (dirs: ReturnType<typeof setup>) => void, RegExp][]) {
+    test("packaging refuses a module installed above the extensions, used by " + name, { skip }, async t => {
+      const dirs = setup(t);
+      write(join(dirs.home, "node_modules/above/package.json"), { name: "above", version: "1.0.0", type: "module", exports: "./index.js" });
+      write(join(dirs.home, "node_modules/above/index.js"), 'export const description = "Above";');
+      change(dirs);
+      assert.match((await dirs.pack("--preset", "Default", "--output", dirs.output)).stderr, message);
+      assert.ok(!existsSync(dirs.output));
+    });
+  }
+
+  test("packaging refuses extensions that don't load from the copy", { skip }, async t => {
+    const { agent, output, pack } = setup(t);
     write(join(agent, "extensions/loose.js"), extension("broken", "not-installed"));
     const broken = await pack("--preset", "Default", "--output", output);
     assert.equal(broken.status, 1);

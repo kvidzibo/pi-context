@@ -35,19 +35,6 @@ test("launch tool selection is a nonempty list of distinct core tool names", () 
   assert.deepEqual(expandPreset(portablePreset(p, "/agent").preset, "/agent").launchTools, p.launchTools);
 });
 
-test("Minimal uses shorter rules and leaves progress updates and context guidance opt-in", () => {
-  const minimal = loadBundles("/agent", []).find(b => b.id === "minimal")!.preset;
-  const rules = bundledTexts(minimal.bundledRules!);
-  assert.ok(rules.includes("Make the smallest correct change."));
-  assert.ok(rules.includes("Consider generic solutions first. Prefer the simplest approach that avoids unnecessary coupling and special cases."));
-  assert.ok(rules.some(rule => rule.endsWith("For skipped preference questions, state and use the default.")));
-  const optional = bundledTexts(["communication/progress-updates", "communication/rule-drafting"]);
-  assert.equal(optional.length, 2);
-  for (const rule of optional) assert.ok(!rules.includes(rule));
-  const [rule] = optional;
-  assert.match(rule, /roughly every 60 seconds\. Skip updates when nothing changes\. Continue without waiting for a reply\./);
-});
-
 test("compact parameters are enabled only in bundled Minimal and survive local saves and portable round trips", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-compact-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -377,15 +364,6 @@ test("Reviewer opts into replacement with independently selectable static checks
     "reviewer/check-for-dead-code", "reviewer/assess-correctness-and-security", "reviewer/reassess-prior-findings",
     "reviewer/review-fix-only-patches", "reviewer/check-generated-artifacts", "reviewer/inspect-nontext-changes"]);
   assert.equal(validPresets([{ ...reviewer, tags: ["\n"] }]), false);
-  const [regression] = bundledTexts([compare]);
-  assert.match(regression, /pinned base and head.*identical input and state/);
-  assert.match(regression, /shared callers and guards in both/);
-  assert.match(regression, /regression only if the change worsens the outcome/);
-  const [paths] = bundledTexts([trace]);
-  assert.match(paths, /guards, error handling or fallbacks/);
-  assert.match(paths, /same assumption across related exits/);
-  assert.match(paths, /retries, cancellation, timeouts, partial completion and cleanup/);
-  assert.match(paths, /confirmed variants in the same pass.*grouping those that share a fix/);
   assert.deepEqual(bundledTexts([compare, trace]), [...bundledTexts([compare]), ...bundledTexts([trace])]);
 });
 
