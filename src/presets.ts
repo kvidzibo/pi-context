@@ -69,17 +69,17 @@ function bundle({ presets, bundles }: Catalog, id: string) {
   return base;
 }
 
-/** Lines of the rules sections that the preset excludes in Startup. */
-function excludedRules(items: Item[]): string[] {
-  return items.flatMap(item => [
-    ...item.state === "off" && /^section:(model_)?rules$/.test(item.source) ? item.raw.split("\n") : [],
-    ...excludedRules(item.children ?? []),
-  ]);
+/** Lines of the rules sections that the preset excludes in Startup, or keeps. */
+function ruleLines(items: Item[], excluded: boolean): string[] {
+  return items.flatMap(item => item.children?.length ? ruleLines(item.children, excluded)
+    : /^section:(model_)?rules$/.test(item.source) && (item.state === "off") === excluded ? item.raw.split("\n") : []);
 }
 
 /** Marks the rules that are on but excluded in Startup, and says so above the list. */
 function markUnsent(panel: Panel, startup: Item[]) {
-  const excluded = new Set(excludedRules(startup));
+  // Two rule files can hold the same rule. Excluding one copy still sends the other.
+  const sent = new Set(ruleLines(startup, false));
+  const excluded = new Set(ruleLines(startup, true).filter(line => !sent.has(line)));
   let count = 0;
   // A rule file joins several rules. Mark it only when none of them is sent.
   function mark(item: Item, rules: string[]) {

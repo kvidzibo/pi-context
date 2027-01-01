@@ -1538,7 +1538,7 @@ test("edit a preset tool description, project its cost and override only matchin
   app.tools.push(tool);
   await app.emit("session_start");
   const open = ["\r", ...fromEnd(3), "\x1b[B", "e"];
-  app.previewKeys(...open, "\x1bOR", "\x13", "JS", "\x1b", "\r", "only", "\x1b[13;5u", "p", "\x13");
+  app.previewKeys(...open, "\x1bOR", "\x13", "JS", "\t", "\x1b", "\r", "only", "\x1b[13;5u", "p", "\x13");
   await app.command();
   const text = "JS\nonly";
   const projected = JSON.stringify({ ...original, description: text }).length;
@@ -1848,6 +1848,17 @@ test("rules that are on but excluded in Startup are marked as not sent", async t
 
   assert.match(view, / sent\.md.*● On/);
   assert.match(view, / unsent\.md.*⚠ Not sent/);
+
+  // A custom prompt keeps both copies of a rule. One of them is still sent.
+  await writeFile(join(dir, "model-rules", "sent.md"), "- Not sent");
+  app.ctx.getSystemPrompt = () => "Custom";
+  app.ctx.getSystemPromptOptions = () => ({ cwd: dir, customPrompt: "Custom" });
+  await writeFile(join(dir, "context-settings.json"), JSON.stringify({ version: 1, disabled: [], presets: [
+    { ...preset, bundledRules: [], disabled: [{ source: "section:model_rules", text: "- Not sent\n", occurrence: 0, count: 2 }] }] }));
+  app.previewKeys("\t", "\t", "\x1b", "\x1b");
+  await app.command();
+  assert.match(app.menus.findLast(menu => menu.includes("[Startup]"))!, /Partial/);
+  assert.doesNotMatch(app.lastView("Instructions"), /[Nn]ot sent/);
 
   await writeFile(join(dir, "model-rules", "sent.md"), "Invalid");
   app.previewKeys("\t", "\t", "\x1b", "\x1b");

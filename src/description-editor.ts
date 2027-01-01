@@ -81,6 +81,8 @@ export async function editDescription(ctx: ExtensionCommandContext, item: Item, 
         if (keys.matches(data, "tui.select.cancel")) {
           if (leaving || editor.getExpandedText() === current) return done(undefined);
           leaving = true;
+          reading = false;
+          editor.focused = focused;
           return tui.requestRender();
         }
         leaving = false;

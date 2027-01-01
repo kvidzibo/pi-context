@@ -133,7 +133,7 @@ test("a captured transcript has the tools and prompt that were sent", async t =>
       const base = session.extensionRunner.createCommandContext();
       const theme = { fg: (_: string, text: string) => text, bg: (_: string, text: string) => text, bold: (text: string) => text };
       const ctx = Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(base), mode: { value: "tui" }, ui: { value: { ...base.ui, theme,
-        setWidget(_: string, bar: any) { if (bar) directory = /· (\/\S+)/.exec(bar({}, theme).render(500)[0])![1]; }, custom: async (factory: any) => {
+        setWidget(_: string, bar: any) { if (bar) directory = / saved · (.+\/pi-context-[\da-f-]{36}) {3}open in /.exec(bar({}, theme).render(500)[0])![1]; }, custom: async (factory: any) => {
           let closed = false, result: unknown;
           const menu = factory({ requestRender() {}, terminal: { rows: 40, columns: 160 } }, theme, getKeybindings(), (value: unknown) => { closed = true; result = value; });
           while (!closed) { menu.render(160); menu.handleInput(keys.shift() ?? "\x1b"); }

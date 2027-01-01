@@ -41,11 +41,11 @@ export function liveSources(messages: SessionContext["messages"], sources?: Sour
   const calls = new Map<string, string>();
   // Keep each ID when the session grows or compacts, so a refresh finds the selected row again.
   const ids = new Map<string, number>();
-  let turn = 0, message = "startup";
+  let turn = 0, message: number | undefined;
   function add(source: string, label: string, raw: string, tokens: number, owner?: Owner) {
     const key = owner ? "extension:" + owner.id : source;
     const group = groups.get(key) ?? { name: owner?.name ?? source, children: [] };
-    const id = `entry:${message}:${key}`;
+    const id = `entry:${message ?? label}:${key}`;
     const copy = ids.get(id) ?? 0;
     ids.set(id, copy + 1);
     group.children.push({ id: `${id}:${copy}`, label, raw, liveTokens: tokens,
@@ -105,7 +105,7 @@ export function liveSources(messages: SessionContext["messages"], sources?: Sour
     // Use Pi's conversion for summaries, custom messages and ! / !! executions.
     const [converted] = convertToLlm([original]);
     if (!converted || converted.role === "system") continue;
-    message = String(original.timestamp);
+    message = original.timestamp;
     if (converted.role === "assistant") turn++;
     const raw = typeof converted.content === "string" ? converted.content : converted.content.map(block => {
       switch (block.type) {

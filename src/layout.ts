@@ -80,9 +80,6 @@ export function renderList(list: List): { lines: string[]; height: number; split
   // Size settings and assignments by their content so long paths and model IDs
   // can use spare space. Four cells each for cursor/margin and the column gap.
   const assignment = (id: string) => id.startsWith("model:") || id === "assign";
-  // Rule choices such as "Automatic after review" are longer than On and Off. One width keeps the token counts in columns.
-  const ruleStatus = Math.max(9, ...rows.map(({ item }) =>
-    tab !== "Instructions" || item.chars === undefined ? 0 : visibleWidth(item.unsent ? notSent : item.value ?? "")));
   let limit = listWidths[tab];
   let labelWidth = 18, valueWidth = 0;
   if (tab === "Presets" || tab === "Capture" || tab === "Instructions") {
@@ -207,6 +204,10 @@ export function renderList(list: List): { lines: string[]; height: number; split
   }
   // Too narrow for both rule costs: keep the one that is sent.
   const showAll = left >= 60;
+  // Rule choices such as "Automatic after review" are longer than On and Off. One width keeps the token counts in columns,
+  // but leaves room for the margins, a short label and the costs of every row.
+  const ruleStatus = Math.max(9, Math.min(left - (showAll ? 29 : 21), Math.max(...rows.map(({ item }) =>
+    tab !== "Instructions" || item.chars === undefined ? 0 : visibleWidth(item.unsent ? notSent : item.value ?? "")))));
 
   function rowLine({ item, depth }: Row, active: boolean) {
     const tree = tab === "Startup" || tab === "Extensions" || (live && !live.flat) || (tab === "Instructions" && item.chars !== undefined);
