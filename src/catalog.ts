@@ -1,5 +1,5 @@
 import { loadBundles, uniqueName } from "./bundles.ts";
-import { retiredBundles } from "./instructions.ts";
+import { inDeletedFile, retiredBundles } from "./instructions.ts";
 import { customize, resolveLink, stored, storedOverrideKey } from "./links.ts";
 import { defaultPreset, describeInvalid, describeUnsupported, loadPreferences, savePreferences, type BundleModels, type LinkedPreset, type Override, type Preset,
   type StoredPreset, type UnsupportedPreset } from "./preferences.ts";
@@ -62,13 +62,15 @@ export async function readCatalog(settingsPath: string, agentDir: string,
     for (const p of custom) {
       if ("agents" in p) { resolved.push(p); continue; }
       const base = shipped.find(b => b.id === p.link.bundle);
-      if (!base && Object.hasOwn(retiredBundles, p.link.bundle)) {
+      // Without this, the override would silently turn its rule off.
+      const deleted = p.link.overrides.some(o => o.kind === "rule" && o.value && inDeletedFile(o.value));
+      if (!deleted && !base && Object.hasOwn(retiredBundles, p.link.bundle)) {
         legacy ??= structuredClone({ previous: custom, previousBundles: config.bundledModels ?? {} });
         const { link, ...independent } = resolveLink(p, { ...defaultPreset(), ...retiredBundles[p.link.bundle] }).preset;
         resolved.push(independent);
         continue;
       }
-      if (!base) {
+      if (deleted || !base) {
         saveError = `Missing bundle for ${p.name}. Run /reload or update pi-context before saving presets.`;
         report(saveError, [p]);
         continue;
@@ -84,6 +86,9 @@ export async function readCatalog(settingsPath: string, agentDir: string,
       // on the copy, and compare against the pre-migration file on first save.
       const names = new Set(named.map(p => p.name.toLowerCase()));
       const copies = [];
+      for (const [id, models] of Object.entries(config.bundledModels)) {
+        if (!shipped.some(b => b.id === id)) report(`Missing bundle for assignment ${id}.`, [{ name: id, models }]);
+      }
       for (const { id, preset } of shipped) {
         const models = config.bundledModels[id];
         if (!models?.length) continue;
