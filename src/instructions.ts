@@ -89,10 +89,21 @@ export function parseBundledRules(source: string, group: string, path: string): 
   });
 }
 
-function loadGroup(label: string) {
+/** Returns undefined for a deleted file if `skipDeleted` is set. Any other failure still throws. */
+function readBundled(path: string, skipDeleted: boolean) {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if (skipDeleted && (error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+}
+
+function loadGroup(label: string, skipDeleted: boolean) {
   const id = label.toLowerCase();
   const path = fileURLToPath(new URL(`../instructions/${id}.md`, import.meta.url));
-  return { id, label, path, rules: parseBundledRules(readFileSync(path, "utf8"), id, path) };
+  const source = readBundled(path, skipDeleted);
+  return { id, label, path, deleted: source === undefined, rules: source === undefined ? [] : parseBundledRules(source, id, path) };
 }
 
 /** Purposes by bundle ID, in menu order. Keep them short: they get their own column in Presets. */
@@ -111,20 +122,23 @@ export const retiredBundles: Record<string, Partial<Preset>> = {
 
 // A package update can add a rule and enable it in a preset. Snapshot both
 // together, even if a local preset needs the rule library before the catalog.
-function loadPresetSources() {
+function loadPresetSources(skipDeleted: boolean) {
   try {
-    return { files: bundleIds.map(id => ({ id, json: readFileSync(new URL(`../presets/${id}.json`, import.meta.url), "utf8") })) };
+    return { files: bundleIds.flatMap(id => {
+      const json = readBundled(fileURLToPath(new URL(`../presets/${id}.json`, import.meta.url)), skipDeleted);
+      return json === undefined ? [] : [{ id, json }];
+    }) };
   } catch (error) {
     // Missing bundles must not prevent local presets from using the rules.
     return { error };
   }
 }
 
-function loadLibrary() {
-  const sections = groups.map(loadGroup);
+function loadLibrary(skipDeleted = false) {
+  const sections = groups.map(label => loadGroup(label, skipDeleted));
   const rules = sections.flatMap(group => group.rules);
   if (new Set(rules.map(rule => rule.id)).size !== rules.length) throw new Error("Duplicate bundled rule ID");
-  return { groups: sections, rules, presets: loadPresetSources(), profileTexts: new Map<string, string>() };
+  return { groups: sections, rules, presets: loadPresetSources(skipDeleted), profileTexts: new Map<string, string>() };
 }
 
 type Library = ReturnType<typeof loadLibrary>;
@@ -132,19 +146,24 @@ let library: Library | undefined;
 const launching = new AsyncLocalStorage<Library>();
 export const instructionLibrary = () => launching.getStore() ?? (library ??= loadLibrary());
 
+/** Whether a saved rule or variant ID belongs to a rule file that an update deleted. */
+export const inDeletedFile = (id: string) => instructionLibrary().groups.some(group => group.deleted && id.startsWith(group.id + "/"));
+
 // A child loads the files on disk, which can be newer than this session's
 // snapshot. Plan its launch from those without changing the session's own rules.
+// An update can delete a file this session still lists. Skip it here, so only
+// presets that need it fail. The catalog reports those.
 export async function withCurrentLibrary<T, R>(read: () => Promise<T>, use: (value: T) => R | Promise<R>): Promise<R> {
   let current: Library;
   let value: T;
   try {
-    current = loadLibrary();
+    current = loadLibrary(true);
     value = await launching.run(current, read);
   } catch (error) {
     // An unrelated failure, such as invalid settings, also fails with this
     // session's snapshot. Otherwise the new files need newer code than it has loaded.
     await read();
-    throw new Error("Pi Context was updated; run /reload in this session and retry. " + error, { cause: error });
+    throw new Error("Pi Context was updated; ask the user to run /reload in this session, then retry. " + error, { cause: error });
   }
   return launching.run(current, () => use(value));
 }

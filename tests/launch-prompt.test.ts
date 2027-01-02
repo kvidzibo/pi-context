@@ -3,11 +3,12 @@ import { spawnSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createEventBus, getPackageDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { loadBundles } from "../src/bundles.ts";
 import type { launchPlan } from "../src/launch.ts";
+import { defaultPreset } from "../src/preferences.ts";
 
 const offer = "Use pinote_propose when explicitly asked for a task. Otherwise offer one only for new multi-step work that changes things, not for questions, research, read-only inspection or trivial edits. Keep working meanwhile where possible.";
 
@@ -157,7 +158,8 @@ test("Named launch sends reviewer rules to its provider without parent tools", a
   await assert.rejects(readFile(join(dir, "unexpected")), { code: "ENOENT" });
 });
 
-test("an open parent launches children from the bundled files on disk after an update", async t => {
+// An extension copy that a test can update while a registered launcher stays open.
+async function openParent(t: TestContext) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "pi-updated-launch-")));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const self = join(dir, "extensions", "pi-context");
@@ -169,20 +171,18 @@ test("an open parent launches children from the bundled files on disk after an u
   const load = (name: string) => import(pathToFileURL(join(self, "src", name)).href);
   const { instructionLibrary, bundledChoices }: typeof import("../src/instructions.ts") = await load("instructions.ts");
   const { registerLauncher }: typeof import("../src/launch.ts") = await load("launch.ts");
-  const { localPresets, readCatalog }: typeof import("../src/catalog.ts") = await load("catalog.ts");
+  const { localPresets, readCatalog, unlessUnused }: typeof import("../src/catalog.ts") = await load("catalog.ts");
 
   const settingsPath = join(dir, "context-settings.json");
-  const save = (overrides: object[] = []) => writeFile(settingsPath, JSON.stringify({ version: 1, disabled: [],
-    presets: [{ name: "Local worker", models: [], link: { bundle: "worker", approved: [], overrides } }] }));
-  await save();
+  const save = (settings: object) => writeFile(settingsPath, JSON.stringify({ version: 1, disabled: [], ...settings }));
   const provider = join(dir, "provider.ts");
   await writeFile(provider, promptProvider);
   const events = createEventBus();
   registerLauncher({ events, getCommands: () => [] } as unknown as ExtensionAPI, dir,
-    async () => localPresets(await readCatalog(settingsPath, dir)), () => undefined);
+    async request => localPresets(await readCatalog(settingsPath, dir, unlessUnused(request?.preset, request?.model))), () => undefined);
   type Plan = NonNullable<Awaited<ReturnType<typeof launchPlan>>>;
-  const launch = () => new Promise<Plan>((resolve, reject) => events.emit("pi-context:launch-v2", {
-    preset: "Local worker", model: "fixture/review", cwd: dir, reply: (plan: Promise<Plan>) => plan.then(resolve, reject),
+  const launch = (preset = "Local worker", model = "fixture/review") => new Promise<Plan>((resolve, reject) => events.emit("pi-context:launch-v2", {
+    preset, model, cwd: dir, reply: (plan: Promise<Plan>) => plan.then(resolve, reject),
   }));
   const child = (planned: string, extensions = ["-e", join(self, "index.ts")]) => spawnSync(process.execPath, [
     join(getPackageDir(), "dist", "bundle", "cli.js"), "--offline", "--print", "--no-session", "--no-context-files",
@@ -191,6 +191,15 @@ test("an open parent launches children from the bundled files on disk after an u
     cwd: dir, timeout: 15000, encoding: "utf8", env: { HOME: dir, PATH: process.env.PATH, PI_CODING_AGENT_DIR: dir,
       PI_PACKAGE_DIR: getPackageDir(), PI_CONTEXT_PRESET: "Local worker", PI_CONTEXT_FINGERPRINT: planned },
   });
+  return { self, save, settingsPath, launch, child, instructionLibrary, bundledChoices };
+}
+
+const linked = (name: string, bundle: string, overrides: object[] = []) => ({ name, models: [], link: { bundle, approved: [], overrides } });
+
+test("an open parent launches children from the bundled files on disk after an update", async t => {
+  const { self, save: write, settingsPath, launch, child, instructionLibrary, bundledChoices } = await openParent(t);
+  const save = (overrides?: object[]) => write({ presets: [linked("Local worker", "worker", overrides)] });
+  await save();
 
   const before = await launch();
   const session = instructionLibrary();
@@ -228,13 +237,61 @@ test("an open parent launches children from the bundled files on disk after an u
 
   // Stop before spawning when this session's code cannot read the new files.
   await writeFile(worker, JSON.stringify({ ...bundle, futureSetting: true }));
-  await assert.rejects(launch(), /Pi Context was updated; run \/reload/);
+  await assert.rejects(launch(), /Pi Context was updated; ask the user to run \/reload/);
   await writeFile(rules, "- **Future**: A format this session cannot parse.\n");
-  await assert.rejects(launch(), /Pi Context was updated; run \/reload/);
+  await assert.rejects(launch(), /Pi Context was updated; ask the user to run \/reload/);
   // Unrelated failures keep their own message, even after a readable update.
   await writeFile(rules, source.replace("Report changed files", "List changed files"));
   await writeFile(worker, preset);
   await launch();
   await writeFile(settingsPath, "{");
   await assert.rejects(launch(), SyntaxError);
+});
+
+test("an open parent skips deleted bundled files unless the preset needs them", async t => {
+  const { self, save, launch, child, instructionLibrary } = await openParent(t);
+  const rule = "reviewer/inspect-callers";
+  await save({
+    presets: [
+      linked("Local worker", "worker"), linked("Linked reviewer", "reviewer"),
+      linked("Worker with reviewer rule", "worker", [{ kind: "rule", id: rule, value: rule }]),
+      linked("Worker without reviewer rule", "worker", [{ kind: "rule", id: rule, value: null }]),
+      { ...defaultPreset(), name: "Independent reviewer", bundledRules: [rule] },
+      // Takes the name that the assigned Reviewer copy would otherwise get.
+      { ...defaultPreset(), name: "reviewer" },
+    ],
+    bundledModels: { reviewer: ["fixture/assigned"] },
+  });
+  // A session loads its snapshot at startup.
+  instructionLibrary();
+  const before = await launch();
+  const affected = [["Linked reviewer"], ["Worker with reviewer rule"], ["Independent reviewer"], ["reviewer (2)"], ["Default", "fixture/assigned"]];
+  for (const args of affected) assert.ok(await launch(...args), args[0]);
+
+  const rules = join(self, "instructions", "reviewer.md");
+  await rm(rules);
+  await rm(join(self, "presets", "reviewer.json"));
+  const after = await launch();
+  assert.deepEqual(after, before);
+  await launch("Worker without reviewer rule");
+  await launch("reviewer");
+  assert.equal(await launch("Default"), undefined);
+  for (const args of affected) {
+    await assert.rejects(launch(...args), /Pi Context was updated; ask the user to run \/reload/, args[0]);
+  }
+
+  // A file that exists but can't be read still stops every launch.
+  await mkdir(rules);
+  await assert.rejects(launch(), /Pi Context was updated.*EISDIR/);
+  await rm(rules, { recursive: true });
+
+  // The updated release no longer lists the files. A fresh process accepts the plan.
+  const source = join(self, "src", "instructions.ts");
+  const code = await readFile(source, "utf8");
+  const updated = code.replace(', "Reviewer"]', "]").replace('  reviewer: "Code reviews",\n', "");
+  assert.equal(code.length - updated.length, ', "Reviewer"'.length + '  reviewer: "Code reviews",\n'.length);
+  await writeFile(source, updated);
+  await save({ presets: [linked("Local worker", "worker")] });
+  const accepted = child(after.fingerprint);
+  assert.equal(accepted.status, 0, accepted.stderr);
 });
