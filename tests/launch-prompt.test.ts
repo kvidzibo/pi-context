@@ -257,13 +257,15 @@ test("an open parent skips deleted bundled files unless the preset needs them", 
       linked("Worker with reviewer rule", "worker", [{ kind: "rule", id: rule, value: rule }]),
       linked("Worker without reviewer rule", "worker", [{ kind: "rule", id: rule, value: null }]),
       { ...defaultPreset(), name: "Independent reviewer", bundledRules: [rule] },
+      // Takes the name that the assigned Reviewer copy would otherwise get.
+      { ...defaultPreset(), name: "reviewer" },
     ],
     bundledModels: { reviewer: ["fixture/assigned"] },
   });
   // A session loads its snapshot at startup.
   instructionLibrary();
   const before = await launch();
-  const affected = [["Linked reviewer"], ["Worker with reviewer rule"], ["Independent reviewer"], ["Default", "fixture/assigned"]];
+  const affected = [["Linked reviewer"], ["Worker with reviewer rule"], ["Independent reviewer"], ["reviewer (2)"], ["Default", "fixture/assigned"]];
   for (const args of affected) assert.ok(await launch(...args), args[0]);
 
   const rules = join(self, "instructions", "reviewer.md");
@@ -272,6 +274,7 @@ test("an open parent skips deleted bundled files unless the preset needs them", 
   const after = await launch();
   assert.deepEqual(after, before);
   await launch("Worker without reviewer rule");
+  await launch("reviewer");
   assert.equal(await launch("Default"), undefined);
   for (const args of affected) {
     await assert.rejects(launch(...args), /Pi Context was updated; ask the user to run \/reload/, args[0]);

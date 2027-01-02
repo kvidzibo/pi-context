@@ -87,7 +87,9 @@ export async function readCatalog(settingsPath: string, agentDir: string,
       const names = new Set(named.map(p => p.name.toLowerCase()));
       const copies = [];
       for (const [id, models] of Object.entries(config.bundledModels)) {
-        if (!shipped.some(b => b.id === id)) report(`Missing bundle for assignment ${id}.`, [{ name: id, models }]);
+        if (shipped.some(b => b.id === id)) continue;
+        const name = uniqueName(id, names);
+        report(`Missing bundle for ${name}.`, [{ name, models }]);
       }
       for (const { id, preset } of shipped) {
         const models = config.bundledModels[id];
